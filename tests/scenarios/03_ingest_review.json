@@ -1,0 +1,10 @@
+{
+  "id": "03",
+  "name": "知识审核流程",
+  "description": "外部知识通过 ingest 写入后可被检索",
+  "seed_memories": [],
+  "test_steps": [
+    {"action": "ingest", "content": "2026年量子计算取得重大突破", "domain": "news"},
+    {"action": "breath", "query": "量子", "domain": "news", "expect_hit": ["量子计算", "重大突破"]}
+  ]
+}

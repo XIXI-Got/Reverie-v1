@@ -1,0 +1,211 @@
+{
+  "version": 1,
+  "description": "Golden retrieval regression: query → expected memory keys in top-K (offline synthetic corpus).",
+  "buckets": [
+    {
+      "key": "asyncio_learn",
+      "content": "今天学了 Python 的 asyncio，终于搞懂了 event loop",
+      "name": "Asyncio突破",
+      "domain": ["学习", "编程"],
+      "tags": ["编程", "Python"],
+      "importance": 8
+    },
+    {
+      "key": "hotpot_social",
+      "content": "和室友去吃了一顿火锅，聊了很多有趣的事",
+      "name": "火锅聚餐",
+      "domain": ["生活"],
+      "tags": ["社交", "美食"],
+      "importance": 6
+    },
+    {
+      "key": "quantum_video",
+      "content": "在 B 站看了一个关于量子计算的科普视频",
+      "name": "量子计算",
+      "domain": ["学习"],
+      "tags": ["学习", "物理"],
+      "importance": 5
+    },
+    {
+      "key": "family_cat",
+      "content": "和爸妈视频通话，他们说家里的猫又胖了",
+      "name": "家里的猫",
+      "domain": ["家庭"],
+      "tags": ["家人", "猫"],
+      "importance": 7
+    },
+    {
+      "key": "docker_learn",
+      "content": "学会了 Docker Compose，把项目容器化了",
+      "name": "Docker容器化",
+      "domain": ["学习", "编程"],
+      "tags": ["编程", "Docker"],
+      "importance": 6
+    },
+    {
+      "key": "interview_notice",
+      "content": "收到面试通知，下周二去字节跳动面试",
+      "name": "字节面试",
+      "domain": ["工作"],
+      "tags": ["求职", "面试"],
+      "importance": 9
+    },
+    {
+      "key": "ai_chat",
+      "content": "今天和朋友聊了很久关于AI的未来",
+      "name": "AI对话",
+      "domain": ["AI"],
+      "tags": ["技术"],
+      "importance": 7
+    },
+    {
+      "key": "dream_fly",
+      "content": "梦到自己会飞，醒来有点失落",
+      "name": "飞行的梦",
+      "domain": ["心理"],
+      "tags": ["梦"],
+      "importance": 3
+    },
+    {
+      "key": "beach_dream",
+      "content": "做了一个很奇怪的梦，梦到在海边",
+      "name": "海边的梦",
+      "domain": ["生活"],
+      "tags": ["梦"],
+      "importance": 5
+    },
+    {
+      "key": "hackathon_ai",
+      "content": "参加了一个 Hackathon，做了一个 AI 聊天机器人",
+      "name": "Hackathon",
+      "domain": ["编程", "社交"],
+      "tags": ["编程", "比赛"],
+      "importance": 8
+    }
+  ],
+  "cards": [
+    {
+      "key": "hamster_card",
+      "id": "goldhamster01",
+      "title": "小仓鼠茶",
+      "summary": "聊过小仓鼠和泡茶，毛茸茸很可爱",
+      "excerpt": "用户：小仓鼠好可爱\n助手：像一杯温热的茶",
+      "topic_labels": ["仓鼠", "茶"],
+      "category": "个人记忆",
+      "timeline_order": 1
+    },
+    {
+      "key": "beach_card",
+      "id": "goldbeach01",
+      "title": "海边散步",
+      "summary": "梦到在海边看日落，海浪很轻",
+      "excerpt": "在海边散步，沙子很暖",
+      "topic_labels": ["海边", "梦"],
+      "category": "个人记忆",
+      "timeline_order": 2
+    },
+    {
+      "key": "quantum_card",
+      "id": "goldquant01",
+      "title": "量子纠缠科普",
+      "summary": "讨论量子计算与纠缠态的基础概念",
+      "excerpt": "量子比特与经典比特的区别",
+      "topic_labels": ["量子", "物理"],
+      "category": "技术知识",
+      "timeline_order": 3
+    }
+  ],
+  "cases": [
+    {
+      "id": "bucket_asyncio",
+      "query": "asyncio event loop",
+      "method": "bucket_search",
+      "top_k": 5,
+      "expect_keys": ["asyncio_learn"]
+    },
+    {
+      "id": "bucket_hotpot",
+      "query": "火锅",
+      "method": "bucket_search",
+      "top_k": 5,
+      "expect_keys": ["hotpot_social"]
+    },
+    {
+      "id": "bucket_quantum",
+      "query": "量子计算",
+      "method": "bucket_search",
+      "top_k": 5,
+      "expect_keys": ["quantum_video"]
+    },
+    {
+      "id": "bucket_cat",
+      "query": "猫",
+      "method": "bucket_search",
+      "top_k": 5,
+      "expect_keys": ["family_cat"]
+    },
+    {
+      "id": "bucket_docker",
+      "query": "Docker 容器",
+      "method": "bucket_search",
+      "top_k": 5,
+      "expect_keys": ["docker_learn"]
+    },
+    {
+      "id": "bucket_interview",
+      "query": "面试",
+      "method": "bucket_search",
+      "top_k": 5,
+      "expect_keys": ["interview_notice"]
+    },
+    {
+      "id": "bucket_ai_multi",
+      "query": "AI 未来",
+      "method": "bucket_search",
+      "top_k": 8,
+      "expect_keys": ["ai_chat"]
+    },
+    {
+      "id": "bucket_dream",
+      "query": "梦",
+      "method": "bucket_search",
+      "top_k": 8,
+      "expect_keys": ["dream_fly", "beach_dream"]
+    },
+    {
+      "id": "active_ai",
+      "query": "AI 未来",
+      "method": "active_query",
+      "top_k": 10,
+      "expect_keys": ["ai_chat"]
+    },
+    {
+      "id": "active_cat",
+      "query": "猫",
+      "method": "active_query",
+      "top_k": 10,
+      "expect_keys": ["family_cat"]
+    },
+    {
+      "id": "card_hamster",
+      "query": "小仓鼠",
+      "method": "card_match",
+      "top_k": 5,
+      "expect_keys": ["hamster_card"]
+    },
+    {
+      "id": "card_beach",
+      "query": "海边",
+      "method": "card_match",
+      "top_k": 5,
+      "expect_keys": ["beach_card"]
+    },
+    {
+      "id": "card_quantum",
+      "query": "量子",
+      "method": "card_match",
+      "top_k": 5,
+      "expect_keys": ["quantum_card"]
+    }
+  ]
+}

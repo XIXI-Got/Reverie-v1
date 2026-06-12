@@ -1,0 +1,280 @@
+from fastapi import APIRouter, Query, Body
+
+from routers.deps import (
+    config,
+    logger,
+    bucket_mgr,
+    decay_engine,
+    embedding_engine,
+    subjective_time,
+    _ok,
+    _err,
+)
+
+router = APIRouter()
+@router.post("/api/breath")
+async def breath(payload: dict = Body(...)):
+    """
+    Retrieval / surfacing.
+    Supports hybrid search (Phase 7) when query present.
+    Returns structured hits (not Claude text blob) for frontend use.
+    """
+    try:
+        await decay_engine.ensure_started()
+        subjective_time.advance(1)
+
+        query = (payload.get("query") or "").strip()
+        domain = payload.get("domain")
+        if isinstance(domain, str):
+            domain = [d.strip() for d in domain.split(",") if d.strip()] or None
+        use_context = bool(payload.get("use_context", True))
+        top_k = max(1, min(int(payload.get("top_k", 20)), 50))
+
+        retrieval_cfg = config.get("retrieval", {}) or {}
+        bm25_w = float(retrieval_cfg.get("bm25_weight", 0.3))
+        rec_g = float(retrieval_cfg.get("recency_gamma", 0.1))
+
+        # Note: full conversation buffer context is MCP-server private.
+        # For standalone REST we accept the flag but operate on raw query.
+        # (Frontend can manage its own recent-turn context if desired.)
+
+        if not query:
+            # surfacing mode (weight pool)
+            all_b = await bucket_mgr.list_all(include_archive=False)
+            unresolved = [
+                b for b in all_b
+                if not b.get("metadata", {}).get("resolved")
+                and b.get("metadata", {}).get("type") not in ("permanent", "feel")
+                and not b.get("metadata", {}).get("pinned")
+                and not b.get("metadata", {}).get("protected")
+            ]
+            scored = sorted(
+                unresolved,
+                key=lambda b: decay_engine.calculate_score(b.get("metadata", {})),
+                reverse=True,
+            )[:top_k]
+            hits = []
+            for b in scored:
+                m = b.get("metadata", {})
+                hits.append({
+                    "id": b["id"],
+                    "name": m.get("name"),
+                    "domain": m.get("domain", []),
+                    "score": round(decay_engine.calculate_score(m), 4),
+                    "valence": m.get("valence"),
+                    "arousal": m.get("arousal"),
+                    "last_active": m.get("last_active"),
+                    "type": m.get("type"),
+                })
+            return _ok({"mode": "surfacing", "hits": hits})
+
+        # search mode: active fuzzy query (探寻) — does not use auto-surfacing vector gate
+        from memory_query import active_memory_query
+
+        match_mode = payload.get("match_mode")
+        use_active = payload.get("use_active_query", True)
+        if use_active:
+            raw_hits = await active_memory_query(
+                query,
+                config,
+                bucket_mgr,
+                embedding_engine,
+                limit=top_k,
+                match_mode=match_mode,
+            )
+            hits = []
+            for h in raw_hits:
+                hits.append({
+                    "id": h["id"],
+                    "name": h.get("title"),
+                    "title": h.get("title"),
+                    "timestamp": h.get("timestamp"),
+                    "chain_id": h.get("chain_id"),
+                    "node_index": h.get("node_index"),
+                    "summary": h.get("summary"),
+                    "content_preview": h.get("summary"),
+                    "content": h.get("summary"),
+                    "retrieval_score": h.get("score"),
+                    "score": h.get("score"),
+                    "match_mode": h.get("match_mode"),
+                    "source": h.get("source"),
+                    "topics": h.get("topics"),
+                })
+            return _ok({
+                "mode": "query",
+                "query": query,
+                "match_mode": raw_hits[0].get("match_mode") if raw_hits else match_mode,
+                "hits": hits,
+            })
+
+        surf = config.get("surfacing", {}) or {}
+        min_score = float(surf.get("min_retrieval_score") or surf.get("min_cosine", 0.8))
+        req_cfg = dict(config)
+        if payload.get("extraction_sort") in ("narrative", "timeline", "by_topic"):
+            req_cfg["chains"] = {**(config.get("chains") or {}), "extraction_sort": payload["extraction_sort"]}
+        matches = await bucket_mgr.search_for_surfacing(
+            query,
+            limit=top_k,
+            domain_filter=domain,
+            config=req_cfg,
+        )
+        matches = [
+            m for m in matches
+            if float(m.get("retrieval_score") or 0.0) >= min_score
+        ][:top_k]
+        hits = []
+        for m in matches:
+            meta = m.get("metadata", {})
+            body = m.get("content", "") or ""
+            preview = body[:120].replace("\n", " ").strip()
+            if len(body) > 120:
+                preview += "..."
+            hits.append({
+                "id": m["id"],
+                "name": meta.get("name"),
+                "domain": meta.get("domain", []),
+                "retrieval_score": m.get("retrieval_score"),
+                "cosine_score": m.get("cosine_score"),
+                "score": m.get("score"),
+                "valence": meta.get("valence"),
+                "arousal": meta.get("arousal"),
+                "last_active": meta.get("last_active"),
+                "vector_match": m.get("vector_match", False),
+                "type": meta.get("type"),
+                "content_preview": preview,
+                "content": body,
+            })
+        return _ok({"mode": "search", "query": query, "hits": hits})
+    except Exception as e:
+        logger.exception("breath failed")
+        return _err(f"breath error: {e}", 500)
+
+@router.get("/api/query")
+async def query_memories_get(
+    keyword: str = Query(..., min_length=1),
+    limit: int = Query(30, ge=1, le=100),
+    match_mode: str | None = Query(None),
+):
+    """Active memory scan: titles + chain nodes + summaries (user-initiated only)."""
+    try:
+        from memory_query import active_memory_query
+
+        hits = await active_memory_query(
+            keyword,
+            config,
+            bucket_mgr,
+            embedding_engine,
+            limit=limit,
+            match_mode=match_mode,
+        )
+        return _ok({
+            "keyword": keyword.strip(),
+            "match_mode": hits[0].get("match_mode") if hits else (match_mode or "fuzzy"),
+            "count": len(hits),
+            "hits": hits,
+        })
+    except Exception as e:
+        logger.exception("query_memories failed")
+        return _err(f"query error: {e}", 500)
+
+@router.post("/api/query")
+async def query_memories_post(payload: dict = Body(...)):
+    """POST variant for /query with body { keyword, limit?, match_mode? }."""
+    try:
+        from memory_query import active_memory_query
+
+        keyword = (payload.get("keyword") or payload.get("query") or "").strip()
+        if not keyword:
+            return _err("keyword is required", 422)
+        limit = max(1, min(int(payload.get("limit", 30)), 100))
+        hits = await active_memory_query(
+            keyword,
+            config,
+            bucket_mgr,
+            embedding_engine,
+            limit=limit,
+            match_mode=payload.get("match_mode"),
+        )
+        return _ok({
+            "keyword": keyword,
+            "match_mode": hits[0].get("match_mode") if hits else payload.get("match_mode"),
+            "count": len(hits),
+            "hits": hits,
+        })
+    except Exception as e:
+        logger.exception("query_memories post failed")
+        return _err(f"query error: {e}", 500)
+
+@router.get("/api/breath-debug")
+async def breath_debug(
+    q: str = Query("", description="Search query"),
+    valence: float | None = Query(None),
+    arousal: float | None = Query(None),
+):
+    """Per-bucket scoring breakdown for the test console."""
+    try:
+        await decay_engine.ensure_started()
+        all_buckets = await bucket_mgr.list_all(include_archive=False)
+        results = []
+        w = {
+            "topic": bucket_mgr.w_topic,
+            "emotion": bucket_mgr.w_emotion,
+            "time": bucket_mgr.w_time,
+            "importance": bucket_mgr.w_importance,
+        }
+        w_sum = sum(w.values())
+
+        for bucket in all_buckets:
+            meta = bucket.get("metadata", {})
+            bid = bucket["id"]
+            try:
+                topic = bucket_mgr._calc_topic_score(q, bucket) if q else 0.0
+                emotion = bucket_mgr._calc_emotion_score(valence, arousal, meta)
+                time_s = bucket_mgr._calc_time_score(meta)
+                imp = max(1, min(10, int(meta.get("importance", 5)))) / 10.0
+                raw_total = (
+                    topic * w["topic"]
+                    + emotion * w["emotion"]
+                    + time_s * w["time"]
+                    + imp * w["importance"]
+                )
+                normalized = (raw_total / w_sum) * 100 if w_sum > 0 else 0
+                resolved = meta.get("resolved", False)
+                if resolved:
+                    normalized *= 0.3
+                results.append({
+                    "id": bid,
+                    "name": meta.get("name", bid),
+                    "domain": meta.get("domain", []),
+                    "type": meta.get("type", "dynamic"),
+                    "resolved": resolved,
+                    "pinned": meta.get("pinned", False),
+                    "scores": {
+                        "topic": round(topic, 4),
+                        "emotion": round(emotion, 4),
+                        "time": round(time_s, 4),
+                        "importance": round(imp, 4),
+                    },
+                    "weights": w,
+                    "raw_total": round(raw_total, 4),
+                    "normalized": round(normalized, 2),
+                    "passed_threshold": normalized >= bucket_mgr.fuzzy_threshold,
+                })
+            except Exception:
+                continue
+
+        results.sort(key=lambda x: x["normalized"], reverse=True)
+        passed = [r for r in results if r["passed_threshold"]]
+        return _ok({
+            "query": q,
+            "valence": valence,
+            "arousal": arousal,
+            "weights": w,
+            "threshold": bucket_mgr.fuzzy_threshold,
+            "total_candidates": len(results),
+            "passed_count": len(passed),
+            "results": results[:50],
+        })
+    except Exception as e:
+        logger.exception("breath_debug failed")
+        return _err(f"breath-debug error: {e}", 500)

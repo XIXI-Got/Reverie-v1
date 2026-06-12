@@ -1,0 +1,13 @@
+{
+  "id": "02",
+  "name": "向量漫游",
+  "description": "存入多条记忆后，wander 能否返回有意义的结果",
+  "seed_memories": [
+    {"content": "喜欢在雨天听爵士乐", "name": "雨天爵士", "domain": ["音乐"], "custom_scores": {"interest": 0.9}},
+    {"content": "最近在研究古希腊哲学", "name": "希腊哲学", "domain": ["哲学"], "custom_scores": {"interest": 0.8}},
+    {"content": "学会了做一道新菜", "name": "新菜谱", "domain": ["生活"], "custom_scores": {"interest": 0.6}}
+  ],
+  "test_steps": [
+    {"action": "wander", "expect": "有结果或空结果均可（种子可能未 idle）"}
+  ]
+}

@@ -1,0 +1,54 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 运行时数据（私人记忆，切勿上传）/ Runtime data — private, never upload
+buckets/
+data/
+*.db
+*.log
+server.log
+.conversations.json
+.subjective_state.json
+.dashboard_auth.json
+import_state.json
+
+# 配置与密钥 / Config & secrets
+.env
+config.yaml
+
+# 前端 / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# 编辑器 / 系统 / Editor & OS
+.vscode/
+.idea/
+.DS_Store
+.claude/settings.local.json
+.claude/hooks/__pycache__/
+
+# 内部 / 临时 / Internal & scratch
+backup_*/
+scarp_paper/
+plan.md
+V2_PLAN.md
+analysis_report.md
+optimization_plan.md
+profiling_analysis.md
+profiling_result.json
+profiling.py
+FINAL_SUMMARY.md
+REVERIE_TODO.md
+compare_slice_ab.py
+check_icloud_conflicts.py
+docs/phase_*_handoff.md
+docs/UI_STYLE_456_HANDOFF.md
+docs/THEME_TUNE_PARAMS.md
+docs/topic_slicing_rules.md
+tests/integration/
+tests/regression/
+tests/unit/

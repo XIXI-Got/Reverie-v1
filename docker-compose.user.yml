@@ -1,0 +1,32 @@
+# ============================================================
+# Reverie — 用户快速部署版
+# User Quick Deploy (pre-built image, no local build needed)
+#
+# 使用方法 / Usage:
+#   1. 创建 .env: echo "REVERIE_API_KEY=your-key" > .env
+#   2. 按需修改下面的 volumes 路径
+#   3. docker compose -f docker-compose.user.yml up -d
+# ============================================================
+
+services:
+  reverie:
+    image: p0luz/reverie:latest
+    container_name: reverie
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - REVERIE_API_KEY=${REVERIE_API_KEY:-}
+      - REVERIE_TRANSPORT=${REVERIE_TRANSPORT:-streamable-http}
+      - REVERIE_BUCKETS_DIR=/data
+      - REVERIE_DEHYDRATION_BASE_URL=${REVERIE_DEHYDRATION_BASE_URL:-}
+      - REVERIE_DEHYDRATION_MODEL=${REVERIE_DEHYDRATION_MODEL:-}
+      - REVERIE_EMBEDDING_BASE_URL=${REVERIE_EMBEDDING_BASE_URL:-}
+      - REVERIE_EMBEDDING_MODEL=${REVERIE_EMBEDDING_MODEL:-}
+    volumes:
+      # 改成你的 Obsidian Vault 路径，或保持 ./buckets 用本地目录
+      # Change to your Obsidian Vault path, or keep ./buckets for local storage
+      - ./buckets:/data
+      # (Optional) Mount custom config to override model / API settings:
+      # （可选）挂载自定义配置，覆盖模型和 API 设置：
+      # - ./config.yaml:/app/config.yaml

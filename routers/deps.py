@@ -1,0 +1,260 @@
+"""Shared dependencies, engine wiring, and response helpers for REST routers."""
+
+import os
+import logging
+
+import yaml
+from fastapi.responses import JSONResponse
+
+from env_config import get_env
+from utils import load_config, setup_logging
+from chat_engine import ConversationStore, ChatEngine
+from bucket_manager import BucketManager
+from dehydrator import Dehydrator
+from decay_engine import DecayEngine
+from dedup_engine import DedupEngine
+from embedding_engine import EmbeddingEngine
+from memory_service import MemoryService
+from ingest_engine import IngestEngine
+from topic_mixer import TopicMixer
+from sleep import SleepEngine, SleepScheduler
+from subjective_time import SubjectiveTimeEngine
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_CONFIG_PATH = os.path.join(_ROOT, "config.yaml")
+config = load_config()
+setup_logging(config.get("log_level", "INFO"))
+logger = logging.getLogger("reverie.api")
+
+
+def _chains_settings_snapshot() -> dict:
+    chains = config.get("chains", {}) or {}
+    sort_mode = str(chains.get("extraction_sort", "narrative")).strip().lower()
+    if sort_mode not in ("narrative", "timeline", "by_topic"):
+        sort_mode = "narrative"
+    return {
+        "enabled": bool(chains.get("enabled", True)),
+        "extraction_sort": sort_mode,
+        "timeline_max_nodes": int(chains.get("timeline_max_nodes", 12)),
+        "timeline_max_chars": int(chains.get("timeline_max_chars", 3200)),
+    }
+
+
+def _patch_chains_config(updates: dict) -> dict:
+    """Merge chains.* into in-memory config and persist to config.yaml."""
+    global config
+    allowed = {"enabled", "extraction_sort", "timeline_max_nodes", "timeline_max_chars"}
+    chains = dict(config.get("chains", {}) or {})
+    for key, val in updates.items():
+        if key not in allowed:
+            continue
+        if key == "extraction_sort":
+            mode = str(val).strip().lower()
+            if mode not in ("narrative", "timeline", "by_topic"):
+                continue
+            chains[key] = mode
+        elif key == "enabled":
+            chains[key] = bool(val)
+        elif key in ("timeline_max_nodes", "timeline_max_chars"):
+            chains[key] = max(1, int(val))
+    config["chains"] = chains
+
+    try:
+        on_disk: dict = {}
+        if os.path.isfile(_CONFIG_PATH):
+            with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+                on_disk = yaml.safe_load(f) or {}
+        on_disk.setdefault("chains", {}).update(chains)
+        with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+            yaml.dump(on_disk, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    except Exception as e:
+        logger.warning(f"chains config persist failed: {e}")
+
+    return _chains_settings_snapshot()
+
+
+def _memory_match_settings_snapshot() -> dict:
+    mm = config.get("memory_match", {}) or {}
+    mode = str(mm.get("default_mode", "fuzzy")).strip().lower()
+    if mode not in ("fuzzy", "exact"):
+        mode = "fuzzy"
+    return {
+        "default_mode": mode,
+        "semantic_associations": bool(mm.get("semantic_associations", False)),
+        "use_static_associations": bool(mm.get("use_static_associations", True)),
+        "semantic_min_cosine": float(mm.get("semantic_min_cosine", 0.55)),
+    }
+
+
+def _surfacing_settings_snapshot() -> dict:
+    surf = config.get("surfacing", {}) or {}
+    return {
+        "auto_surface_on_message": bool(surf.get("auto_surface_on_message", True)),
+        "history_gap_turns": max(0, int(surf.get("history_gap_turns", 1))),
+    }
+
+
+def _patch_surfacing_config(updates: dict) -> dict:
+    global config
+    allowed = {"auto_surface_on_message", "history_gap_turns"}
+    surf = dict(config.get("surfacing", {}) or {})
+    for key, val in updates.items():
+        if key not in allowed:
+            continue
+        if key == "auto_surface_on_message":
+            surf[key] = bool(val)
+        elif key == "history_gap_turns":
+            surf[key] = max(0, min(int(val), 8))
+    config["surfacing"] = surf
+    try:
+        on_disk: dict = {}
+        if os.path.isfile(_CONFIG_PATH):
+            with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+                on_disk = yaml.safe_load(f) or {}
+        on_disk.setdefault("surfacing", {}).update(
+            {k: surf[k] for k in allowed if k in surf}
+        )
+        with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+            yaml.safe_dump(on_disk, f, allow_unicode=True, sort_keys=False)
+    except Exception as e:
+        logger.warning(f"surfacing config persist failed: {e}")
+    return _surfacing_settings_snapshot()
+
+
+def _patch_memory_match_config(updates: dict) -> dict:
+    global config
+    allowed = {
+        "default_mode", "semantic_associations", "use_static_associations", "semantic_min_cosine",
+    }
+    mm = dict(config.get("memory_match", {}) or {})
+    for key, val in updates.items():
+        if key not in allowed:
+            continue
+        if key == "default_mode":
+            mode = str(val).strip().lower()
+            if mode in ("fuzzy", "exact"):
+                mm[key] = mode
+        elif key == "semantic_associations":
+            mm[key] = bool(val)
+        elif key == "use_static_associations":
+            mm[key] = bool(val)
+        elif key == "semantic_min_cosine":
+            mm[key] = max(0.0, min(1.0, float(val)))
+    config["memory_match"] = mm
+    try:
+        on_disk: dict = {}
+        if os.path.isfile(_CONFIG_PATH):
+            with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+                on_disk = yaml.safe_load(f) or {}
+        on_disk.setdefault("memory_match", {}).update(mm)
+        with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+            yaml.dump(on_disk, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    except Exception as e:
+        logger.warning(f"memory_match config persist failed: {e}")
+    return _memory_match_settings_snapshot()
+
+
+# --- Initialize engines (same wiring as server.py, no MCP globals) ---
+embedding_engine = EmbeddingEngine(config)
+bucket_mgr = BucketManager(config, embedding_engine=embedding_engine)
+dehydrator = Dehydrator(config)
+subjective_time = SubjectiveTimeEngine(config)
+dedup_engine = DedupEngine(config, bucket_mgr, embedding_engine, dehydrator)
+decay_engine = DecayEngine(
+    config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
+)
+topic_mixer = TopicMixer(config, bucket_mgr, embedding_engine)
+try:
+    sleep_engine = SleepEngine(config, bucket_mgr, embedding_engine)
+except Exception as e:
+    logger.warning(f"SleepEngine init failed (sleep endpoint will report unavailable): {e}")
+    sleep_engine = None
+sleep_scheduler = SleepScheduler(config, sleep_engine)
+ingest_engine = IngestEngine(config, bucket_mgr, embedding_engine)
+conversation_store = ConversationStore(config.get("buckets_dir", "buckets"))
+memory_service = MemoryService(
+    config, bucket_mgr, dehydrator, embedding_engine, decay_engine, subjective_time, dedup_engine,
+)
+chat_engine = ChatEngine(
+    config, conversation_store, bucket_mgr, decay_engine, dehydrator, memory_service,
+    embedding_engine=embedding_engine,
+)
+
+
+def _ok(data):
+    return {"success": True, "data": data, "error": None}
+
+
+def _err(message: str, status_code: int = 400):
+    return JSONResponse(
+        status_code=status_code,
+        content={"success": False, "data": None, "error": message},
+    )
+
+
+async def _embed_bucket_after_create(bucket_id: str, fallback_content: str) -> None:
+    """
+    Generate and store embedding for a new bucket (same pattern as server.py hold()).
+    Uses stored file content when available so vectors match the written .md body.
+    """
+    if not embedding_engine or not getattr(embedding_engine, "enabled", False):
+        return
+    try:
+        stored = await bucket_mgr.get(bucket_id)
+        text = (stored.get("content") if stored else None) or fallback_content
+        if not text or not str(text).strip():
+            return
+        ok = await embedding_engine.enqueue_write(bucket_id, str(text))
+        if ok:
+            logger.info(f"Embedding queued for bucket {bucket_id}")
+        else:
+            logger.warning(
+                f"Embedding not queued for {bucket_id} "
+                "(engine disabled, empty content, or queue full)"
+            )
+    except Exception as e:
+        logger.warning(f"Embedding generation failed for {bucket_id} (non-fatal): {e}")
+
+
+def _mask_secret(value: str) -> str:
+    v = (value or "").strip()
+    if not v:
+        return "(未配置)"
+    if len(v) <= 8:
+        return "****"
+    return f"{v[:4]}…{v[-4:]}"
+
+
+def _config_summary() -> dict:
+    dehy = config.get("dehydration", {}) or {}
+    embed = config.get("embedding", {}) or {}
+    dehy_key = (dehy.get("api_key") or get_env("REVERIE_API_KEY") or "").strip()
+    embed_key = (embed.get("api_key") or dehy_key or "").strip()
+    embed_base = (embed.get("base_url") or dehy.get("base_url") or "").strip()
+    provider = "Ollama（本地）" if "11434" in embed_base or "ollama" in embed_base.lower() else "OpenAI 兼容 API"
+    return {
+        "llm": {
+            "model": dehy.get("model", "deepseek-chat"),
+            "base_url": dehy.get("base_url", ""),
+            "api_key": _mask_secret(dehy_key),
+            "configured": bool(dehy_key),
+        },
+        "embedding": {
+            "enabled": bool(getattr(embedding_engine, "enabled", False)),
+            "model": embed.get("model", "nomic-embed-text"),
+            "base_url": embed_base,
+            "api_key": _mask_secret(embed_key),
+            "provider_hint": provider,
+            "setup_hint": (
+                "本地 Ollama：embedding.base_url=http://localhost:11434/v1，模型 nomic-embed-text"
+                if "11434" in embed_base
+                else "云端：在 .env 设置 REVERIE_API_KEY，或 embedding.api_key；不用向量可设 embedding.enabled=false"
+            ),
+        },
+        "session_mode_map": {
+            "companion": "idle（待机）",
+            "playful": "wandering（漫游）",
+            "transient": "sleeping（休憩）",
+        },
+        "chains": _chains_settings_snapshot(),
+    }
