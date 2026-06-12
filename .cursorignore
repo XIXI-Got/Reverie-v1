@@ -1,0 +1,17 @@
+﻿# 运行时私人数据 — Cursor 打包/索引勿包含
+buckets/
+data/
+*.db
+*.log
+.conversations.json
+.subjective_state.json
+.dashboard_auth.json
+import_state.json
+.env
+config.yaml
+
+frontend/node_modules/
+frontend/dist/
+.venv/
+venv/
+__pycache__/

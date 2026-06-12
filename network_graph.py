@@ -270,11 +270,14 @@ async def build_network_graph(
         meta = b.get("metadata", {}) or {}
         bid = b["id"]
         has_embedding = False
-        if embedding_engine and getattr(embedding_engine, "enabled", False):
-            emb = await embedding_engine.get_embedding(bid)
-            if emb is not None:
-                embeddings[bid] = emb
-                has_embedding = True
+        if embedding_engine:
+            try:
+                emb = await embedding_engine.get_embedding(bid)
+                if emb is not None:
+                    embeddings[bid] = emb
+                    has_embedding = True
+            except Exception:
+                pass
         nodes.append({
             "id": bid,
             "name": meta.get("name", bid),

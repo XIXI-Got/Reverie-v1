@@ -85,12 +85,12 @@
   ],
   "cards": [
     {
-      "key": "hamster_card",
-      "id": "goldhamster01",
-      "title": "小仓鼠茶",
-      "summary": "聊过小仓鼠和泡茶，毛茸茸很可爱",
-      "excerpt": "用户：小仓鼠好可爱\n助手：像一杯温热的茶",
-      "topic_labels": ["仓鼠", "茶"],
+      "key": "cafe_card",
+      "id": "goldcafe01",
+      "title": "咖啡馆闲聊",
+      "summary": "聊过周末去咖啡馆看书，氛围很安静",
+      "excerpt": "用户：这家店很适合发呆\n助手：确实，背景音乐也很轻",
+      "topic_labels": ["咖啡", "周末"],
       "category": "个人记忆",
       "timeline_order": 1
     },
@@ -187,11 +187,11 @@
       "expect_keys": ["family_cat"]
     },
     {
-      "id": "card_hamster",
-      "query": "小仓鼠",
+      "id": "card_cafe",
+      "query": "咖啡馆",
       "method": "card_match",
       "top_k": 5,
-      "expect_keys": ["hamster_card"]
+      "expect_keys": ["cafe_card"]
     },
     {
       "id": "card_beach",

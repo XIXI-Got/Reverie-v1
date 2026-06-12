@@ -6,9 +6,6 @@ export function ConfigPage() {
   const { t } = useT()
   const [status, setStatus]       = useState<SystemStatus | null>(null)
   const [loading, setLoading]     = useState(true)
-  const [vaultPath, setVaultPath] = useState('')
-  const [vaultMsg, setVaultMsg]   = useState('')
-  const [vaultSaving, setVaultSaving] = useState(false)
   const [curPwd, setCurPwd]       = useState('')
   const [newPwd, setNewPwd]       = useState('')
   const [newPwd2, setNewPwd2]     = useState('')
@@ -26,13 +23,11 @@ export function ConfigPage() {
     setLoading(true)
     Promise.all([
       api.status(),
-      api.getHostVault().catch(() => ({ value: '' })),
       api.chainsSettings().catch(() => null),
       api.surfacingSettings().catch(() => null),
     ])
-      .then(([s, v, chains, surf]) => {
+      .then(([s, chains, surf]) => {
         setStatus(s)
-        setVaultPath(v.value || '')
         if (chains?.extraction_sort) setExtractionSort(chains.extraction_sort)
         if (surf) setAutoSurface(!!surf.auto_surface_on_message)
       })
@@ -74,19 +69,6 @@ export function ConfigPage() {
     }
   }
 
-  async function saveVault() {
-    setVaultSaving(true)
-    setVaultMsg('')
-    try {
-      const res = await api.setHostVault(vaultPath.trim())
-      setVaultMsg(res.note || t('common.saved'))
-    } catch (e: any) {
-      setVaultMsg(e.message || t('common.saveFailed'))
-    } finally {
-      setVaultSaving(false)
-    }
-  }
-
   async function changePassword() {
     setPwdMsg('')
     setPwdOk(false)
@@ -105,9 +87,6 @@ export function ConfigPage() {
     }
   }
 
-  const b = status?.buckets || {}
-  const total = b.total ?? ((b.permanent || 0) + (b.dynamic || 0) + (b.feel || 0))
-
   return (
     <div className="page config-page">
       <h2 className="page-title">{t('config.title')}</h2>
@@ -124,40 +103,21 @@ export function ConfigPage() {
                 <div className="config-cell-val">{status?.version || '—'}</div>
               </div>
               <div className="config-cell">
-                <div className="config-cell-lbl">{t('config.totalMemories')}</div>
-                <div className="config-cell-val">{t('common.memoriesCount', { n: total })}</div>
-              </div>
-              <div className="config-cell">
-                <div className="config-cell-lbl">{t('config.typeDistribution')}</div>
-                <div className="config-cell-val config-cell-sm">
-                  {t('config.typeDynamic')} {b.dynamic ?? 0} · {t('config.typePermanent')} {b.permanent ?? 0} · feel {b.feel ?? 0} · {t('config.typeArchive')} {b.archive ?? 0}
-                </div>
-              </div>
-              <div className="config-cell">
                 <div className="config-cell-lbl">{t('config.vectorSearch')}</div>
                 <div className="config-cell-val">
                   {status?.embedding_enabled ? t('common.enabled') : t('common.disabled')}
                 </div>
               </div>
               <div className="config-cell">
-                <div className="config-cell-lbl">{t('config.decayEngine')}</div>
-                <div className="config-cell-val">{status?.decay_engine || '—'}</div>
+                <div className="config-cell-lbl">{t('config.decayMode')}</div>
+                <div className="config-cell-val">
+                  {status?.decay_mode === 'natural' ? t('config.decayModeNatural') : (status?.decay_mode || t('config.decayModeNatural'))}
+                </div>
               </div>
               <div className="config-cell">
                 <div className="config-cell-lbl">{t('config.storageDir')}</div>
                 <div className="config-cell-val config-cell-sm">{status?.buckets_dir || '—'}</div>
               </div>
-              {status?.subjective_time?.mode && (
-                <div className="config-cell">
-                  <div className="config-cell-lbl">{t('config.sessionMode')}</div>
-                  <div className="config-cell-val config-cell-sm">
-                    {status.subjective_time.mode}
-                    {status?.config_summary?.session_mode_map?.[status.subjective_time.mode]
-                      ? ` → ${status.config_summary.session_mode_map[status.subjective_time.mode]}`
-                      : ''}
-                  </div>
-                </div>
-              )}
             </div>
           </section>
 
@@ -269,24 +229,6 @@ export function ConfigPage() {
                 {pwdMsg && <div className={`config-msg${pwdOk ? ' ok' : ''}`}>{pwdMsg}</div>}
               </div>
             )}
-          </section>
-
-          <section className="config-section">
-            <div className="config-section-title">{t('config.hostVault')}</div>
-            <div className="config-hint" dangerouslySetInnerHTML={{ __html: t('config.hostVaultHint') }} />
-            <div className="config-form config-form-row">
-              <input
-                className="config-input"
-                type="text"
-                placeholder={t('config.vaultPlaceholder')}
-                value={vaultPath}
-                onChange={e => setVaultPath(e.target.value)}
-              />
-              <button className="config-btn" onClick={saveVault} disabled={vaultSaving}>
-                {vaultSaving ? '…' : t('common.save')}
-              </button>
-            </div>
-            {vaultMsg && <div className="config-msg ok">{vaultMsg}</div>}
           </section>
         </>
       )}

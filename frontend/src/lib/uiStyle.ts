@@ -1,6 +1,11 @@
 export type UiStyleId = string
 
 export const UI_STYLE_STORAGE_KEY = 'reverie-ui-style'
+/** 默认 UI 风格：Style 1（默认） */
+export const DEFAULT_UI_STYLE: UiStyleId = '1'
+/** 变更默认风格时递增，触发一次性迁移 */
+const UI_STYLE_DEFAULT_REV = '1'
+const UI_STYLE_DEFAULT_REV_KEY = 'reverie-ui-style-rev'
 
 /** 单个风格的色盘预览；后续批量加色板时主要改 swatch / name */
 export type UiStyleDefinition = {
@@ -62,11 +67,32 @@ export function getUiStyle(id: UiStyleId): UiStyleDefinition | undefined {
   return UI_STYLES.find(item => item.id === id)
 }
 
+/** 启动时调用：无偏好或默认版本变更时写入 Style 1 */
+export function ensureDefaultUiStyle() {
+  if (typeof window === 'undefined') return
+  try {
+    const rev = localStorage.getItem(UI_STYLE_DEFAULT_REV_KEY)
+    if (rev !== UI_STYLE_DEFAULT_REV) {
+      localStorage.setItem(UI_STYLE_STORAGE_KEY, DEFAULT_UI_STYLE)
+      localStorage.setItem(UI_STYLE_DEFAULT_REV_KEY, UI_STYLE_DEFAULT_REV)
+      document.documentElement.setAttribute('data-ui-style', DEFAULT_UI_STYLE)
+      return
+    }
+    const saved = localStorage.getItem(UI_STYLE_STORAGE_KEY)
+    if (!isUiStyleId(saved)) {
+      localStorage.setItem(UI_STYLE_STORAGE_KEY, DEFAULT_UI_STYLE)
+      document.documentElement.setAttribute('data-ui-style', DEFAULT_UI_STYLE)
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function getInitialUiStyle(): UiStyleId {
-  if (typeof window === 'undefined') return UI_STYLES[0]?.id ?? '1'
+  if (typeof window === 'undefined') return DEFAULT_UI_STYLE
   const saved = localStorage.getItem(UI_STYLE_STORAGE_KEY)
   if (isUiStyleId(saved)) return saved
-  return UI_STYLES[0]?.id ?? '1'
+  return DEFAULT_UI_STYLE
 }
 
 export function applyUiStyle(id: UiStyleId) {

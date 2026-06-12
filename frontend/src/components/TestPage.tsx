@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { useT } from '../contexts/LanguageContext'
 import { api, type TracePayload } from '../lib/api'
 import { scenarios, type Scenario, type TestStep } from '../lib/testScenarios'
@@ -23,6 +23,14 @@ export function TestPage() {
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [running, setRunning] = useState<string | null>(null)
   const [activeScenario, setActiveScenario] = useState<string | null>(null)
+  const [demoPresent, setDemoPresent] = useState(false)
+  const [demoBusy, setDemoBusy] = useState(false)
+
+  useEffect(() => {
+    api.demoStatus()
+      .then(d => setDemoPresent(!!d.present))
+      .catch(() => setDemoPresent(false))
+  }, [])
 
   const runStep = useCallback(async (step: TestStep): Promise<{ ok: boolean; detail: string }> => {
     switch (step.action) {
@@ -150,6 +158,59 @@ export function TestPage() {
     <div className="page test-page">
       <h2 className="page-title">{t('test.title')}</h2>
       <p className="test-desc">{t('test.description')}</p>
+
+      <section className="test-section">
+        <div className="config-section-title">{t('test.demoData')}</div>
+        <p className="test-desc" style={{ marginTop: 0 }}>{t('test.demoHint')}</p>
+        <div className="test-tools">
+          <button
+            className="test-tool-btn"
+            disabled={demoBusy}
+            onClick={() => runTool('demo-seed', async () => {
+              setDemoBusy(true)
+              try {
+                const d = await api.demoSeed()
+                setDemoPresent(true)
+                if (d.status === 'already_present') {
+                  logPush(setLogs, 'ok', t('test.demoRepairOk', {
+                    embeddings: d.embeddings_written ?? 0,
+                  }), lang)
+                } else {
+                  logPush(setLogs, 'ok', t('test.demoSeedOk', {
+                    buckets: d.bucket_count ?? 0,
+                    embeddings: d.embeddings_written ?? 0,
+                  }), lang)
+                }
+              } finally {
+                setDemoBusy(false)
+              }
+            })}
+          >
+            {demoBusy ? '…' : t('test.demoSeed')}
+          </button>
+          <button
+            className="test-tool-btn"
+            disabled={demoBusy || !demoPresent}
+            onClick={() => runTool('demo-clear', async () => {
+              setDemoBusy(true)
+              try {
+                const d = await api.demoClear()
+                setDemoPresent(false)
+                logPush(setLogs, 'ok', t('test.demoClearOk', {
+                  n: d.deleted_buckets ?? 0,
+                }), lang)
+              } finally {
+                setDemoBusy(false)
+              }
+            })}
+          >
+            {demoBusy ? '…' : t('test.demoClear')}
+          </button>
+        </div>
+        {demoPresent && (
+          <div className="test-meta">{t('test.demoActive')}</div>
+        )}
+      </section>
 
       <section className="test-section">
         <div className="config-section-title">{t('test.manualTools')}</div>

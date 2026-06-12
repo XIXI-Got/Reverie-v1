@@ -1372,14 +1372,22 @@ body {
   background: var(--hover-bg);
 }
 
+.theme-toggle.lang-toggle {
+  width: auto;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+}
+
 .lang-toggle-label {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-family: var(--font-body);
+  font-size: var(--fs-nav);
+  font-weight: 300;
+  letter-spacing: 0.2px;
   line-height: 1;
   display: flex;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
 }
 
 .lang-toggle-label .lang-active {
@@ -6947,13 +6955,23 @@ body {
 
 [data-ui-style="5"] .ui-style-toggle,
 [data-ui-style="5"] .theme-toggle {
-  width: 36px;
   height: 36px;
   border-radius: 10px;
   border: var(--border-glass);
   background: var(--glass-surface-md);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
+}
+
+[data-ui-style="5"] .ui-style-toggle,
+[data-ui-style="5"] .theme-toggle:not(.lang-toggle) {
+  width: 36px;
+}
+
+[data-ui-style="5"] .theme-toggle.lang-toggle {
+  width: auto;
+  min-width: 36px;
+  padding: 0 10px;
 }
 
 [data-ui-style="5"] .ui-style-menu {

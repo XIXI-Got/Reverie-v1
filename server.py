@@ -345,7 +345,7 @@ async def health_check(request):
         return JSONResponse({
             "status": "ok",
             "buckets": stats["permanent_count"] + stats["dynamic_count"],
-            "decay_engine": "running" if decay_engine.is_running else "stopped",
+            "decay_mode": "natural",
         })
     except Exception as e:
         return JSONResponse({"status": "error", "detail": str(e)}, status_code=500)
@@ -2339,7 +2339,7 @@ async def api_system_status(request):
     try:
         stats = await bucket_mgr.get_stats()
         return JSONResponse({
-            "decay_engine": "running" if decay_engine.is_running else "stopped",
+            "decay_mode": "natural",
             "embedding_enabled": embedding_engine.enabled,
             "buckets": {
                 "permanent": stats.get("permanent_count", 0),
@@ -2348,7 +2348,7 @@ async def api_system_status(request):
                 "total": stats.get("permanent_count", 0) + stats.get("dynamic_count", 0),
             },
             "using_env_password": bool(get_env("REVERIE_DASHBOARD_PASSWORD")),
-            "version": "1.3.0",
+            "version": "1.0.0",
         })
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)

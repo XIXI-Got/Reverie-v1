@@ -34,6 +34,7 @@ import dashboard_auth
 from routers import (
     breath,
     chat,
+    demo,
     health,
     host_vault,
     ingest,
@@ -140,6 +141,7 @@ async def dashboard_auth_middleware(request: Request, call_next):
 
 for _router in (
     health.router,
+    demo.router,
     memories.router,
     breath.router,
     settings.router,

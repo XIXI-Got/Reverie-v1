@@ -30,7 +30,7 @@ async def status():
         archive = stats.get("archive_count", 0)
         feel = stats.get("feel_count", 0)
         data = {
-            "version": "1.3.0",
+            "version": "1.0.0",
             "buckets": {
                 "permanent": permanent,
                 "dynamic": dynamic,
@@ -39,7 +39,7 @@ async def status():
                 "total": permanent + dynamic + feel,
                 "total_size_kb": round(stats.get("total_size_kb", 0), 1),
             },
-            "decay_engine": "running" if getattr(decay_engine, "is_running", False) else "stopped",
+            "decay_mode": "natural",
             "embedding_enabled": bool(getattr(embedding_engine, "enabled", False)),
             "buckets_dir": config.get("buckets_dir"),
             "subjective_time": subjective_time.get_state(),

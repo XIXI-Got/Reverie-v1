@@ -6,7 +6,7 @@ export function LanguageToggle() {
   return (
     <button
       onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}
-      className="theme-toggle"
+      className="theme-toggle lang-toggle"
       title={t('common.languageToggle')}
       aria-label={t('common.languageToggle')}
     >

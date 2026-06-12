@@ -490,6 +490,19 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  // Demo seed (test / debug)
+  demoStatus: () => apiFetch<DemoStatus>('/api/demo/status'),
+  demoSeed: (force = false) =>
+    apiFetch<DemoSeedResult>('/api/demo/seed', {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
+  demoClear: () =>
+    apiFetch<DemoClearResult>('/api/demo/clear', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
   // ===== Test Console (new Phase X tools) =====
   // Full POST variants for advanced tools
   wander: (payload: { top_k?: number; force_noise?: boolean } = {}) =>
@@ -850,7 +863,7 @@ export interface SystemStatus {
     total?: number
     total_size_kb?: number
   }
-  decay_engine?: string
+  decay_mode?: string
   embedding_enabled?: boolean
   buckets_dir?: string
   using_env_password?: boolean
@@ -863,6 +876,30 @@ export interface HostVaultInfo {
   source?: string
   env_file?: string
   note?: string
+}
+
+export interface DemoStatus {
+  present: boolean
+  seeded_at?: string
+  bucket_count?: number
+  pending_count?: number
+  chain_id?: string
+  group_id?: string
+}
+
+export interface DemoSeedResult {
+  status: string
+  message?: string
+  bucket_count?: number
+  pending_count?: number
+  embeddings_written?: number
+  seeded_at?: string
+}
+
+export interface DemoClearResult {
+  status: string
+  message?: string
+  deleted_buckets?: number
 }
 
 export interface PendingIngestItem {
