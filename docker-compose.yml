@@ -1,53 +1,58 @@
 # ============================================================
-# Reverie Docker Compose
-# Docker Compose 配置
+# Reverie App — 单容器部署（api.py 托管 /api/* + 前端），适合阿里云 ECS 等公网主机
+# Single-container deploy: api.py serves the REST API + built React UI on :8080.
 #
-# Usage / 使用：
-#   1. Create .env: echo "REVERIE_API_KEY=your-key" > .env
-#      创建 .env 文件
-#   2. docker-compose up -d
-#   3. docker compose logs tunnel (for public URL / 查看公网地址)
+# 用法 / Usage:
+#   1. cp config.example.yaml config.yaml   # 然后按需编辑（embedding 等）
+#   2. cp .env.example .env                  # 填入 REVERIE_API_KEY 等密钥（见下方变量）
+#   3. docker compose up -d --build
+#   4. 浏览器访问 http://<服务器公网IP>:8080
+#      生产建议在前面加 Nginx + HTTPS（见 README / 部署说明）
 # ============================================================
 
 services:
   reverie:
-    build: .
+    build:
+      context: .
+      args:
+        # 同源部署：前端调用自身域名，留空即可
+        VITE_API_BASE: ""
+    image: reverie-app
     container_name: reverie
     restart: unless-stopped
     ports:
-      - "18001:8000"                        # Local debug port (optional) / 本地调试端口
+      - "8080:8080"
+    env_file:
+      - .env
     environment:
-      - REVERIE_API_KEY=${REVERIE_API_KEY:-}
-      - REVERIE_TRANSPORT=${REVERIE_TRANSPORT:-streamable-http}
-      - REVERIE_BUCKETS_DIR=/data
+      - REVERIE_BUCKETS_DIR=/app/buckets
+      # 手机 App 跨域来源 + 你的网页域名（按需追加）
+      - REVERIE_CORS_ORIGINS=${REVERIE_CORS_ORIGINS:-https://localhost,capacitor://localhost}
     volumes:
-      # Mount your Obsidian vault (or any host directory) for persistent storage.
-      # Set REVERIE_HOST_VAULT_DIR in your .env (or Dashboard「存储」面板)
-      # to point at the host folder you want mounted into the container at /data.
-      # 挂载你的 Obsidian 仓库（或任意宿主机目录）做持久化存储。
-      # 在 .env 中设置 REVERIE_HOST_VAULT_DIR
-      # 指向你希望挂载到容器 /data 的宿主机目录。
-      #
-      # Examples / 示例:
-      #   REVERIE_HOST_VAULT_DIR=/path/to/your/Obsidian Vault/Reverie
-      - ${REVERIE_HOST_VAULT_DIR:-./buckets}:/data
+      # 记忆数据持久化到宿主机 ./buckets
+      - ./buckets:/app/buckets
+      # 让容器读宿主机的 config.yaml（改配置后 docker compose restart 生效）
       - ./config.yaml:/app/config.yaml
 
-  # Cloudflare Tunnel (optional) — expose to public internet
-  # Cloudflare Tunnel（可选）— 暴露到公网
-  # Configure your own credentials under ~/.cloudflared/
-  # 在 ~/.cloudflared/ 下放你自己的凭证
-  tunnel:
-    image: cloudflare/cloudflared:latest
-    container_name: reverie-tunnel
+  # 可选 HTTPS 层：仅在 `docker compose --profile https up -d` 时启动
+  # Optional HTTPS via Caddy (auto Let's Encrypt). Needs a domain + ports 80/443.
+  caddy:
+    image: caddy:2
+    container_name: reverie-caddy
+    profiles: ["https"]
     restart: unless-stopped
-    command: >
-      tunnel --no-autoupdate --protocol http2
-      --config /etc/cloudflared/config.yml
-      --proxy-keepalive-timeout 300s
-      --proxy-connection-timeout 300s
-      run
-    volumes:
-      - ~/.cloudflared:/etc/cloudflared
     depends_on:
       - reverie
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - REVERIE_DOMAIN=${REVERIE_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

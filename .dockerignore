@@ -1,0 +1,24 @@
+# Keep the build context small and never bake secrets / build artifacts into the image.
+.git
+.gitignore
+*.log
+
+# Python caches / virtualenvs
+__pycache__
+**/__pycache__
+*.pyc
+.venv
+venv
+.pytest_cache
+
+# Node / frontend artifacts (frontend is built inside the image)
+frontend/node_modules
+frontend/dist
+frontend/.env
+frontend/android
+frontend/ios
+
+# Local data and secrets (provided at runtime via volume + env)
+buckets
+config.yaml
+.env

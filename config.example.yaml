@@ -63,6 +63,15 @@ dehydration:
 # You can configure embedding independently from dehydration.
 # If api_key is omitted, reuses REVERIE_API_KEY and dehydration base_url
 # 你可以把 embedding 独立配置；若 api_key 留空，复用脱水配置的 API key 和 base_url
+#
+# Cloud / VPS (no local Ollama):
+#   • Use any OpenAI-compatible embeddings API (same pattern as dehydration above), e.g.
+#     base_url: https://api.openai.com/v1  model: text-embedding-3-small
+#     or Gemini / DeepSeek / SiliconFlow — set REVERIE_EMBEDDING_BASE_URL + REVERIE_EMBEDDING_MODEL
+#   • Or disable vectors entirely: embedding.enabled: false (keyword/fuzzy search still works)
+# 云端部署（无本地 Ollama）：
+#   • 指向 OpenAI 兼容向量 API，或通过 REVERIE_EMBEDDING_* 环境变量覆盖
+#   • 不需要向量时可设 embedding.enabled: false
 embedding:
   enabled: true                   # Enable embedding / 启用向量化
   model: "gemini-embedding-001"   # Embedding model / 向量化模型
