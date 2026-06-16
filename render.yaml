@@ -1,20 +1,38 @@
+# Reverie cloud deploy — single web service (api.py + built frontend)
+#
+# After deploy, public URL is e.g. https://reverie-xxxx.onrender.com
+# • Web dashboard: same origin — build with VITE_API_BASE empty (default below)
+# • Capacitor APK: rebuild with VITE_API_BASE=https://reverie-xxxx.onrender.com
+#
 services:
   - type: web
     name: reverie
     env: python
     region: oregon
     plan: free
-    buildCommand: pip install -r requirements.txt
-    startCommand: python server.py
+    buildCommand: |
+      pip install -r requirements.txt
+      cd frontend && npm ci && npm run build
+    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: REVERIE_TRANSPORT
         value: streamable-http
       - key: REVERIE_API_KEY
-        sync: false          # Set in Render dashboard > Environment (any OpenAI-compatible key)
+        sync: false          # OpenAI-compatible LLM + embedding key
       - key: REVERIE_BASE_URL
         sync: false          # e.g. https://api.deepseek.com/v1
+      - key: REVERIE_DASHBOARD_PASSWORD
+        sync: false          # Optional preset dashboard password
+      - key: REVERIE_CORS_ORIGINS
+        sync: false          # Comma-separated; include https://localhost,capacitor://localhost for mobile
+      - key: REVERIE_EMBEDDING_MODEL
+        sync: false          # e.g. text-embedding-3-small or gemini-embedding-001
+      - key: REVERIE_EMBEDDING_BASE_URL
+        sync: false          # OpenAI-compatible embeddings API (no Ollama on Render)
       - key: REVERIE_BUCKETS_DIR
         value: /opt/render/project/src/buckets
+      - key: VITE_API_BASE
+        value: ""            # Same-origin; api.py serves frontend/dist
     disk:
       name: reverie-buckets
       mountPath: /opt/render/project/src/buckets

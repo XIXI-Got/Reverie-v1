@@ -1,0 +1,12 @@
+# Reverie HTTPS 反向代理（Caddy 自动申请 / 续签 Let's Encrypt 证书）
+# 域名通过 .env 的 REVERIE_DOMAIN 注入，例如 REVERIE_DOMAIN=reverie.example.com
+#
+# 前置条件：
+#   1) 域名 A 记录已解析到本服务器公网 IP
+#   2) 安全组放行 80 和 443
+#   3) 用 https profile 启动：docker compose --profile https up -d --build
+
+{$REVERIE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy reverie:8080
+}
