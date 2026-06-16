@@ -26,12 +26,15 @@ from contextlib import asynccontextmanager
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import uvicorn
+from pathlib import Path
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 import dashboard_auth
 from routers import (
+    auth,
     breath,
     chat,
     demo,
@@ -113,7 +116,8 @@ app = FastAPI(
 
 _cors_origins = os.environ.get(
     "REVERIE_CORS_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,"
+    "http://localhost:8080,https://localhost,capacitor://localhost",
 ).split(",")
 app.add_middleware(
     CORSMiddleware,
@@ -124,10 +128,16 @@ app.add_middleware(
 )
 
 
+# Paths under /api/ that must stay reachable without an authenticated session.
+_AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
+
+
 @app.middleware("http")
 async def dashboard_auth_middleware(request: Request, call_next):
     path = request.url.path
     if not path.startswith("/api/") or path == "/api/health":
+        return await call_next(request)
+    if path.startswith(_AUTH_EXEMPT_PREFIXES):
         return await call_next(request)
     if dashboard_auth.is_setup_needed(config):
         return await call_next(request)
@@ -140,6 +150,7 @@ async def dashboard_auth_middleware(request: Request, call_next):
 
 
 for _router in (
+    auth.router,
     health.router,
     demo.router,
     memories.router,
@@ -154,6 +165,33 @@ for _router in (
     chat.router,
 ):
     app.include_router(_router)
+
+_FRONTEND_DIST = Path(__file__).resolve().parent / "frontend" / "dist"
+
+
+def _mount_frontend_spa() -> None:
+    """Serve built React app with SPA fallback; never intercept /api/* or /auth/*."""
+    if not _FRONTEND_DIST.is_dir():
+        logger.info("frontend/dist not found — static UI disabled (run: cd frontend && npm run build)")
+        return
+
+    @app.get("/", include_in_schema=False)
+    async def _spa_root():
+        return FileResponse(_FRONTEND_DIST / "index.html")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def _spa_fallback(full_path: str):
+        if full_path.startswith(("api/", "auth/")):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
+        candidate = _FRONTEND_DIST / full_path
+        if full_path and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(_FRONTEND_DIST / "index.html")
+
+    logger.info("Serving frontend from %s", _FRONTEND_DIST)
+
+
+_mount_frontend_spa()
 
 
 if __name__ == "__main__":
