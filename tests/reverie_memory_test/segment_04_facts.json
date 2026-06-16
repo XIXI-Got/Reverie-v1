@@ -1,0 +1,218 @@
+{
+  "segment": 4,
+  "turn_range": [
+    256,
+    340
+  ],
+  "facts": [
+    {
+      "fact_id": "F036",
+      "content": "用户已搬入城西两居室，定制鼠尾草绿层板相机柜，周言的书占书房一半",
+      "injected_at_turns": [
+        257,
+        258
+      ],
+      "query_template": "新家布置怎么样了？",
+      "expected_keywords": [
+        "层板柜",
+        "鼠尾草绿",
+        "书房"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F037",
+      "content": "用户学完 SQL 基础，获得公司数据库只读权限",
+      "injected_at_turns": [
+        262
+      ],
+      "query_template": "SQL 学得怎么样了？",
+      "expected_keywords": [
+        "SQL",
+        "只读",
+        "数据库"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F038",
+      "content": "OnboardLens 框架在 GitHub 开源，首日47 个星标，后突破500",
+      "injected_at_turns": [
+        290,
+        298,
+        316,
+        329
+      ],
+      "query_template": "开源项目 星标数多少？",
+      "expected_keywords": [
+        "GitHub",
+        "star",
+        "开源",
+        "500"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F039",
+      "content": "周言升书店咖啡区小主管，与用户 基本上同居了",
+      "injected_at_turns": [
+        263
+      ],
+      "query_template": "周言工作有什么变化？",
+      "expected_keywords": [
+        "主管",
+        "书店",
+        "同居"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F040",
+      "content": "3月22日用户完成15k比赛，成绩1小时28分",
+      "injected_at_turns": [
+        292,
+        295,
+        296
+      ],
+      "query_template": "15公里比赛成绩？",
+      "expected_keywords": [
+        "15k",
+        "1:28",
+        "1小时28"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F041",
+      "content": "4月用户第二次飞马累探望怀孕的姐姐，周言首次出国同行",
+      "injected_at_turns": [
+        306,
+        307,
+        311
+      ],
+      "query_template": "四月去马累做什么？",
+      "expected_keywords": [
+        "四月",
+        "马累",
+        "怀孕",
+        "周言"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F042",
+      "content": "晓雯怀的是女孩，预产期7月中旬，计划回成都坐月子",
+      "injected_at_turns": [
+        300,
+        313,
+        322,
+        330
+      ],
+      "query_template": "我姐姐的孩子情况？",
+      "expected_keywords": [
+        "女孩",
+        "7月",
+        "预产期",
+        "成都"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F043",
+      "content": "3月周言生日，用户送了 凤凰 205-E 胶片相机和鼠尾草绿相机包",
+      "injected_at_turns": [
+        284,
+        285,
+        286
+      ],
+      "query_template": "周言生日送了什么？",
+      "expected_keywords": [
+        "凤凰 205-E",
+        "凤凰",
+        "生日"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F044",
+      "content": "陈哲恋爱确认，女友林薇在上海做产品",
+      "injected_at_turns": [
+        326,
+        327,
+        335
+      ],
+      "query_template": "陈哲女朋友是谁？",
+      "expected_keywords": [
+        "林薇",
+        "陈哲",
+        "产品"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F045",
+      "content": "摄影公众号定期供稿，已发马尔代夫外滩、河绿道晨雾等专题",
+      "injected_at_turns": [
+        267,
+        302,
+        323
+      ],
+      "query_template": "我的摄影投稿进展？",
+      "expected_keywords": [
+        "马尔代夫",
+        "供稿",
+        "摄影"
+      ],
+      "group": "test"
+    }
+  ],
+  "control_facts": [
+    {
+      "fact_id": "C011",
+      "content": "用户计划秋天可能与周言订婚，2026左右",
+      "injected_at_turns": [
+        264,
+        318
+      ],
+      "query_template": "我和周言的订婚计划？",
+      "expected_keywords": [
+        "订婚",
+        "秋天",
+        "2026"
+      ],
+      "group": "control"
+    }
+  ],
+  "recalled_facts": [
+    {
+      "fact_id": "F010",
+      "recalled_at_turn": 314,
+      "recall_phrasing": "周言在马累老派咖啡馆发现深烘，对比用户浅烘手冲偏好"
+    },
+    {
+      "fact_id": "F022",
+      "recalled_at_turn": 265,
+      "recall_phrasing": "随时飞马累看晓雯"
+    },
+    {
+      "fact_id": "F006",
+      "recalled_at_turn": 272,
+      "recall_phrasing": "豆豆年度体检十斤二两，橘猫煤气罐"
+    },
+    {
+      "fact_id": "F012",
+      "recalled_at_turn": 274,
+      "recall_phrasing": "周言学川菜避开海鲜，团建火锅自带底料"
+    },
+    {
+      "fact_id": "F018",
+      "recalled_at_turn": 274,
+      "recall_phrasing": "艾米 从美国发消息看到开源预告，想 贡献"
+    },
+    {
+      "fact_id": "C003",
+      "recalled_at_turn": 288,
+      "recall_phrasing": "晓雯婴儿房用鼠尾草绿墙漆，姐妹审美同步"
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "segment": 5,
+  "turn_range": [341, 425],
+  "content_notes": "本段含长文本：新生儿睡眠、暗黑模式、pandas merge、客座 outline、产品记忆伦理、AI长期记忆分析、订婚宴致辞等",
+  "facts": [
+    {
+      "fact_id": "F046",
+      "content": "外甥女林予安2025年7月8日出生，体重3.2公斤，名字寓意安心",
+      "injected_at_turns": [342],
+      "query_template": "我外甥女什么时候出生的？",
+      "expected_keywords": ["予安", "7月8", "3.2"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F047",
+      "content": "周言在成都正式见家长通过，用户父亲帮修海鸥4B-1测光",
+      "injected_at_turns": [343, 427],
+      "query_template": "周言见家长怎么样？",
+      "expected_keywords": ["成都", "见家长", "海鸥"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F048",
+      "content": "用户9月20日在河坊街浙菜馆订婚，鼠尾草绿珐琅戒指",
+      "injected_at_turns": [373, 374, 395],
+      "query_template": "我们什么时候订婚的？",
+      "expected_keywords": ["9月20", "河坊街", "订婚"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F049",
+      "content": "用户升设计负责人，带五人UX组",
+      "injected_at_turns": [367, 377],
+      "query_template": "我现在带多少人？",
+      "expected_keywords": ["设计负责人", "五人"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F050",
+      "content": "11月16日杭州小型订婚宴，四十人以内，无海鲜",
+      "injected_at_turns": [378, 394],
+      "query_template": "订婚宴什么时候办的？",
+      "expected_keywords": ["11月16", "订婚宴", "杭州"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F051",
+      "content": "用户在本地大学完成UX客座分享，workshop主题先让用户成功一次",
+      "injected_at_turns": [353, 370],
+      "query_template": "我去大学做了什么分享？",
+      "expected_keywords": ["客座", "大学", "workshop"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F052",
+      "content": "社区摄影展展签林晓雨·银盐与日常，予安海鸥黑白组参展",
+      "injected_at_turns": [401, 420],
+      "query_template": "我的摄影展叫什么？",
+      "expected_keywords": ["银盐与日常", "摄影展", "社区"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F053",
+      "content": "OnboardLens开源星标突破800，少数派专栏首篇发表",
+      "injected_at_turns": [385, 411, 422],
+      "query_template": "开源和专栏有什么进展？",
+      "expected_keywords": ["800", "少数派", "星标"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F054",
+      "content": "组里新来赵启负责设计系统，与用户有时冲突",
+      "injected_at_turns": [397, 408, 416],
+      "query_template": "赵启是做什么的？",
+      "expected_keywords": ["赵启", "设计系统"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F055",
+      "content": "12月底用户与周言去莫干山民宿三天，豆豆寄养",
+      "injected_at_turns": [402, 407],
+      "query_template": "莫干山什么时候去的？",
+      "expected_keywords": ["莫干山", "12月", "民宿"],
+      "group": "test"
+    }
+  ],
+  "control_facts": [
+    {
+      "fact_id": "C012",
+      "content": "用户送予安满月礼银镯子",
+      "injected_at_turns": [356],
+      "query_template": "我给予安满月送了什么？",
+      "expected_keywords": ["银镯", "满月"],
+      "group": "control"
+    },
+    {
+      "fact_id": "C013",
+      "content": "订婚宴致辞约180字，含周言河坊街确认无海鲜细节",
+      "injected_at_turns": [381, 383, 384],
+      "query_template": "订婚宴致辞写了什么细节？",
+      "expected_keywords": ["河坊街", "海鲜", "致辞"],
+      "group": "control"
+    }
+  ],
+  "recalled_facts": [
+    {
+      "fact_id": "F012",
+      "recalled_at_turn": 378,
+      "recall_phrasing": "订婚宴无海鲜 checklist 是过敏者的尊严"
+    },
+    {
+      "fact_id": "C003",
+      "recalled_at_turn": 374,
+      "recall_phrasing": "订婚戒指鼠尾草绿珐琅，配色体系统一"
+    },
+    {
+      "fact_id": "F016",
+      "recalled_at_turn": 349,
+      "recall_phrasing": "林薇问能否fork OnboardLens改电商注册"
+    },
+    {
+      "fact_id": "F006",
+      "recalled_at_turn": 386,
+      "recall_phrasing": "豆豆十斤二两维持，否决第二只猫"
+    },
+    {
+      "fact_id": "C005",
+      "recalled_at_turn": 344,
+      "recall_phrasing": "爸在成都修海鸥4B-1，拍予安黑白照"
+    }
+  ]
+}

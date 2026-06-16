@@ -1,0 +1,132 @@
+{
+  "segment": 6,
+  "turn_range": [426, 510],
+  "content_notes": "进阶段：设计系统边界、SQL窗口函数、可访问性清单、认知卸载、记忆metrics、开源可持续、四条线平衡等长讨论",
+  "facts": [
+    {
+      "fact_id": "F056",
+      "content": "婚礼定于2026年5月17日西湖国宾馆花园仪式，约40人；6月成都答谢宴",
+      "injected_at_turns": [428, 462],
+      "query_template": "婚礼什么时候在哪里办？",
+      "expected_keywords": ["5月17", "西湖国宾馆", "婚礼"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F057",
+      "content": "摄影集众筹《马累与银盐》目标达成，312本加印",
+      "injected_at_turns": [442, 454, 472],
+      "query_template": "摄影集众筹怎么样了？",
+      "expected_keywords": ["马累与银盐", "众筹", "312"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F058",
+      "content": "陈哲和林薇担任伴郎伴娘",
+      "injected_at_turns": [458],
+      "query_template": "婚礼伴郎伴娘是谁？",
+      "expected_keywords": ["陈哲", "林薇", "伴郎"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F059",
+      "content": "周言升书店分店小经理，管两家店",
+      "injected_at_turns": [436],
+      "query_template": "周言职位有什么变化？",
+      "expected_keywords": ["分店", "经理", "书店"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F060",
+      "content": "公司产品上线记忆导出试点，用户推动",
+      "injected_at_turns": [439, 476, 493],
+      "query_template": "记忆导出功能怎么样了？",
+      "expected_keywords": ["记忆导出", "试点"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F061",
+      "content": "予安第一词是豆，因常看豆豆视频",
+      "injected_at_turns": [432, 487, 499],
+      "query_template": "予安第一个词是什么？",
+      "expected_keywords": ["豆", "予安", "第一词"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F062",
+      "content": "用户线上半马跑到18公里因膝盖叫停，虚拟完赛1:52",
+      "injected_at_turns": [440],
+      "query_template": "半马跑得怎么样？",
+      "expected_keywords": ["18公里", "1:52", "半马"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F063",
+      "content": "登记音乐用坂本龙一Energy Flow",
+      "injected_at_turns": [451, 468, 505],
+      "query_template": "婚礼登记用什么音乐？",
+      "expected_keywords": ["Energy Flow", "坂本龙一"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F064",
+      "content": "蜜月5月14日后莫干山三天，豆豆寄养",
+      "injected_at_turns": [478, 496],
+      "query_template": "蜜月去哪里？",
+      "expected_keywords": ["莫干山", "蜜月", "三天"],
+      "group": "test"
+    },
+    {
+      "fact_id": "F065",
+      "content": "用户买龟背竹代替第二只猫",
+      "injected_at_turns": [452],
+      "query_template": "我养第二只猫了吗？",
+      "expected_keywords": ["龟背竹", "没有", "猫"],
+      "group": "test"
+    }
+  ],
+  "control_facts": [
+    {
+      "fact_id": "C014",
+      "content": "婚礼下雨备选室内厅，国宾馆已协调",
+      "injected_at_turns": [462],
+      "query_template": "婚礼下雨怎么办？",
+      "expected_keywords": ["室内", "Plan B", "下雨"],
+      "group": "control"
+    },
+    {
+      "fact_id": "C015",
+      "content": "用户曾因蚝油生菜轻微过敏，清单已加蚝油项",
+      "injected_at_turns": [453, 483],
+      "query_template": "还有什么隐藏的过敏踩雷？",
+      "expected_keywords": ["蚝油", "过敏"],
+      "group": "control"
+    }
+  ],
+  "recalled_facts": [
+    {
+      "fact_id": "F013",
+      "recalled_at_turn": [442],
+      "recall_phrasing": "摄影集标题《马累与银盐》收束马尔代夫婚礼线"
+    },
+    {
+      "fact_id": "F048",
+      "recalled_at_turn": [428],
+      "recall_phrasing": "婚礼沿用订婚河坊街分开办思路，杭州成都各一场"
+    },
+    {
+      "fact_id": "F012",
+      "recalled_at_turn": [483],
+      "recall_phrasing": "过敏清单二十项，蚝油新增"
+    },
+    {
+      "fact_id": "F055",
+      "recalled_at_turn": [478],
+      "recall_phrasing": "蜜月 reuse 莫干山，和订婚后冬季同一地"
+    },
+    {
+      "fact_id": "F054",
+      "recalled_at_turn": [429],
+      "recall_phrasing": "与赵启争设计系统边界，表格变体"
+    }
+  ]
+}
