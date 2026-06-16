@@ -120,8 +120,30 @@ def clear_all_sessions(config: dict | None = None) -> None:
     _save_sessions({}, config)
 
 
+def extract_token(request: Any) -> str | None:
+    """Read session token from cookie or `Authorization: Bearer <token>` header.
+
+    Cookie is used by the same-origin web dashboard; the Bearer header is used
+    by the mobile app (Capacitor) where cross-site cookies are blocked.
+    """
+    token = None
+    try:
+        token = request.cookies.get(SESSION_COOKIE)
+    except Exception:
+        token = None
+    if token:
+        return token
+    try:
+        auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
+    except Exception:
+        auth_header = None
+    if auth_header and auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip() or None
+    return None
+
+
 def is_authenticated(request: Any, config: dict | None = None) -> bool:
-    token = request.cookies.get(SESSION_COOKIE)
+    token = extract_token(request)
     if not token:
         return False
     sessions = _load_sessions(config)
