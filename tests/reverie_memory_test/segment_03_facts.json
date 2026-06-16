@@ -1,0 +1,238 @@
+{
+  "segment": 3,
+  "turn_range": [
+    171,
+    255
+  ],
+  "facts": [
+    {
+      "fact_id": "F026",
+      "content": "姐姐婚礼10月18日在马尔代夫珊瑚岛度假村举行，用户演讲未结巴，海鸥 4A-109 作为礼物送出",
+      "injected_at_turns": [
+        172,
+        173
+      ],
+      "query_template": "我姐姐的婚礼怎么样？",
+      "expected_keywords": [
+        "10月18",
+        "珊瑚岛",
+        "马尔代夫",
+        "演讲"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F027",
+      "content": "婚礼晚宴用户因汤中含蛤蜊出现轻微过敏，晓雯与酒店交涉",
+      "injected_at_turns": [
+        175,
+        176
+      ],
+      "query_template": "马尔代夫婚礼晚宴发生了什么意外？",
+      "expected_keywords": [
+        "过敏",
+        "蛤蜊",
+        "婚礼"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F028",
+      "content": "婚礼后用户与陈哲、阿朗去了无人岛浮潜，在马累旧货市场购买了凤凰 50mm 镜头",
+      "injected_at_turns": [
+        177,
+        214
+      ],
+      "query_template": "马尔代夫除了婚礼还去了哪里玩？",
+      "expected_keywords": [
+        "无人岛",
+        "浮潜",
+        "马累",
+        "凤凰"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F029",
+      "content": "10月25日周言在机场接机后正式表白，用户答应，两人确立恋爱关系",
+      "injected_at_turns": [
+        181,
+        182
+      ],
+      "query_template": "我和周言什么时候在一起的？",
+      "expected_keywords": [
+        "10月25",
+        "在一起",
+        "表白"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F030",
+      "content": "用户在上海 UX 大会做了 OnboardLens 主题分享，时长18分钟",
+      "injected_at_turns": [
+        205,
+        223,
+        226
+      ],
+      "query_template": "我去上海做了什么分享？",
+      "expected_keywords": [
+        "UX",
+        "大会",
+        "OnboardLens",
+        "上海"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F031",
+      "content": "用户定城西两居室，1月8日搬家，周言的书和用户的相机分占书房",
+      "injected_at_turns": [
+        231,
+        232
+      ],
+      "query_template": "我什么时候搬的新家？",
+      "expected_keywords": [
+        "1月8",
+        "两居室",
+        "城西",
+        "搬家"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F032",
+      "content": "OnboardLens 方法论文档交差并上传内网 wiki",
+      "injected_at_turns": [
+        200,
+        235
+      ],
+      "query_template": "OnboardLens 方法论进展如何？",
+      "expected_keywords": [
+        "方法论",
+        "wiki",
+        "文档"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F033",
+      "content": "用户完成网课 Python 课程并获得证书",
+      "injected_at_turns": [
+        200,
+        216
+      ],
+      "query_template": "我的 Python 课学完了吗？",
+      "expected_keywords": [
+        "网课",
+        "证书",
+        "Python"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F034",
+      "content": "跑团12月完成10k比赛，成绩1小时02分",
+      "injected_at_turns": [
+        230,
+        247
+      ],
+      "query_template": "我10公里比赛成绩多少？",
+      "expected_keywords": [
+        "10k",
+        "1:02",
+        "1小时02"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F035",
+      "content": "圣诞期间与周言去苏州平江路短途旅行，民宿阳台手冲",
+      "injected_at_turns": [
+        248,
+        251,
+        252
+      ],
+      "query_template": "圣诞去哪里玩了？",
+      "expected_keywords": [
+        "苏州",
+        "平江路",
+        "圣诞"
+      ],
+      "group": "test"
+    }
+  ],
+  "control_facts": [
+    {
+      "fact_id": "C008",
+      "content": "用户在马累机场安检时有一卷胶卷可能曝光，半数废片",
+      "injected_at_turns": [
+        178,
+        192
+      ],
+      "query_template": "马尔代夫回来胶卷有没有出问题？",
+      "expected_keywords": [
+        "曝光",
+        "安检",
+        "胶卷"
+      ],
+      "group": "control"
+    },
+    {
+      "fact_id": "C009",
+      "content": "马尔代夫期间用户住在姐姐马累公寓四晚",
+      "injected_at_turns": [
+        179
+      ],
+      "query_template": "在马尔代夫住在哪？",
+      "expected_keywords": [
+        "马累",
+        "公寓",
+        "晓雯"
+      ],
+      "group": "control"
+    },
+    {
+      "fact_id": "C010",
+      "content": "陈哲生日是12月3日",
+      "injected_at_turns": [
+        224,
+        245
+      ],
+      "query_template": "陈哲生日什么时候？",
+      "expected_keywords": [
+        "12月3",
+        "陈哲",
+        "生日"
+      ],
+      "group": "control"
+    }
+  ],
+  "recalled_facts": [
+    {
+      "fact_id": "F012",
+      "recalled_at_turn": 175,
+      "recall_phrasing": "婚礼晚宴三次确认不要贝类，仍遇到蛤蜊汤过敏"
+    },
+    {
+      "fact_id": "C001",
+      "recalled_at_turn": 198,
+      "recall_phrasing": "婚礼演讲提到小雨点昵称，全场只有姐妹懂"
+    },
+    {
+      "fact_id": "F023",
+      "recalled_at_turn": 173,
+      "recall_phrasing": "海鸥 4A-109 送出，晓雯打开盒子愣三秒"
+    },
+    {
+      "fact_id": "F004",
+      "recalled_at_turn": 186,
+      "recall_phrasing": "倒时差停跑一周，今天恢复五公里"
+    },
+    {
+      "fact_id": "C005",
+      "recalled_at_turn": 185,
+      "recall_phrasing": "爸问海鸥在马累旧货市场有没有遇到同型号，看到海鸥 205"
+    }
+  ]
+}

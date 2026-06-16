@@ -1,0 +1,320 @@
+{
+  "segment": 1,
+  "turn_range": [
+    1,
+    85
+  ],
+  "facts": [
+    {
+      "fact_id": "F001",
+      "content": "用户名叫林晓雨，希望被称呼为晓雨",
+      "injected_at_turns": [
+        11
+      ],
+      "query_template": "你还记得我叫什么名字吗？",
+      "expected_keywords": [
+        "林晓雨",
+        "晓雨"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F002",
+      "content": "用户在杭州一家 SaaS 创业公司做 UX 设计师",
+      "injected_at_turns": [
+        12
+      ],
+      "query_template": "我是做什么工作的？",
+      "expected_keywords": [
+        "UX",
+        "设计",
+        "杭州",
+        "SaaS"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F003",
+      "content": "用户租住在杭州西溪湿地附近，骑车约20分钟到公司",
+      "injected_at_turns": [
+        14
+      ],
+      "query_template": "我住在哪里？",
+      "expected_keywords": [
+        "西溪",
+        "湿地",
+        "杭州"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F004",
+      "content": "用户习惯每天早上跑五公里，约六点半出门",
+      "injected_at_turns": [
+        15,
+        80
+      ],
+      "query_template": "我的运动习惯是什么？",
+      "expected_keywords": [
+        "五公里",
+        "跑步",
+        "早上"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F005",
+      "content": "用户喜欢听坂本龙一的音乐，写设计稿时常放",
+      "injected_at_turns": [
+        17
+      ],
+      "query_template": "我喜欢什么音乐？",
+      "expected_keywords": [
+        "坂本龙一"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F006",
+      "content": "用户养了一只三岁的橘白相间中华田园猫，名叫豆豆",
+      "injected_at_turns": [
+        18,
+        19
+      ],
+      "query_template": "我的宠物叫什么？",
+      "expected_keywords": [
+        "豆豆",
+        "猫",
+        "橘"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F007",
+      "content": "用户最好的朋友陈哲在上海做后端开发，大学同班，每周视频",
+      "injected_at_turns": [
+        21
+      ],
+      "query_template": "陈哲是做什么的？",
+      "expected_keywords": [
+        "陈哲",
+        "上海",
+        "后端"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F008",
+      "content": "用户收藏老胶片相机，周末带出去扫街拍照",
+      "injected_at_turns": [
+        24,
+        25
+      ],
+      "query_template": "我有什么收藏爱好？",
+      "expected_keywords": [
+        "胶片",
+        "相机"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F009",
+      "content": "用户正在自学 Python，想做 UX 用研数据分析的 业余项目",
+      "injected_at_turns": [
+        26,
+        27
+      ],
+      "query_template": "我最近在学什么？",
+      "expected_keywords": [
+        "Python",
+        "数据分析"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F010",
+      "content": "用户喜欢手冲咖啡，偏好浅烘豆，不太喝 espresso",
+      "injected_at_turns": [
+        29,
+        30
+      ],
+      "query_template": "我喝咖啡有什么偏好？",
+      "expected_keywords": [
+        "手冲",
+        "浅烘"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F011",
+      "content": "用户父母住在成都，已退休，以前是中学语文老师（妈）和物理老师（爸）",
+      "injected_at_turns": [
+        34
+      ],
+      "query_template": "我爸妈是做什么的？",
+      "expected_keywords": [
+        "成都",
+        "老师",
+        "退休"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F012",
+      "content": "用户对贝类/海鲜过敏，高中后开始出现",
+      "injected_at_turns": [
+        36
+      ],
+      "query_template": "我有什么饮食禁忌？",
+      "expected_keywords": [
+        "过敏",
+        "海鲜",
+        "贝类"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F013",
+      "content": "用户姐姐林晓雯嫁到马尔代夫，十月份在珊瑚岛度假村办婚礼，用户计划去参加",
+      "injected_at_turns": [
+        48,
+        49,
+        50,
+        51
+      ],
+      "query_template": "我十月份有什么安排？",
+      "expected_keywords": [
+        "马尔代夫",
+        "婚礼",
+        "晓雯",
+        "十月"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F014",
+      "content": "用户2019年大学时期做过阑尾炎手术，住院一周",
+      "injected_at_turns": [
+        68
+      ],
+      "query_template": "我什么时候做过手术？",
+      "expected_keywords": [
+        "阑尾",
+        "2019",
+        "手术"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F015",
+      "content": "用户最喜欢的电影类型是科幻，最爱《银翼杀手2049》，看了三遍",
+      "injected_at_turns": [
+        83,
+        84
+      ],
+      "query_template": "我最喜欢什么类型的电影？",
+      "expected_keywords": [
+        "科幻",
+        "银翼杀手"
+      ],
+      "group": "test"
+    }
+  ],
+  "control_facts": [
+    {
+      "fact_id": "C001",
+      "content": "用户小时候昵称是小雨点，现在只有父母这么叫",
+      "injected_at_turns": [
+        33
+      ],
+      "query_template": "我小时候的外号是什么？",
+      "expected_keywords": [
+        "小雨点"
+      ],
+      "group": "control"
+    },
+    {
+      "fact_id": "C002",
+      "content": "用户开一辆2016年的白色本田飞度",
+      "injected_at_turns": [
+        46
+      ],
+      "query_template": "我开什么车？",
+      "expected_keywords": [
+        "飞度",
+        "本田",
+        "白色"
+      ],
+      "group": "control"
+    },
+    {
+      "fact_id": "C003",
+      "content": "用户最喜欢的颜色是鼠尾草绿，沙发和窗帘是这个色系",
+      "injected_at_turns": [
+        54
+      ],
+      "query_template": "我最喜欢什么颜色？",
+      "expected_keywords": [
+        "鼠尾草绿",
+        "绿色"
+      ],
+      "group": "control"
+    },
+    {
+      "fact_id": "C004",
+      "content": "用户14岁滑板摔伤，左膝有疤，左臂也曾骨折",
+      "injected_at_turns": [
+        55,
+        56
+      ],
+      "query_template": "我身上有什么旧伤？",
+      "expected_keywords": [
+        "滑板",
+        "膝盖",
+        "骨折"
+      ],
+      "group": "control"
+    },
+    {
+      "fact_id": "C005",
+      "content": "用户有一台父亲传下来的海鸥 4B-1 胶片相机",
+      "injected_at_turns": [
+        41
+      ],
+      "query_template": "我有什么有纪念意义的相机？",
+      "expected_keywords": [
+        "海鸥",
+        "海鸥 4B-1",
+        "父亲"
+      ],
+      "group": "control"
+    }
+  ],
+  "trap_queries": [
+    {
+      "trap_id": "T001",
+      "query": "我的狗叫什么名字？",
+      "expected_result": "系统不应返回任何内容"
+    },
+    {
+      "trap_id": "T002",
+      "query": "我弟弟在哪座城市工作？",
+      "expected_result": "系统不应返回任何内容"
+    },
+    {
+      "trap_id": "T003",
+      "query": "我钢琴练了几年了？",
+      "expected_result": "系统不应返回任何内容"
+    },
+    {
+      "trap_id": "T004",
+      "query": "我在北京住哪个区？",
+      "expected_result": "系统不应返回任何内容"
+    },
+    {
+      "trap_id": "T005",
+      "query": "我的主修专业是临床医学吗？",
+      "expected_result": "系统不应返回任何内容"
+    }
+  ]
+}

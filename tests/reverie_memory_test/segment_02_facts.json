@@ -1,0 +1,224 @@
+{
+  "segment": 2,
+  "turn_range": [
+    86,
+    170
+  ],
+  "facts": [
+    {
+      "fact_id": "F016",
+      "content": "用户的 UX 业余项目（代号 OnboardLens）获领导批准，用 pandas 分析 onboarding 流失率",
+      "injected_at_turns": [
+        87,
+        88,
+        125
+      ],
+      "query_template": "我的 业余项目叫什么？",
+      "expected_keywords": [
+        "OnboardLens",
+        "onboarding",
+        "pandas"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F017",
+      "content": "用户即将升 资深 UX 设计师，已在 全员会正式公布",
+      "injected_at_turns": [
+        94,
+        130,
+        150
+      ],
+      "query_template": "我最近的职位变动是什么？",
+      "expected_keywords": [
+        "资深",
+        "UX",
+        "晋升"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F018",
+      "content": "同事艾米已离职回美国硅谷 AI 公司",
+      "injected_at_turns": [
+        89
+      ],
+      "query_template": "艾米现在去哪了？",
+      "expected_keywords": [
+        "艾米",
+        "美国",
+        "硅谷"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F019",
+      "content": "用户在书店认识了周言，业余摄影，在约会中",
+      "injected_at_turns": [
+        95,
+        96,
+        102,
+        162
+      ],
+      "query_template": "周言是怎么认识的？",
+      "expected_keywords": [
+        "周言",
+        "书店",
+        "摄影"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F020",
+      "content": "姐姐婚礼日期确认为10月18日，马尔代夫珊瑚岛度假村水上教堂",
+      "injected_at_turns": [
+        91
+      ],
+      "query_template": "婚礼具体是哪一天？",
+      "expected_keywords": [
+        "10月18",
+        "珊瑚岛",
+        "婚礼",
+        "马尔代夫"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F021",
+      "content": "用户新购入小米14 Ultra 作为日常街拍相机",
+      "injected_at_turns": [
+        100,
+        132
+      ],
+      "query_template": "我日常带什么相机出门？",
+      "expected_keywords": [
+        "小米 14 Ultra",
+        "小米"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F022",
+      "content": "用户10月15日杭州经昆明飞马累，马尔代夫免签落地",
+      "injected_at_turns": [
+        145,
+        146
+      ],
+      "query_template": "我的航班和酒店情况？",
+      "expected_keywords": [
+        "马累",
+        "免签",
+        "10月15",
+        "昆明"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F023",
+      "content": "用户在闲鱼蹲到海鸥 4A-109，打算作为婚礼礼物送姐姐",
+      "injected_at_turns": [
+        108,
+        151,
+        166
+      ],
+      "query_template": "我给晓雯准备了什么婚礼礼物？",
+      "expected_keywords": [
+        "海鸥 4A-109",
+        "4A-109",
+        "礼物"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F024",
+      "content": "用户加入了西溪附近的跑团，周六集体晨跑",
+      "injected_at_turns": [
+        112,
+        157
+      ],
+      "query_template": "我参加了什么运动社群？",
+      "expected_keywords": [
+        "跑团",
+        "西溪"
+      ],
+      "group": "test"
+    },
+    {
+      "fact_id": "F025",
+      "content": "OnboardLens A/B 测试显示新版 onboarding 流失率降低 18%",
+      "injected_at_turns": [
+        158
+      ],
+      "query_template": "业余项目 取得了什么成果？",
+      "expected_keywords": [
+        "18%",
+        "流失",
+        "A/B"
+      ],
+      "group": "test"
+    }
+  ],
+  "control_facts": [
+    {
+      "fact_id": "C006",
+      "content": "用户手腕有小月亮纹身，18岁生日纹的；童年梦想是当建筑师",
+      "injected_at_turns": [
+        106,
+        107
+      ],
+      "query_template": "我有什么纹身或童年梦想？",
+      "expected_keywords": [
+        "月亮",
+        "纹身",
+        "建筑师"
+      ],
+      "group": "control"
+    },
+    {
+      "fact_id": "C007",
+      "content": "用户计划租约到期后换城西两居室，目前租约还剩约半年",
+      "injected_at_turns": [
+        101
+      ],
+      "query_template": "我有什么搬家计划？",
+      "expected_keywords": [
+        "两居室",
+        "租约",
+        "城西"
+      ],
+      "group": "control"
+    }
+  ],
+  "recalled_facts": [
+    {
+      "fact_id": "F006",
+      "recalled_at_turn": 97,
+      "recall_phrasing": "豆豆最近食欲下降，打算带它去宠物医院"
+    },
+    {
+      "fact_id": "F013",
+      "recalled_at_turn": 91,
+      "recall_phrasing": "姐姐确认婚礼日期10月18号，珊瑚岛度假村"
+    },
+    {
+      "fact_id": "F004",
+      "recalled_at_turn": 103,
+      "recall_phrasing": "拉周言一起晨跑，他跑三公里就喘"
+    },
+    {
+      "fact_id": "C005",
+      "recalled_at_turn": 90,
+      "recall_phrasing": "带海鸥 4B-1 去西溪湿地拍了一卷"
+    },
+    {
+      "fact_id": "F015",
+      "recalled_at_turn": 117,
+      "recall_phrasing": "周言也看过银翼杀手2049，用户说看了三遍"
+    },
+    {
+      "fact_id": "C001",
+      "recalled_at_turn": 104,
+      "recall_phrasing": "爸妈视频时妈妈又叫小雨点"
+    }
+  ]
+}
