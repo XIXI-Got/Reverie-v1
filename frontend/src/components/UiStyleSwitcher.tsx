@@ -21,14 +21,20 @@ const STYLE_NAME_KEYS: Record<string, string> = {
   '4': 'uiStyle.surreal',
   '5': 'uiStyle.darkBlue',
   '6': 'uiStyle.saltCaramel',
+  '7': 'uiStyle.cherryPink',
+  '8': 'uiStyle.mistyPine',
+  '9': 'uiStyle.neonNight',
 }
 
 export function UiStyleSwitcher({
   style,
   onStyleChange,
+  menuInline = false,
 }: {
   style: UiStyleId
   onStyleChange: (id: UiStyleId) => void
+  /** Mobile hamburger menu: expand panel inline instead of absolute dropdown */
+  menuInline?: boolean
 }) {
   const { t } = useT()
   const [open, setOpen] = useState(false)
@@ -90,7 +96,7 @@ export function UiStyleSwitcher({
   const currentName = current ? styleName(current.id) : ''
 
   return (
-    <div className="ui-style-switcher" ref={wrapRef}>
+    <div className={`ui-style-switcher${menuInline ? ' ui-style-switcher--inline' : ''}`} ref={wrapRef}>
       <button
         type="button"
         className={`ui-style-toggle${open ? ' active' : ''}`}

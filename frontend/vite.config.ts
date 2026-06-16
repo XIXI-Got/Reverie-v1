@@ -17,7 +17,12 @@ export default defineConfig({
         target: 'http://localhost:8080',
         changeOrigin: true,
       },
-      // Auth still served by the legacy server.py on 8000 (until migrated)
+      // Auth on api.py (same port as REST API)
+      '/api/auth': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      // Legacy server.py routes (hooks, dashboard HTML)
       '/auth': {
         target: 'http://localhost:8000',
         changeOrigin: true,

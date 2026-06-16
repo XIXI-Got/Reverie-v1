@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { api, type BucketMeta, type NetworkNode, type NetworkEdge } from '../lib/api'
 import { useT } from '../contexts/LanguageContext'
+import { useIsMobile } from '../lib/useIsMobile'
 
 function readCssVar(name: string, fallback = ''): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
@@ -81,6 +82,12 @@ type NetworkTuning = {
   glowEdgeBoost: number
   glowDimEdge: number
   glowDimNode: number
+}
+
+function networkLayoutTuning(tuning: NetworkTuning, uniformRing: boolean): NetworkTuning {
+  if (!uniformRing) return tuning
+  const spread = (tuning.wingSpreadX + tuning.wingSpreadY) / 2
+  return { ...tuning, wingSpreadX: spread, wingSpreadY: spread }
 }
 
 const NETWORK_TUNING_DEFAULTS: NetworkTuning = {
@@ -350,6 +357,22 @@ function networkCanvasPoint(canvas: HTMLCanvasElement, clientX: number, clientY:
   }
 }
 
+function networkPinchDistance(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+): number {
+  const dx = a.x - b.x
+  const dy = a.y - b.y
+  return Math.sqrt(dx * dx + dy * dy)
+}
+
+function networkPinchMidpoint(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+): { x: number; y: number } {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+}
+
 type NetworkVel = { vx: number; vy: number }
 
 const NETWORK_MIN_SPEED = 0.04
@@ -448,6 +471,7 @@ export function NetworkPage({
   buckets: BucketMeta[]
 }) {
   const { t } = useT()
+  const isMobile = useIsMobile()
 
   function networkTypeLabel(type: string): string {
     switch (type) {
@@ -484,6 +508,17 @@ export function NetworkPage({
     lastSampleT: number
     moved: boolean
     hitId: string | null
+  } | null>(null)
+  const pointersRef = useRef(new Map<number, { x: number; y: number }>())
+  const pinchRef = useRef<{
+    startDist: number
+    startScale: number
+    startPanX: number
+    startPanY: number
+    anchorX: number
+    anchorY: number
+    worldX: number
+    worldY: number
   } | null>(null)
   const draggingNodesRef = useRef<Set<string>>(new Set())
   const velocitiesRef = useRef<Record<string, NetworkVel>>({})
@@ -674,11 +709,11 @@ export function NetworkPage({
         if (!canvas) return
         const W = canvas.offsetWidth || 800
         const H = canvas.offsetHeight || 600
-        const t = tuningRef.current
+        const layoutTuning = networkLayoutTuning(tuningRef.current, isMobile)
 
         seedRef.current = { nodes, edges, layout }
-        const positions = networkComputeInitialLayout(nodes, edges, layout, W, H, t)
-        settleLayout(nodes, edges, positions, t)
+        const positions = networkComputeInitialLayout(nodes, edges, layout, W, H, layoutTuning)
+        settleLayout(nodes, edges, positions, layoutTuning)
 
         dataRef.current = { nodes, edges, positions }
         velocitiesRef.current = {}
@@ -691,7 +726,7 @@ export function NetworkPage({
         }
       })
     return () => { cancelled = true }
-  }, [settleLayout])
+  }, [settleLayout, isMobile, t])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -726,6 +761,35 @@ export function NetworkPage({
     if (!data || !canvas || loading) return
 
     const { x, y } = networkCanvasPoint(canvas, e.clientX, e.clientY)
+    pointersRef.current.set(e.pointerId, { x, y })
+
+    if (pointersRef.current.size === 2) {
+      if (dragRef.current) {
+        try { canvas.releasePointerCapture(dragRef.current.pointerId) } catch { /* ignore */ }
+        dragRef.current = null
+        draggingNodesRef.current.clear()
+        canvas.classList.remove('network-canvas-grabbing')
+      }
+      setTooltip(null)
+      const [p1, p2] = Array.from(pointersRef.current.values())
+      const mid = networkPinchMidpoint(p1, p2)
+      const view = viewRef.current
+      const world = networkScreenToWorld(mid.x, mid.y, view)
+      pinchRef.current = {
+        startDist: Math.max(24, networkPinchDistance(p1, p2)),
+        startScale: view.scale,
+        startPanX: view.panX,
+        startPanY: view.panY,
+        anchorX: mid.x,
+        anchorY: mid.y,
+        worldX: world.x,
+        worldY: world.y,
+      }
+      return
+    }
+
+    if (pointersRef.current.size > 2) return
+
     const tSec = (performance.now() - animStartRef.current) / 1000
     const world = networkScreenToWorld(x, y, viewRef.current)
     const hitId = networkHitTest(world.x, world.y, data, tSec, tuningRef.current)
@@ -762,6 +826,26 @@ export function NetworkPage({
     if (!data || !canvas) return
 
     const { x, y } = networkCanvasPoint(canvas, e.clientX, e.clientY)
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x, y })
+    }
+
+    if (pointersRef.current.size >= 2 && pinchRef.current) {
+      if (tooltip) setTooltip(null)
+      const [p1, p2] = Array.from(pointersRef.current.values()).slice(0, 2)
+      const pinch = pinchRef.current
+      const dist = Math.max(24, networkPinchDistance(p1, p2))
+      const mid = networkPinchMidpoint(p1, p2)
+      const factor = dist / pinch.startDist
+      const nextScale = Math.min(3, Math.max(0.35, pinch.startScale * factor))
+      const view = viewRef.current
+      view.scale = nextScale
+      view.panX = mid.x - pinch.worldX * nextScale
+      view.panY = mid.y - pinch.worldY * nextScale
+      canvas.classList.add('network-canvas-grabbing')
+      return
+    }
+
     const drag = dragRef.current
 
     if (drag && drag.pointerId === e.pointerId) {
@@ -843,7 +927,18 @@ export function NetworkPage({
     const canvas = canvasRef.current
     const data = dataRef.current
     const drag = dragRef.current
-    if (!canvas || !drag || drag.pointerId !== e.pointerId) return
+    pointersRef.current.delete(e.pointerId)
+
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null
+    }
+
+    if (!canvas || !drag || drag.pointerId !== e.pointerId) {
+      if (pointersRef.current.size === 0) {
+        canvas?.classList.remove('network-canvas-grabbing')
+      }
+      return
+    }
 
     canvas.releasePointerCapture(e.pointerId)
     canvas.classList.remove('network-canvas-grabbing')
@@ -868,7 +963,7 @@ export function NetworkPage({
   function handlePointerLeave() {
     if (hoveredIdRef.current !== null) hoveredIdRef.current = null
     canvasRef.current?.classList.remove('network-canvas-node')
-    setTooltip(null)
+    if (pointersRef.current.size === 0) setTooltip(null)
   }
 
   function handleDoubleClick() {
