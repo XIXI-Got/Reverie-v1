@@ -13,6 +13,7 @@ export const en: Messages = {
     test: '>Test Debug (dev only)',
     menu: 'Menu',
     openMenu: 'Open navigation menu',
+    closeMenu: 'Close menu',
   },
   common: {
     save: 'Save',
@@ -117,6 +118,7 @@ export const en: Messages = {
     sendFailed: 'Failed to send',
     sendCancelled: 'Send cancelled',
     newConversation: 'New conversation',
+    openTools: 'Open toolbar',
     brandNew: 'Brand new',
     importNew: 'New from import',
     conversationList: 'Conversations',
@@ -455,6 +457,9 @@ export const en: Messages = {
     surreal: 'Modern surreal',
     darkBlue: 'Dark blue',
     saltCaramel: 'Salt & caramel',
+    cherryPink: 'Cherry pink',
+    mistyPine: 'Misty pine',
+    neonNight: 'Neon night',
   },
   scores: {
     interest: 'Interest',

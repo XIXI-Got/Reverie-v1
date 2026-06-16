@@ -11,6 +11,7 @@ export const zh = {
     test: '>测试调试（仅测试显示）',
     menu: '菜单',
     openMenu: '打开导航菜单',
+    closeMenu: '关闭菜单',
   },
   common: {
     save: '保存',
@@ -115,6 +116,7 @@ export const zh = {
     sendFailed: '发送失败',
     sendCancelled: '已取消发送',
     newConversation: '新建对话',
+    openTools: '打开工具栏',
     brandNew: '完全全新',
     importNew: '导入记忆新建',
     conversationList: '对话列表',
@@ -453,6 +455,9 @@ export const zh = {
     surreal: '现代超现实',
     darkBlue: '暗蓝',
     saltCaramel: '海盐焦糖',
+    cherryPink: '樱粉',
+    mistyPine: '雾松',
+    neonNight: '霓虹夜',
   },
   scores: {
     interest: '兴趣',

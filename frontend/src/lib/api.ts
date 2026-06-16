@@ -2,15 +2,21 @@
  * Reverie Dashboard API Client (Scheme B)
  * Proxies to api.py on :8080 for all /api/* endpoints.
  * All /api/* responses follow the standard format: { success: bool, data: T, error: string|null }
- * Auth endpoints still go to legacy server.py (different response shapes).
+ * Auth: /api/auth/* on api.py (cookie for same-origin web, Bearer token for Capacitor).
  */
 
-const BASE = ''
+import { authHeader, clearAuthToken, setAuthToken } from './authToken'
+
+const BASE = import.meta.env.VITE_API_BASE ?? ''
 
 async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(await authHeader()),
+      ...(init?.headers || {}),
+    },
     ...init,
   })
 
@@ -40,25 +46,40 @@ export interface AuthStatus {
 }
 
 export const auth = {
-  status: () => jsonFetch<AuthStatus>('/auth/status'),
-  setup: (password: string) => jsonFetch<{ ok: true }>('/auth/setup', {
-    method: 'POST',
-    body: JSON.stringify({ password }),
-  }),
-  login: (password: string) => jsonFetch<{ ok: true }>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ password }),
-  }),
-  logout: () => fetch('/auth/logout', { method: 'POST', credentials: 'include' }),
+  status: () => jsonFetch<AuthStatus>('/api/auth/status'),
+  setup: async (password: string) => {
+    const res = await jsonFetch<{ ok: true; token?: string }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    })
+    if (res.token) await setAuthToken(res.token)
+    return res
+  },
+  login: async (password: string) => {
+    const res = await jsonFetch<{ ok: true; token?: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    })
+    if (res.token) await setAuthToken(res.token)
+    return res
+  },
+  logout: async () => {
+    await clearAuthToken()
+    return fetch(`${BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' })
+  },
   changePassword: async (current: string, newPwd: string) => {
-    const res = await fetch('/auth/change-password', {
+    const res = await fetch(`${BASE}/api/auth/change-password`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await authHeader()),
+      },
       body: JSON.stringify({ current, new: newPwd }),
     })
     const body = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(body.error || '修改密码失败')
+    if (body.token) await setAuthToken(body.token)
     return body
   },
 }
@@ -685,8 +706,13 @@ export const api = {
     const form = new FormData()
     form.append('file', file)
     const res = await fetch(
-      `/api/conversations/${encodeURIComponent(conversationId)}/attachments`,
-      { method: 'POST', credentials: 'include', body: form },
+      `${BASE}/api/conversations/${encodeURIComponent(conversationId)}/attachments`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: await authHeader(),
+        body: form,
+      },
     )
     if (!res.ok) {
       const text = await res.text().catch(() => '')
@@ -706,11 +732,15 @@ export const api = {
     attachmentIds?: string[],
   ) => {
     const res = await fetch(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+      `${BASE}/api/conversations/${encodeURIComponent(conversationId)}/messages`,
       {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          ...(await authHeader()),
+        },
         body: JSON.stringify({
           content,
           ...settings,

@@ -64,6 +64,27 @@ export function MemoriesPage({
     ['feel', t('memories.filterFeel')] as const,
   ]
 
+  const statsRow = (
+    <div className="stats-row">
+      <div className="stat-block">
+        <div className="stat-label">{t('memories.totalCount')}</div>
+        <div className="stat-num">{loading ? '…' : buckets.length}</div>
+        <div className="stat-sub">{t('common.memoriesUnit')}</div>
+      </div>
+      <div className="stat-block">
+        <div className="stat-label">{t('memories.pinnedCount')}</div>
+        <div className="stat-num">{loading ? '…' : pinned}</div>
+        <div className="stat-sub">{t('memories.highestWeight')}</div>
+      </div>
+      {latest && (
+        <div className="stat-block">
+          <div className="stat-label">{t('memories.latestUpdate')}</div>
+          <div className="stat-num-date">{formatDate(latest)}</div>
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <div className="page memories-page">
       <div className="memories-tabs">
@@ -83,29 +104,12 @@ export function MemoriesPage({
         </button>
       </div>
 
+      {statsRow}
+
       {tab === 'vault' ? (
         <MemoryVaultPage initialGroupId={vaultGroupId} />
       ) : (
         <>
-      <div className="stats-row">
-        <div className="stat-block">
-          <div className="stat-label">{t('memories.totalCount')}</div>
-          <div className="stat-num">{loading ? '…' : buckets.length}</div>
-          <div className="stat-sub">{t('common.memoriesUnit')}</div>
-        </div>
-        <div className="stat-block">
-          <div className="stat-label">{t('memories.pinnedCount')}</div>
-          <div className="stat-num">{loading ? '…' : pinned}</div>
-          <div className="stat-sub">{t('memories.highestWeight')}</div>
-        </div>
-        {latest && (
-          <div className="stat-block">
-            <div className="stat-label">{t('memories.latestUpdate')}</div>
-            <div className="stat-num-date">{formatDate(latest)}</div>
-          </div>
-        )}
-      </div>
-
       <div className="filter-bar">
         {baseFilters.map(([key, label]) => (
           <button

@@ -19,6 +19,8 @@ import { parseCardIdFromMemoryRef } from '../lib/memoryCardRef'
 import { setLastMemoryGroupId } from '../lib/memoryGroupPrefs'
 import { ChatMarkdown } from './ChatMarkdown'
 import { useT } from '../contexts/LanguageContext'
+import { useIsMobile } from '../lib/useIsMobile'
+import { useVisualViewportBottomInset } from '../lib/useVisualViewportBottomInset'
 
 export type ChatBoot = {
   conversationId?: string
@@ -125,6 +127,8 @@ export function ChatPage({
 }) {
   const { t, formatTime } = useT()
   const mascotState = useMascotState()
+  const isMobile = useIsMobile()
+  const keyboardInset = useVisualViewportBottomInset()
 
   function formatConvTime(iso?: string): string {
     if (!iso) return '—'
@@ -185,6 +189,10 @@ export function ChatPage({
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [mobileRailOpen, setMobileRailOpen] = useState(false)
+
+  const chatLayoutRef = useRef<HTMLDivElement>(null)
+  const mobileRailSwipeRef = useRef<{ x: number; y: number } | null>(null)
 
   const loadList = useCallback(async (q?: string) => {
     setLoadingList(true)
@@ -268,6 +276,47 @@ export function ChatPage({
   }, [boot])
 
   useEffect(() => {
+    if (!isMobile) return
+    const el = chatLayoutRef.current
+    if (!el) return
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (mobileRailOpen) return
+      const touch = e.touches[0]
+      if (!touch || touch.clientX > 28) return
+      mobileRailSwipeRef.current = { x: touch.clientX, y: touch.clientY }
+    }
+
+    const onTouchMove = (e: TouchEvent) => {
+      const start = mobileRailSwipeRef.current
+      if (!start || mobileRailOpen) return
+      const touch = e.touches[0]
+      if (!touch) return
+      const dx = touch.clientX - start.x
+      const dy = Math.abs(touch.clientY - start.y)
+      if (dx > 48 && dy < 60) {
+        setMobileRailOpen(true)
+        mobileRailSwipeRef.current = null
+      }
+    }
+
+    const onTouchEnd = () => {
+      mobileRailSwipeRef.current = null
+    }
+
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    el.addEventListener('touchmove', onTouchMove, { passive: true })
+    el.addEventListener('touchend', onTouchEnd, { passive: true })
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true })
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart)
+      el.removeEventListener('touchmove', onTouchMove)
+      el.removeEventListener('touchend', onTouchEnd)
+      el.removeEventListener('touchcancel', onTouchEnd)
+    }
+  }, [isMobile, mobileRailOpen])
+
+  useEffect(() => {
     if (activeId) loadConversation(activeId)
     else {
       setMessages([])
@@ -291,7 +340,14 @@ export function ChatPage({
     return groupLabels[id] || `${id.slice(0, 8)}…`
   }
 
+  function closeMobileRail() {
+    setMobileRailOpen(false)
+    setNewMenuOpen(false)
+    setMoreOpen(false)
+  }
+
   function openImportDrawer() {
+    if (isMobile) closeMobileRail()
     setDrawerMode('import')
     setDrawerOpen(true)
     setConfirmDeleteId(null)
@@ -305,6 +361,7 @@ export function ChatPage({
   }
 
   function openGroupBind() {
+    if (isMobile) closeMobileRail()
     setDrawerMode('group')
     setDrawerOpen(true)
     setConfirmDeleteId(null)
@@ -339,6 +396,7 @@ export function ChatPage({
   }
 
   function handleNewChat(nextDraftGroupId?: string | null) {
+    if (isMobile) closeMobileRail()
     setActiveId(null)
     setMessages([])
     setConvMeta(null)
@@ -443,6 +501,7 @@ function IconImport() {
   }, [drawerOpen, drawerMode])
 
   function openConversationDrawer() {
+    if (isMobile) closeMobileRail()
     setDrawerMode('conversations')
     setDrawerOpen(true)
     setConfirmDeleteId(null)
@@ -457,6 +516,7 @@ function IconImport() {
   }
 
   function openMemorySearch() {
+    if (isMobile) closeMobileRail()
     setDrawerMode('memories')
     setDrawerOpen(true)
     setConfirmDeleteId(null)
@@ -713,9 +773,35 @@ function IconImport() {
     : { thinking: '', content: streamBuf }
 
   return (
-    <div className="chat-layout">
+    <div
+      ref={chatLayoutRef}
+      className="chat-layout"
+      style={isMobile ? { '--chat-keyboard-offset': `${keyboardInset}px` } as React.CSSProperties : undefined}
+    >
+      {isMobile && (
+        <>
+          {!mobileRailOpen && (
+            <button
+              type="button"
+              className="chat-rail-handle"
+              aria-label={t('chat.openTools')}
+              onClick={() => setMobileRailOpen(true)}
+            >
+              <span className="chat-rail-handle-chevron" aria-hidden>››</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className={`chat-rail-backdrop${mobileRailOpen ? ' visible' : ''}`}
+            aria-label={t('nav.closeMenu')}
+            aria-hidden={!mobileRailOpen}
+            tabIndex={mobileRailOpen ? 0 : -1}
+            onClick={closeMobileRail}
+          />
+        </>
+      )}
       {/* Left rail — icons + mascot */}
-      <aside className="chat-rail">
+      <aside className={`chat-rail${isMobile ? ' chat-rail--drawer' : ''}${isMobile && mobileRailOpen ? ' open' : ''}`}>
         <div className="chat-rail-icons">
           <div className="chat-rail-new-wrap" ref={newMenuRef}>
             <button
@@ -776,9 +862,11 @@ function IconImport() {
             )}
           </div>
         </div>
-        <div className="chat-rail-mascot">
-          <ClaudeMascot state={mascotState} compact />
-        </div>
+        {!isMobile && (
+          <div className="chat-rail-mascot">
+            <ClaudeMascot state={mascotState} compact />
+          </div>
+        )}
       </aside>
 
       {/* Drawer overlay */}
@@ -790,7 +878,7 @@ function IconImport() {
 
       {/* Conversation drawer — always mounted for slide animation */}
       <div
-        className={`chat-drawer${drawerOpen ? ' open' : ''}`}
+        className={`chat-drawer${drawerOpen ? ' open' : ''}${isMobile ? ' chat-drawer--from-right' : ''}`}
         aria-hidden={!drawerOpen}
       >
         {drawerMode === 'conversations' ? (
@@ -1088,6 +1176,12 @@ function IconImport() {
                       e.preventDefault()
                       handleSend()
                     }
+                  }}
+                  onFocus={() => {
+                    if (!isMobile) return
+                    requestAnimationFrame(() => {
+                      textareaRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+                    })
                   }}
                   disabled={streaming}
                 />
