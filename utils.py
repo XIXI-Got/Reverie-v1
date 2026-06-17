@@ -219,8 +219,9 @@ def load_config(config_path: str = None) -> dict:
         "memory_match": {
             "default_mode": "fuzzy",
             "use_static_associations": True,
-            "semantic_associations": False,
+            "semantic_associations": True,
             "semantic_min_cosine": 0.55,
+            "min_score": 0.15,
             "associations": {},
         },
         "surfacing": {
@@ -276,8 +277,11 @@ def load_config(config_path: str = None) -> dict:
     # --- Load user config from YAML file ---
     # --- 从 YAML 文件加载用户自定义配置 ---
     if config_path is None:
-        config_path = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "config.yaml"
+        config_path = (
+            os.environ.get("REVERIE_CONFIG")
+            or os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "config.yaml"
+            )
         )
 
     config = defaults.copy()
@@ -327,11 +331,11 @@ def load_config(config_path: str = None) -> dict:
 
     env_embed_model = get_env("REVERIE_EMBEDDING_MODEL")
     if env_embed_model:
-        config.setdefault("embedding", {})["model"] = env_embed_model
+        config["embedding"]["model"] = config["embedding"].get("model") or env_embed_model
 
     env_embed_base_url = get_env("REVERIE_EMBEDDING_BASE_URL")
     if env_embed_base_url:
-        config.setdefault("embedding", {})["base_url"] = env_embed_base_url
+        config["embedding"]["base_url"] = config["embedding"].get("base_url") or env_embed_base_url
 
     # Separate embedding API key (e.g. Alibaba Bailian/DashScope) when the
     # embedding provider differs from the LLM provider. Falls back to

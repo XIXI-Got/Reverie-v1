@@ -36,29 +36,31 @@ RESULTS_DIR = HERE / "results"
 
 PROFILES = {
     "fuzzy_0.3": {
-        "name": "Fuzzy only (threshold=0.3)",
+        "name": "Fuzzy only (min_score=0.15)",
         "config": {
             "embedding": {"enabled": False},
             "chains": {"enabled": True},
+            "memory_match": {"min_score": 0.15},
             "surfacing": {"fuzzy_threshold": 0.3},
         },
         "port": 8081,
         "env": {},
         "skip_if": "run_fuzzy_0.3.json",
     },
-    "fuzzy_0.6": {
-        "name": "Fuzzy only (threshold=0.6)",
+    "fuzzy_0.25": {
+        "name": "Fuzzy only (min_score=0.25)",
         "config": {
             "embedding": {"enabled": False},
             "chains": {"enabled": True},
-            "surfacing": {"fuzzy_threshold": 0.6},
+            "memory_match": {"min_score": 0.25},
+            "surfacing": {"fuzzy_threshold": 0.3},
         },
         "port": 8082,
         "env": {},
-        "skip_if": "run_fuzzy_0.6.json",
+        "skip_if": "run_fuzzy_0.25.json",
     },
     "ollama_fuzzy": {
-        "name": "Ollama bge-large-zh-v1.5 + Fuzzy (thresh=0.3)",
+        "name": "Ollama bge-large-zh-v1.5 + vectors",
         "config": {
             "embedding": {
                 "enabled": True,
@@ -71,14 +73,14 @@ PROFILES = {
                 "startup_wait_seconds": 30,
             },
             "chains": {"enabled": True},
-            "surfacing": {"fuzzy_threshold": 0.3},
+            "memory_match": {"min_score": 0.15},
         },
         "port": 8083,
         "env": {},
         "skip_if": "run_ollama_fuzzy.json",
     },
     "gemini_fuzzy": {
-        "name": "Gemini embedding-001 + Fuzzy (thresh=0.3)",
+        "name": "Gemini embedding-001 + vectors",
         "config": {
             "embedding": {
                 "enabled": True,
@@ -87,7 +89,7 @@ PROFILES = {
                 "auto_start_ollama": False,
             },
             "chains": {"enabled": True},
-            "surfacing": {"fuzzy_threshold": 0.3},
+            "memory_match": {"min_score": 0.15},
         },
         "port": 8084,
         "env_key": "REVERIE_API_KEY",
@@ -178,13 +180,15 @@ def run_profile(profile_id: str, profile: dict, skip_existing: bool = False,
     env["REVERIE_BUCKETS_DIR"] = str(bucket_dir)
     env["API_PORT"] = str(port)
 
+    api_log = ROOT / f"api_{profile_id}.log"
     api_proc = subprocess.Popen(
         [sys.executable, "api.py"],
         cwd=str(ROOT),
         env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=open(api_log, "w", encoding="utf-8"),
+        stderr=subprocess.STDOUT,
     )
+    print(f"  API logs → {api_log.name}")
     print(f"  API PID: {api_proc.pid}")
 
     try:
@@ -205,7 +209,7 @@ def run_profile(profile_id: str, profile: dict, skip_existing: bool = False,
             "--reset",
         ]
         print(f"  Running test_loop ...")
-        result = subprocess.run(cmd, cwd=str(HERE), capture_output=False, timeout=600)
+        result = subprocess.run(cmd, cwd=str(HERE), capture_output=False)
         if result.returncode != 0:
             print(f"  [FAIL] test_loop exited with code {result.returncode}")
             return False
@@ -289,11 +293,11 @@ def generate_csv(profile_ids: list[str]) -> None:
         print(f"\n  {r['profile']} — {r['name']}")
         print(f"    TEST overall:  {r['test_overall']}")
         print(f"    TEST checkpoints: ", end="")
-        cps = [f"@{k}→{r[f'test_cp{k}']}" for k in sorted(r) if k.startswith("test_cp")]
+        cps = [f"@{k.removeprefix('test_cp')}→{r[k]}" for k in sorted(r) if k.startswith("test_cp")]
         print("  ".join(cps))
         print(f"    CONTROL overall: {r['control_overall']}")
         print(f"    CONTROL offsets: ", end="")
-        cos = [f"+{k}→{r[f'ctl_off{k}']}" for k in sorted(r) if k.startswith("ctl_off")]
+        cos = [f"+{k.removeprefix('ctl_off')}→{r[k]}" for k in sorted(r) if k.startswith("ctl_off")]
         print("  ".join(cos))
         print(f"    Hallucination:  {r['hallucination']}")
 

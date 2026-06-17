@@ -37,7 +37,7 @@ def set_api_base(base: str) -> None:
 
 
 def _api(path: str, method: str = "GET", json_data: dict | None = None,
-         params: dict | None = None, timeout: int = 10) -> requests.Response:
+         params: dict | None = None, timeout: int = 60) -> requests.Response:
     kwargs: dict = {"timeout": timeout}
     if json_data is not None:
         kwargs["json"] = json_data
@@ -357,7 +357,7 @@ def print_summary(results: dict):
         print("\n  召回率趋势（TEST 组）：")
         for cp in sorted(by_cp):
             passed = sum(by_cp[cp]); total = len(by_cp[cp])
-            bar = "█" * int(passed / total * 20) + "░" * (20 - int(passed / total * 20))
+            bar = "#" * int(passed / total * 20) + " " * (20 - int(passed / total * 20))
             print(f"    轮次 {cp:>4}  {bar}  {passed}/{total} ({passed/total:.0%})")
 
     if ctl:
@@ -367,7 +367,7 @@ def print_summary(results: dict):
         print("\n  CONTROL 组按偏移召回率：")
         for off in sorted(by_offset, key=lambda x: x if isinstance(x, int) else 0):
             passed = sum(by_offset[off]); total = len(by_offset[off])
-            bar = "█" * int(passed / total * 20) + "░" * (20 - int(passed / total * 20))
+            bar = "#" * int(passed / total * 20) + " " * (20 - int(passed / total * 20))
             print(f"    +{off:>3} 轮  {bar}  {passed}/{total} ({passed/total:.0%})")
 
 

@@ -82,6 +82,9 @@ async def active_memory_query(
     kws = expand_keywords(keywords_for_search(kw, mode), config)
     limit = max(1, min(int(limit), 100))
 
+    sem_enabled = bool(mm.get("semantic_associations", True))
+    min_score = float(mm.get("min_score", 0.15))
+
     hits: list[dict] = []
     seen_ids: set[str] = set()
 
@@ -149,10 +152,9 @@ async def active_memory_query(
         })
 
     if (
-        bool(mm.get("semantic_associations", False))
-        and embedding_engine
+        sem_enabled
+        and embedding_engine is not None
         and getattr(embedding_engine, "enabled", False)
-        and len(hits) < max(3, limit // 3)
     ):
         hits = await _semantic_supplement(
             hits, kw, config, bucket_mgr, embedding_engine, mode, limit, seen_ids,
@@ -181,6 +183,9 @@ async def active_memory_query(
             hits = sa_merge(hits, activation_map, config, score_field="score")
         except Exception as e:
             logger.warning(f"Spreading activation failed (fallback to score-sort): {e}")
+
+    # ── Post-filter: discard weak hits ──
+    hits = [h for h in hits if float(h.get("score") or 0) >= min_score]
 
     return hits[:limit]
 
