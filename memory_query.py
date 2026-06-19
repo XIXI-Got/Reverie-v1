@@ -16,6 +16,8 @@ from memory_match import (
     resolve_match_mode,
     score_text_match,
     text_matches_query,
+    build_bigram_df,
+    content_bigrams_are_all_absent,
 )
 from network_graph import load_chain_memory_buckets
 from spreading_activation import activate as sa_activate, merge_scores as sa_merge
@@ -83,7 +85,6 @@ async def active_memory_query(
     limit = max(1, min(int(limit), 100))
 
     sem_enabled = bool(mm.get("semantic_associations", True))
-    min_score = float(mm.get("min_score", 0.15))
 
     hits: list[dict] = []
     seen_ids: set[str] = set()
@@ -126,6 +127,10 @@ async def active_memory_query(
         logger.warning(f"active_memory_query bucket load: {e}")
         buckets = []
 
+    bigram_df = build_bigram_df(buckets) if buckets else {}
+    anchor_penalty = float(mm.get("content_anchor_penalty", 0.15))
+    anchor_enabled = bool(mm.get("content_anchor_enabled", True))
+
     for b in buckets:
         bid = b.get("id", "")
         if not bid or bid in seen_ids:
@@ -160,6 +165,11 @@ async def active_memory_query(
             hits, kw, config, bucket_mgr, embedding_engine, mode, limit, seen_ids,
         )
 
+    # ── Content-anchor penalty: suppress trap queries ──
+    if anchor_enabled and content_bigrams_are_all_absent(kw, bigram_df):
+        for h in hits:
+            h["score"] = round(float(h.get("score", 0)) * anchor_penalty, 4)
+
     hits.sort(
         key=lambda h: (
             -float(h.get("score") or 0),
@@ -183,9 +193,6 @@ async def active_memory_query(
             hits = sa_merge(hits, activation_map, config, score_field="score")
         except Exception as e:
             logger.warning(f"Spreading activation failed (fallback to score-sort): {e}")
-
-    # ── Post-filter: discard weak hits ──
-    hits = [h for h in hits if float(h.get("score") or 0) >= min_score]
 
     return hits[:limit]
 

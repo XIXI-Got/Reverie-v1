@@ -52,3 +52,28 @@ docs/topic_slicing_rules.md
 tests/integration/
 tests/regression/
 tests/unit/
+
+# ── 测试产出文件（可重新生成，不需要追踪） ──────────────────────
+# 测试结果与对比数据
+tests/reverie_memory_test/results/
+tests/**/results/
+**/comparison.csv
+**/calibration_result.json
+**/trap_diagnostics/
+
+# 合并/生成的测试数据集
+tests/reverie_memory_test/test_data.json
+
+# 前端
+frontend/.env.example
+
+# Embedding / 向量库本地数据
+*.db-journal
+*.db-wal
+embedding_cache/
+
+# 桌面服务残留
+*.lock
+
+# 其他
+.cursor/

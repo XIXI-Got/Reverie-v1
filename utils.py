@@ -124,6 +124,18 @@ def load_config(config_path: str = None) -> dict:
         # --- Phase 3: Conversation context buffer for automatic topic awakening ---
         # Rolling window of recent dialogue turns; every N turns auto-construct query and
         # fire internal breath (in RAM only). Claude may optionally call context_peek().
+        # --- Chunk mode: baseline | contextual | late_window ---
+        "chunking": {
+            "mode": "baseline",
+            "contextual": {
+                "contextualizer_model": "deepseek-chat",
+                "provider": "litellm",
+                "context_window_turns": 15,
+            },
+            "late_window": {
+                "context_window_turns": 15,
+            },
+        },
         "context_buffer": {
             "window_size": 5,      # keep last N turns in buffer
             "trigger_every": 3,    # every K turns, auto-trigger internal breath from buffer content
@@ -221,7 +233,8 @@ def load_config(config_path: str = None) -> dict:
             "use_static_associations": True,
             "semantic_associations": True,
             "semantic_min_cosine": 0.55,
-            "min_score": 0.15,
+            "content_anchor_enabled": True,
+            "content_anchor_penalty": 0.15,
             "associations": {},
         },
         "surfacing": {
