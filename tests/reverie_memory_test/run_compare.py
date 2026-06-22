@@ -9,7 +9,7 @@ Profiles:
   fuzzy_0.3     fuzzy-only, threshold=0.3  (baseline, copy existing run_001)
   fuzzy_0.6     fuzzy-only, threshold=0.6  (tighter hallucination check)
   ollama_fuzzy  ollama bge-large-zh-v1.5 + fuzzy hybrid, threshold=0.3
-  gemini_fuzzy  gemini-embedding-001 + fuzzy hybrid, threshold=0.3  (needs key)
+  bailian_fuzzy  百炼 text-embedding-v4 + vectors (needs key)
 
 Usage:
   python run_compare.py --all
@@ -35,66 +35,97 @@ DATA_FILE = HERE / "test_data.json"
 RESULTS_DIR = HERE / "results"
 
 PROFILES = {
+    # ── Baseline ──────────────────────────────────────────
     "fuzzy_0.3": {
-        "name": "Fuzzy only (min_score=0.15)",
+        "name": "Baseline: fuzzy-only (min_score=0.15)",
         "config": {
             "embedding": {"enabled": False},
             "chains": {"enabled": True},
             "memory_match": {"min_score": 0.15},
             "surfacing": {"fuzzy_threshold": 0.3},
         },
+        "chunk_mode": "baseline",
         "port": 8081,
         "env": {},
         "skip_if": "run_fuzzy_0.3.json",
     },
-    "fuzzy_0.25": {
-        "name": "Fuzzy only (min_score=0.25)",
+    # ── Contextual (API: deepseek-chat via LiteLLM) ──────
+    "contextual_api": {
+        "name": "Contextual (API deepseek-chat via LiteLLM)",
         "config": {
             "embedding": {"enabled": False},
             "chains": {"enabled": True},
-            "memory_match": {"min_score": 0.25},
+            "dehydrator": {"enabled": True},
+            "memory_match": {"min_score": 0.15},
             "surfacing": {"fuzzy_threshold": 0.3},
         },
-        "port": 8082,
+        "chunk_mode": "contextual",
+        "port": 8085,
         "env": {},
-        "skip_if": "run_fuzzy_0.25.json",
+        "skip_if": "run_contextual_api.json",
     },
-    "ollama_fuzzy": {
-        "name": "Ollama bge-large-zh-v1.5 + vectors",
+    # ── Contextual (Local: ollama/qwen2:7b) ──────────────
+    "contextual_local": {
+        "name": "Contextual (local qwen2:7b via Ollama)",
+        "config": {
+            "embedding": {"enabled": False},
+            "chains": {"enabled": True},
+            "dehydrator": {"enabled": True},
+            "memory_match": {"min_score": 0.15},
+            "surfacing": {"fuzzy_threshold": 0.3},
+        },
+        "chunk_mode": "contextual",
+        "port": 8086,
+        "env": {},
+        "skip_if": "run_contextual_local.json",
+    },
+    # ── Late Window (no LLM) ─────────────────────────────
+    "late_window": {
+        "name": "Late window (context concatenation, no LLM)",
+        "config": {
+            "embedding": {"enabled": False},
+            "chains": {"enabled": True},
+            "memory_match": {"min_score": 0.15},
+            "surfacing": {"fuzzy_threshold": 0.3},
+        },
+        "chunk_mode": "late_window",
+        "port": 8087,
+        "env": {},
+        "skip_if": "run_late_window.json",
+    },
+    # ── Late Window + API (concat + contextualizer) ──────
+    "late_window_api": {
+        "name": "Late window + API deepseek (concat + optional contextualizer)",
+        "config": {
+            "embedding": {"enabled": False},
+            "chains": {"enabled": True},
+            "dehydrator": {"enabled": True},
+            "memory_match": {"min_score": 0.15},
+            "surfacing": {"fuzzy_threshold": 0.3},
+        },
+        "chunk_mode": "late_window",
+        "port": 8088,
+        "env": {},
+        "skip_if": "run_late_window_api.json",
+    },
+    # ── Bailian vector-only (百炼 text-embedding-v4) ────
+    "bailian_fuzzy": {
+        "name": "Alibaba Bailian text-embedding-v4 (vector-only, needs key)",
         "config": {
             "embedding": {
                 "enabled": True,
-                "model": "quentinz/bge-large-zh-v1.5",
-                "base_url": "http://localhost:11434/v1",
-                "api_key": "ollama",
-                "auto_start_ollama": False,
-                "pull_on_startup": False,
-                "warmup_on_startup": True,
-                "startup_wait_seconds": 30,
+                "model": "text-embedding-v4",
+                "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
             },
             "chains": {"enabled": True},
+            "retrieval": {"vector_only": True},
             "memory_match": {"min_score": 0.15},
+            "surfacing": {"fuzzy_threshold": 0.3},
         },
-        "port": 8083,
+        "chunk_mode": "baseline",
+        "port": 8089,
         "env": {},
-        "skip_if": "run_ollama_fuzzy.json",
-    },
-    "gemini_fuzzy": {
-        "name": "Gemini embedding-001 + vectors",
-        "config": {
-            "embedding": {
-                "enabled": True,
-                "model": "gemini-embedding-001",
-                "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-                "auto_start_ollama": False,
-            },
-            "chains": {"enabled": True},
-            "memory_match": {"min_score": 0.15},
-        },
-        "port": 8084,
-        "env_key": "REVERIE_API_KEY",
-        "env_key_prompt": "Gemini API key",
-        "skip_if": "run_gemini_fuzzy.json",
+        "skip_if": "run_bailian_fuzzy.json",
     },
 }
 
@@ -208,6 +239,9 @@ def run_profile(profile_id: str, profile: dict, skip_existing: bool = False,
             "--api-base", f"http://localhost:{port}",
             "--reset",
         ]
+        chunk_mode = profile.get("chunk_mode", "baseline")
+        if chunk_mode != "baseline":
+            cmd += ["--chunk-mode", chunk_mode]
         print(f"  Running test_loop ...")
         result = subprocess.run(cmd, cwd=str(HERE), capture_output=False)
         if result.returncode != 0:
@@ -307,14 +341,19 @@ def generate_csv(profile_ids: list[str]) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Multi-profile comparison runner")
     parser.add_argument("--profiles", nargs="+", choices=list(PROFILES),
-                        help="Profiles to run (default: all except gemini)")
+                        help="Profiles to run (default: all except bailian)")
     parser.add_argument("--all", action="store_true", help="Run all profiles")
     parser.add_argument("--skip-existing", action="store_true",
                         help="Skip profiles whose results file exists")
     parser.add_argument("--compare-only", action="store_true",
                         help="Only generate CSV from existing results")
-    parser.add_argument("--gemini-key", default=None, help="Gemini API key for gemini_fuzzy profile")
+    parser.add_argument("--bailian-key", default=None, help="百炼 API key for bailian_fuzzy profile")
     args = parser.parse_args()
+
+    # Load .env so REVERIE_API_KEY / DASHSCOPE_API_KEY are available
+    sys.path.insert(0, str(ROOT))
+    from utils import ensure_dotenv
+    ensure_dotenv()
 
     if args.compare_only:
         generate_csv(list(PROFILES))
@@ -325,21 +364,22 @@ if __name__ == "__main__":
     elif args.profiles:
         profile_ids = args.profiles
     else:
-        # Default: skip gemini unless key provided
-        profile_ids = [k for k in PROFILES if k != "gemini_fuzzy"]
+        # Default: skip bailian unless key provided
+        profile_ids = [k for k in PROFILES if k != "bailian_fuzzy"]
 
-    # Check gemini key
-    if "gemini_fuzzy" in profile_ids and not args.gemini_key:
-        gemini_key = os.environ.get("REVERIE_API_KEY") or os.environ.get("GEMINI_API_KEY") or ""
-        if not gemini_key:
-            print("  [skip] gemini_fuzzy: no API key (use --gemini-key or set REVERIE_API_KEY)")
-            profile_ids.remove("gemini_fuzzy")
+    # Check bailian key
+    if "bailian_fuzzy" in profile_ids and not args.bailian_key:
+        bailian_key = os.environ.get("REVERIE_API_KEY") or os.environ.get("DASHSCOPE_API_KEY") or ""
+        if not bailian_key:
+            print("  [skip] bailian_fuzzy: no API key (use --bailian-key or set REVERIE_API_KEY)")
+            profile_ids.remove("bailian_fuzzy")
 
     ok = []
     for pid in profile_ids:
         extra = {}
-        if pid == "gemini_fuzzy":
-            extra = {"REVERIE_API_KEY": args.gemini_key or os.environ.get("REVERIE_API_KEY", "")}
+        if pid == "bailian_fuzzy":
+            extra = {"REVERIE_API_KEY": args.bailian_key or os.environ.get("REVERIE_API_KEY", "")
+                                          or os.environ.get("DASHSCOPE_API_KEY", "")}
         success = run_profile(pid, PROFILES[pid], skip_existing=args.skip_existing, extra_env=extra)
         if success:
             ok.append(pid)

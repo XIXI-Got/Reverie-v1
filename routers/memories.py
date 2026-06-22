@@ -2,6 +2,7 @@ from fastapi import APIRouter, Query, Body
 
 from network_graph import load_chain_memory_buckets
 from subjective_time import SubjectiveTimeEngine
+from name_writeback import write_back_name_if_needed
 from routers.deps import (
     config,
     logger,
@@ -16,6 +17,29 @@ from routers.deps import (
 )
 
 router = APIRouter()
+
+
+@router.post("/api/contextualize")
+async def contextualize(payload: dict = Body(...)):
+    """
+    T4/T5: Run contextualizer on a chunk with its context window.
+    Returns context_blurb string for chunk-mode embedding.
+    """
+    try:
+        context_window = (payload.get("context_window") or "").strip()
+        chunk_content = (payload.get("chunk_content") or "").strip()
+        if not chunk_content:
+            return _err("chunk_content is required", 422)
+        chunking_cfg = config.get("chunking", {}).get("contextual", {})
+        blurb = await dehydrator.run_contextualizer(
+            context_window=context_window,
+            chunk_content=chunk_content,
+            chunking_config=chunking_cfg,
+        )
+        return _ok({"context_blurb": blurb})
+    except Exception as e:
+        logger.exception("contextualize failed")
+        return _err(f"contextualize error: {e}", 500)
 
 
 def _project_memory_list_item(b: dict, score: float) -> dict:
@@ -156,6 +180,7 @@ async def get_memory_detail(bucket_id: str):
             "content": full_content,
             "content_preview": full_content[:120].replace("\n", " ").strip() + ("..." if len(full_content) > 120 else ""),
             "tags": m.get("tags") or [],
+            "embedding_text": m.get("embedding_text"),
             "ref": m.get("ref"),
             "parent_id": m.get("parent_id"),
             "chunk_index": m.get("chunk_index"),
@@ -210,6 +235,7 @@ async def create_memory(payload: dict = Body(...)):
         if isinstance(domain, str):
             domain = [d.strip() for d in domain.split(",") if d.strip()] or None
         name = payload.get("name")
+        embedding_text = payload.get("embedding_text")
         mode = SubjectiveTimeEngine.normalize_mode(
             payload.get("mode"),
             fallback=subjective_time.mode,
@@ -250,14 +276,16 @@ async def create_memory(payload: dict = Body(...)):
             custom_scores=payload.get("custom_scores"),
             mode=mode,
             created_tick=created_tick,
+            embedding_text=embedding_text,
         )
 
         subjective_time.advance(1)
 
         # 生成 embedding（后台队列，不阻塞响应）
+        embed_text = embedding_text or content  # T3: use embedding_text when available
         try:
             if embedding_engine and embedding_engine.enabled:
-                await embedding_engine.enqueue_write(bucket_id, content)
+                await embedding_engine.enqueue_write(bucket_id, embed_text)
                 logger.info(f"Embedding queued for bucket {bucket_id}")
             else:
                 logger.warning(f"Embedding skipped for {bucket_id} (engine disabled or no client)")
@@ -265,6 +293,15 @@ async def create_memory(payload: dict = Body(...)):
             logger.warning(f"Embedding enqueue failed for {bucket_id}: {e}")
 
         dedup_engine.schedule_after_write(bucket_id)
+
+        # ── Name write-back: extract entities from embedding_text ──
+        if embedding_text and (not name or name == bucket_id):
+            try:
+                bucket_obj = await bucket_mgr.get(bucket_id)
+                if bucket_obj:
+                    await write_back_name_if_needed(bucket_id, bucket_obj, bucket_mgr)
+            except Exception:
+                pass
 
         return _ok({"bucket_id": bucket_id, "status": "created"})
     except Exception as e:

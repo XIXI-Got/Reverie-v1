@@ -182,6 +182,7 @@ class BucketManager:
         mode: str = None,
         created_tick: int = None,
         ref: str = None,
+        embedding_text: str = None,
     ) -> str:
         """
         Create a new memory bucket, return bucket ID.
@@ -267,6 +268,8 @@ class BucketManager:
         if created_tick is not None:
             metadata["created_tick"] = int(created_tick)
             metadata["last_active_tick"] = int(created_tick)
+        if embedding_text is not None and str(embedding_text).strip():
+            metadata["embedding_text"] = str(embedding_text).strip()
         if pinned:
             metadata["pinned"] = True
         if protected:
@@ -477,6 +480,12 @@ class BucketManager:
                 post["ref"] = ref_val
             elif "ref" in post:
                 del post["ref"]
+        if "embedding_text" in kwargs:
+            et_val = kwargs["embedding_text"]
+            if et_val is None or str(et_val).strip() == "":
+                post.pop("embedding_text", None)
+            else:
+                post["embedding_text"] = str(et_val).strip()
         if "correction_notes" in kwargs:
             notes_val = kwargs["correction_notes"]
             if notes_val is None or str(notes_val).strip() == "":

@@ -46,7 +46,14 @@ def _api(path: str, method: str = "GET", json_data: dict | None = None,
         kwargs["params"] = params
     if _AUTH_HEADERS:
         kwargs["headers"] = _AUTH_HEADERS
-    return requests.request(method, f"{API_BASE}{path}", **kwargs)
+    resp = requests.request(method, f"{API_BASE}{path}", **kwargs)
+    # Auto re-auth on 401 (API server may restart and lose session)
+    if resp.status_code == 401:
+        _AUTH_HEADERS.clear()  # clear stale token so ensure_authenticated re-probes
+        if ensure_authenticated():
+            kwargs["headers"] = _AUTH_HEADERS
+            resp = requests.request(method, f"{API_BASE}{path}", **kwargs)
+    return resp
 
 
 def ensure_authenticated(password: str | None = None) -> bool:

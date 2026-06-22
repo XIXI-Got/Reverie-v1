@@ -1,7 +1,10 @@
 from fastapi import APIRouter, Body
 
 from sleep import run_sleep_in_executor
+from chain_store import ChainStore
+from topic_index import TopicIndexStore
 from routers.deps import (
+    config,
     logger,
     dedup_engine,
     sleep_engine,
@@ -24,6 +27,33 @@ async def dedup(payload: dict = Body(default={})):
     except Exception as e:
         logger.exception("dedup failed")
         return _err(f"dedup error: {e}", 500)
+
+@router.post("/api/maintenance/reset-chains")
+async def reset_chains():
+    """Delete all chain store + topic index data (for test reset)."""
+    try:
+        cs = ChainStore(config)
+        deleted_chains = len(cs.list_ids())
+        for cid in cs.list_ids():
+            cs.delete(cid)
+
+        ts = TopicIndexStore(config)
+        topics = ts.list_all()
+        deleted_topics = len(topics)
+        import os
+        for t in topics:
+            slug = t.get("slug") or ""
+            name = t.get("name") or ""
+            path = ts._path(slug or name)
+            if os.path.isfile(path):
+                os.remove(path)
+
+        logger.info(f"reset-chains: deleted {deleted_chains} chains, {deleted_topics} topics")
+        return _ok({"deleted_chains": deleted_chains, "deleted_topics": deleted_topics})
+    except Exception as e:
+        logger.exception("reset-chains failed")
+        return _err(f"reset-chains error: {e}", 500)
+
 
 @router.post("/api/sleep")
 async def sleep(payload: dict = Body(default={})):

@@ -86,6 +86,40 @@ async def active_memory_query(
 
     sem_enabled = bool(mm.get("semantic_associations", True))
 
+    # ── Vector-only mode: skip text_matches_query, pure cosine retrieval ──
+    retrieval_cfg = config.get("retrieval", {}) or {}
+    vector_only = bool(retrieval_cfg.get("vector_only", False))
+    emb_available = embedding_engine is not None and getattr(embedding_engine, "enabled", False)
+
+    if vector_only and emb_available:
+        # Pure vector baseline — no text matching at all
+        hits = await _vector_search(
+            kw, config, bucket_mgr, embedding_engine, limit, seen_ids=set(),
+        )
+        hits.sort(
+            key=lambda h: (
+                -float(h.get("score") or 0),
+                h.get("chain_id") or "",
+                int(h.get("node_index") or 0),
+            ),
+        )
+        # Spreading Activation still applies
+        sa_cfg = config.get("spreading_activation", {}) or {}
+        if bool(sa_cfg.get("enabled", False)):
+            n_seeds = int(sa_cfg.get("seed_count", 5))
+            seed_ids = [
+                str(h["id"])
+                for h in sorted(hits, key=lambda x: float(x.get("score") or 0), reverse=True)[:n_seeds]
+            ]
+            try:
+                activation_map = await sa_activate(
+                    seed_ids, config, bucket_mgr, embedding_engine,
+                )
+                hits = sa_merge(hits, activation_map, config, score_field="score")
+            except Exception as e:
+                logger.warning(f"Spreading activation failed (fallback to score-sort): {e}")
+        return hits[:limit]
+
     hits: list[dict] = []
     seen_ids: set[str] = set()
     chain_candidates: list[dict] = []
@@ -173,11 +207,7 @@ async def active_memory_query(
         })
 
     # ── Vector pass: first-class citizen, not supplement ────────────
-    if (
-        sem_enabled
-        and embedding_engine is not None
-        and getattr(embedding_engine, "enabled", False)
-    ):
+    if sem_enabled and emb_available:
         vector_hits = await _vector_search(
             kw, config, bucket_mgr, embedding_engine, limit, seen_ids,
         )

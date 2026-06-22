@@ -34,6 +34,50 @@ def content_hash(text: str) -> str:
     return hashlib.sha256(normalize_content(text).encode("utf-8")).hexdigest()
 
 
+# Common Chinese pronouns / function words that should not be treated as missing entities.
+_COMMON_FUNCTION_WORDS: set[str] = {
+    "他", "她", "它", "他们", "她们", "它们", "自己", "别人",
+    "我的", "你的", "他的", "她的", "它的", "我们的", "你们的", "他们的",
+    "这个", "那个", "这些", "那些", "什么", "怎么", "为什么", "哪个",
+    "因为", "所以", "但是", "而且", "虽然", "如果", "可以", "没有",
+    "不是", "就是", "一个", "这个", "那个", "我们", "你们", "他们",
+    "已经", "还是", "或者", "然后", "之后", "之前", "现在", "时候",
+    "知道", "觉得", "看到", "想到", "听到", "做了", "说了", "来了",
+    "一点", "一些", "很多", "不少", "一些", "所有",
+    "今天", "昨天", "明天", "早上", "晚上", "上午", "下午",
+}
+
+
+def _extract_missing_keywords(
+    merged: str,
+    *source_texts: str,
+) -> list[str]:
+    """
+    Extract meaningful terms (>=2 CJK characters) from *source_texts
+    that do NOT appear in *merged*.
+    Skips common function words (pronouns, stopwords, time references).
+    """
+    missing: list[str] = []
+    seen: set[str] = set()
+    for src in source_texts:
+        if not src:
+            continue
+        # Split on whitespace and common Chinese punctuation
+        tokens = re.split(r"[\s,，。！？、；：""''（）()【】\[\]《》/\\|]+", src)
+        for tok in tokens:
+            tok = tok.strip()
+            if len(tok) < 2:
+                continue
+            if tok in _COMMON_FUNCTION_WORDS:
+                continue
+            if tok in merged or tok in seen:
+                continue
+            seen.add(tok)
+            missing.append(tok)
+
+    return sorted(missing, key=lambda x: -len(x))[:20]
+
+
 class DedupEngine:
     """
     Automatic duplicate cleanup.
@@ -377,6 +421,18 @@ class DedupEngine:
             "custom_scores": cs,
         }
         if not exact and merged_content != (survivor.get("content") or ""):
+            # --- Enrich merged content with missing entities from embedding_text ---
+            embed_texts = [surv_meta.get("embedding_text") or ""]
+            for lid in loser_ids:
+                loser = meta_map.get(lid) or {}
+                lm = loser.get("metadata") or {}
+                if lm.get("embedding_text"):
+                    embed_texts.append(lm["embedding_text"])
+            missing = _extract_missing_keywords(merged_content, *embed_texts)
+            if missing:
+                merged_content = merged_content.rstrip() + (
+                    "\n【补充关键词：" + "、".join(missing) + "】"
+                )
             update_kwargs["content"] = merged_content
 
         try:

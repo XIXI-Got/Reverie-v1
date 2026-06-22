@@ -68,6 +68,7 @@ from mcp.server.fastmcp import FastMCP
 from bucket_manager import BucketManager
 from dehydrator import Dehydrator
 from decay_engine import DecayEngine
+from dedup_engine import _extract_missing_keywords
 from embedding_engine import EmbeddingEngine
 from import_memory import ImportEngine
 from topic_mixer import TopicMixer
@@ -75,6 +76,9 @@ from sleep import SleepEngine
 from ingest_engine import IngestEngine
 from subjective_time import SubjectiveTimeEngine, VALID_MODES
 from spreading_activation import activate as sa_activate, merge_scores as sa_merge, _sa_cfg
+from query_expansion import QueryExpander
+from llm_rerank import LLMReranker
+from name_writeback import write_back_name_if_needed, suggest_name_from_embedding_text
 from utils import (
     load_config,
     setup_logging,
@@ -136,6 +140,10 @@ except Exception as e:
     sleep_engine = None
 
 ingest_engine = IngestEngine(config, bucket_mgr, embedding_engine)  # Phase 6: external news/knowledge ingestion (HTTP /ingest)
+
+# ── Query expansion + LLM rerank (optional, config-gated) ──
+query_expander = QueryExpander(config)
+llm_reranker = LLMReranker(config)
 
 # =============================================================
 # Phase 3: Conversation Context Buffer (in-RAM only, for auto topic awakening)
@@ -528,6 +536,14 @@ async def _merge_or_create(
         if not (bucket["metadata"].get("pinned") or bucket["metadata"].get("protected")):
             try:
                 merged = await dehydrator.merge(bucket["content"], content)
+                # --- Enrich merged content with missing entities from embedding_text ---
+                embed_text = bucket["metadata"].get("embedding_text") or ""
+                if embed_text:
+                    missing = _extract_missing_keywords(merged, embed_text)
+                    if missing:
+                        merged = merged.rstrip() + (
+                            "\n【补充关键词：" + "、".join(missing) + "】"
+                        )
                 old_v = bucket["metadata"].get("valence", 0.5)
                 old_a = bucket["metadata"].get("arousal", 0.3)
                 merged_valence = round((old_v + valence) / 2, 2)
@@ -541,11 +557,23 @@ async def _merge_or_create(
                     valence=merged_valence,
                     arousal=merged_arousal,
                 )
-                # --- Update embedding after merge ---
+                # --- Update embedding after merge (T3: use embedding_text if stored on target) ---
                 try:
-                    await embedding_engine.generate_and_store(bucket["id"], merged)
+                    bucket_obj = await bucket_mgr.get(bucket["id"])
+                    embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text") if bucket_obj else None
+                    await embedding_engine.generate_and_store(bucket["id"], embed_text or merged)
                 except Exception:
                     pass
+
+                # ── Name write-back: extract entities from embedding_text ──
+                try:
+                    if bucket_obj:
+                        await write_back_name_if_needed(
+                            bucket["id"], bucket_obj, bucket_mgr,
+                        )
+                except Exception:
+                    pass
+
                 return bucket["metadata"].get("name", bucket["id"]), True
             except Exception as e:
                 logger.warning(f"Merge failed, creating new / 合并失败，新建: {e}")
@@ -562,11 +590,26 @@ async def _merge_or_create(
         created_tick=subjective_time.current_tick_for_memory(),
     )
     subjective_time.advance(1)
-    # --- Generate embedding for new bucket ---
+    # --- Generate embedding for new bucket (T3: use embedding_text if stored) ---
     try:
-        await embedding_engine.generate_and_store(bucket_id, content)
+        bucket_obj = await bucket_mgr.get(bucket_id)
+        embed_text = None
+        if bucket_obj:
+            embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text")
+        embed_for_emb = embed_text if embed_text else content
+        await embedding_engine.generate_and_store(bucket_id, embed_for_emb)
     except Exception:
         pass
+
+    # ── Name write-back: extract entities from embedding_text ──
+    try:
+        if bucket_obj:
+            await write_back_name_if_needed(
+                bucket_id, bucket_obj, bucket_mgr,
+            )
+    except Exception:
+        pass
+
     return bucket_id, False
 
 
@@ -795,6 +838,16 @@ Phase 7 增强：有 query 时默认启用上下文感知（拼接 buffer 最近
         except Exception:
             retrieval_query = query  # silent fallback
 
+    # ── Query expansion: LLM synonym queries for recall boost (optional) ──
+    expanded_queries: list[str] = []
+    if query_expander.enabled:
+        try:
+            expanded_queries = await query_expander.expand(query)
+            if expanded_queries:
+                logger.info(f"Query expanded: {query!r} → {expanded_queries}")
+        except Exception as e:
+            logger.warning(f"Query expansion failed (silent): {e}")
+
     try:
         # Surfacing search: vector-primary (default) or hybrid legacy
         surf_mode = str((config.get("surfacing", {}) or {}).get("retrieval_mode", "vector_primary"))
@@ -818,6 +871,39 @@ Phase 7 增强：有 query 时默认启用上下文感知（拼接 buffer 最近
     except Exception as e:
         logger.error(f"Surfacing search failed / 检索失败: {e}")
         return "检索过程出错，请稍后重试。"
+
+    # ── Merge results from expanded queries ──
+    if expanded_queries:
+        by_id: dict[str, dict] = {b["id"]: b for b in matches}
+        for eq in expanded_queries:
+            try:
+                eq_ctx = eq
+                if effective_use_ctx and _conv_buffer:
+                    eq_ctx = augment_query_with_context(eq, _conv_buffer, n=3, context_weight=ctx_w) or eq
+                if surf_mode == "vector_primary":
+                    eq_matches = await bucket_mgr.search_for_surfacing(
+                        eq_ctx, limit=max(max_results, 20),
+                        domain_filter=domain_filter, config=config,
+                    )
+                else:
+                    eq_matches = await bucket_mgr.hybrid_search(
+                        eq_ctx, limit=max(max_results, 20),
+                        domain_filter=domain_filter,
+                        query_valence=q_valence, query_arousal=q_arousal,
+                        alpha=bm25_w, gamma=rec_g,
+                    )
+                for b in eq_matches:
+                    bid = b.get("id", "")
+                    if bid in by_id:
+                        existing = by_id[bid]
+                        if float(b.get("retrieval_score", 0)) > float(existing.get("retrieval_score", 0)):
+                            by_id[bid] = b
+                    else:
+                        by_id[bid] = b
+            except Exception as e:
+                logger.warning(f"Expanded query search failed for {eq!r}: {e}")
+        matches = list(by_id.values())
+        matches.sort(key=lambda b: float(b.get("retrieval_score", 0) or 0), reverse=True)
 
     # --- Exclude pinned/protected from search results (they surface in surfacing mode) ---
     # --- 搜索模式排除钉选桶（它们在浮现模式中始终可见）---
@@ -869,6 +955,24 @@ Phase 7 增强：有 query 时默认启用上下文感知（拼接 buffer 最近
             )
         except Exception as e:
             logger.warning(f"Spreading activation failed (fallback to score-sort): {e}")
+
+    # ── LLM rerank: lightweight relevance re-ranking (optional) ──
+    if llm_reranker.enabled and matches and query.strip():
+        try:
+            rerank_candidates = []
+            for b in matches:
+                meta = b.get("metadata", {}) or {}
+                rerank_candidates.append({
+                    "id": b["id"],
+                    "title": meta.get("name", b["id"])[:40],
+                    "summary": (b.get("content") or "")[:120],
+                })
+            reranked = await llm_reranker.rerank(query, matches)
+            if reranked:
+                matches = reranked
+                logger.info(f"LLM rerank applied: {len(matches)} items re-ranked for {query!r}")
+        except Exception as e:
+            logger.warning(f"LLM rerank failed (silent): {e}")
 
     results = []
     token_used = 0
@@ -1030,9 +1134,19 @@ async def hold(
         )
         subjective_time.advance(1)
         try:
-            await embedding_engine.generate_and_store(bucket_id, content)
+            bucket_obj = await bucket_mgr.get(bucket_id)
+            embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text") if bucket_obj else None
+            await embedding_engine.generate_and_store(bucket_id, embed_text or content)
         except Exception:
             pass
+
+        # ── Name write-back for feel buckets ──
+        try:
+            if bucket_obj:
+                await write_back_name_if_needed(bucket_id, bucket_obj, bucket_mgr)
+        except Exception:
+            pass
+
         # --- Mark source memory as digested + store model's valence perspective ---
         # --- 标记源记忆为已消化 + 存储模型视角的 valence ---
         if source_bucket and source_bucket.strip():
@@ -1089,9 +1203,19 @@ async def hold(
         )
         subjective_time.advance(1)
         try:
-            await embedding_engine.generate_and_store(bucket_id, content)
+            bucket_obj = await bucket_mgr.get(bucket_id)
+            embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text") if bucket_obj else None
+            await embedding_engine.generate_and_store(bucket_id, embed_text or content)
         except Exception:
             pass
+
+        # ── Name write-back for pinned buckets ──
+        try:
+            if bucket_obj:
+                await write_back_name_if_needed(bucket_id, bucket_obj, bucket_mgr)
+        except Exception:
+            pass
+
         return f"📌钉选→{bucket_id} {','.join(domain)}"
 
     # --- Step 2: merge or create / 合并或新建 ---

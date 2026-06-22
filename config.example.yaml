@@ -193,6 +193,26 @@ chunk:
   embedding_overlap: 64
 
 # ============================================================
+# Chunk 模式配置 (Chunk Mode / 记忆块模式)
+# ============================================================
+# 控制记忆注入时的 chunk 模式，影响 embedding 的输入文本。
+# mode: baseline | contextual | late_window
+#   - baseline:      直接使用原始 content 做 embedding（原行为）
+#   - contextual:    先收集上下文窗口，调用 contextualizer LLM 生成 context_blurb，
+#                    embedding_text = context_blurb + "\n" + content
+#   - late_window:   拼接前 N 轮对话作为窗口文本，
+#                    embedding_text = window_text + "\n" + content
+# provider: litellm（远程 API） | ollama_local（本地 qwen2:7b）
+chunking:
+  mode: "baseline"
+  contextual:
+    contextualizer_model: "deepseek-chat"
+    provider: "litellm"
+    context_window_turns: 15
+  late_window:
+    context_window_turns: 15
+
+# ============================================================
 # Phase 3: 对话上下文自动唤起 (topic auto-awakening)
 # ============================================================
 # server 在内存维护最近 N 轮对话片段滚动窗口（不写盘）。
@@ -259,6 +279,27 @@ retrieval:
   recency_gamma: 0.1
   context_weight: 0.3
   use_context_by_default: true
+  # ── Vector-only mode: skip all text/fuzzy matching, pure cosine retrieval ──
+  # When true + embedding enabled, active_memory_query and hybrid paths bypass
+  # text_matches_query entirely. For pure vector retrieval baseline measurement.
+  vector_only: false
+  # ── Query expansion: LLM generates synonym queries to boost recall ──
+  # disabled by default (extra LLM cost); enable for fuzzy_0.3 Type A gap mitigation
+  query_expansion:
+    enabled: false
+    max_expansions: 3
+    model: ""        # empty = reuse dehydration model
+    base_url: ""     # empty = reuse dehydration base_url
+    temperature: 0.3
+  # ── LLM rerank: lightweight relevance re-ranking after breath TOP_K ──
+  # Each candidate is judged relevant/irrelevant; re-ranked by confidence
+  llm_rerank:
+    enabled: false
+    min_confidence: 0.6
+    max_items: 15
+    model: ""        # empty = reuse dehydration model
+    base_url: ""     # empty = reuse dehydration base_url
+    temperature: 0.1
 
 # ============================================================
 # Reverie v2: Spreading Activation (扩散激活)

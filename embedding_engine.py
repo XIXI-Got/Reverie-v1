@@ -46,6 +46,7 @@ class EmbeddingEngine:
 
         self.api_key = (
             (embed_cfg.get("api_key") or "").strip()
+            or os.getenv("REVERIE_EMBEDDING_API_KEY", "").strip()
             or resolve_api_key(config)
         )
         self.base_url = (
@@ -93,6 +94,11 @@ class EmbeddingEngine:
         self._write_queue: asyncio.Queue[_EmbedWriteJob] | None = None
         self._write_workers: list[asyncio.Task] = []
         self._write_worker_running = False
+
+        # --- Rate limit: semaphore + delay to avoid API overload (Bailian QPS) ---
+        self._api_max_concurrent = max(1, int(embed_cfg.get("api_max_concurrent", 4)))
+        self._api_delay = float(embed_cfg.get("api_delay", 0.05))
+        self._api_sem = asyncio.Semaphore(self._api_max_concurrent)
 
         # --- Initialize SQLite ---
         self._init_db()
@@ -389,10 +395,12 @@ class EmbeddingEngine:
             return False
 
     async def _generate_embedding(self, text: str) -> list[float]:
-        """Call API to generate embedding vector."""
-        if self.use_direct_http:
-            return await self._generate_embedding_httpx(text)
-        return await self._generate_embedding_openai(text)
+        """Call API to generate embedding vector (rate-limited)."""
+        async with self._api_sem:
+            await asyncio.sleep(self._api_delay)
+            if self.use_direct_http:
+                return await self._generate_embedding_httpx(text)
+            return await self._generate_embedding_openai(text)
 
     async def _generate_embedding_httpx(self, text: str) -> list[float]:
         """

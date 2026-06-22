@@ -252,7 +252,9 @@ class MemoryService:
 
         try:
             if self.embedding_engine and self.embedding_engine.enabled:
-                await self.embedding_engine.generate_and_store(bucket_id, content)
+                bucket_obj = await self.bucket_mgr.get(bucket_id)
+                embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text") if bucket_obj else None
+                await self.embedding_engine.generate_and_store(bucket_id, embed_text or content)
         except Exception:
             pass
 

@@ -148,6 +148,36 @@ ANALYZE_PROMPT = """你是一个内容分析器。请分析以下文本，输出
 }"""
 
 
+# --- Contextualizer prompt: generates context blurb for late chunking ---
+# --- 上下文化提示词：为记忆块生成上下文摘要用于 embedding ---
+CONTEXTUALIZER_PROMPT = """你是Reverie记忆系统的上下文分析助手。请为一段对话片段生成简短的记忆上下文摘要。
+
+## 对话窗口（该片段之前的对话）：
+{context_window}
+
+## 当前记忆片段：
+{chunk_content}
+
+## 要求
+请用30-60字的中文说明该片段的主题：
+- 描述了什么样的信息（职业信息/人际关系/地点/计划/事件/偏好等）
+- 对关键实体（人名、地名、职业、兴趣等）做明确标注说明
+  例如：如果提到"UX设计师"，应标注"指用户职业/专业领域"，
+  而不是只重复"UX设计师"这个词
+- 不要引用原文，只提供摘要和定位信息
+
+只输出纯文本摘要，不需要任何标点符号。不要解释。不要markdown标记。"""
+
+CONTEXTUALIZER_PROMPT_SHORT = """你是Reverie记忆系统的上下文分析助手。请为一段对话片段生成简短的记忆上下文摘要。
+
+## 当前记忆片段：
+{chunk_content}
+
+## 要求
+请用20-40字的中文说明该片段的主题类别和关键实体标注。
+只输出纯文本摘要。不要解释。不要markdown标记。"""
+
+
 class Dehydrator:
     """
     Data dehydrator + content analyzer.
@@ -633,3 +663,85 @@ class Dehydrator:
                 "importance": importance,
             })
         return validated
+
+    # ---------------------------------------------------------
+    # T4: Contextualizer — generate context blurb for late chunking
+    # T4: 上下文化器 — 为记忆块生成上下文摘要
+    # ---------------------------------------------------------
+    async def run_contextualizer(
+        self,
+        context_window: str,
+        chunk_content: str,
+        chunking_config: dict,
+    ) -> str:
+        """
+        Generate a short context blurb (30-60 chars) for a chunk using its
+        surrounding conversation context. Used by contextual chunk_mode.
+
+        Supports two providers:
+        - litellm: OpenAI-compatible remote API (via AsyncOpenAI client)
+        - ollama_local: local Ollama /api/chat endpoint with qwen2:7b
+
+        Returns empty string on failure (caller should fall back to content-only).
+        """
+        if not chunk_content or not chunk_content.strip():
+            return ""
+
+        ctx_empty = not context_window or not context_window.strip()
+        provider = str(chunking_config.get("provider", "litellm")).strip().lower()
+        ctx_model = str(chunking_config.get("contextualizer_model", "deepseek-chat"))
+
+        if ctx_empty:
+            prompt = CONTEXTUALIZER_PROMPT_SHORT.format(chunk_content=chunk_content[:2000])
+        else:
+            prompt = CONTEXTUALIZER_PROMPT.format(
+                context_window=context_window[:3000],
+                chunk_content=chunk_content[:2000],
+            )
+
+        try:
+            if provider == "ollama_local":
+                return await self._contextualizer_ollama(prompt)
+            else:
+                return await self._contextualizer_litellm(prompt, ctx_model)
+        except Exception as e:
+            logger.warning(f"run_contextualizer failed (provider={provider}): {e}")
+            return ""
+
+    async def _contextualizer_litellm(self, prompt: str, model: str) -> str:
+        """Call contextualizer via OpenAI-compatible API (LiteLLM path)."""
+        if not self.api_available:
+            logger.warning("contextualizer litellm: no API key available")
+            return ""
+        response = await self.client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=128,
+            temperature=0.1,
+        )
+        if response.choices:
+            text = (response.choices[0].message.content or "").strip()
+            return text[:120] if text else ""
+        return ""
+
+    async def _contextualizer_ollama(self, prompt: str) -> str:
+        """Call contextualizer via local Ollama /api/chat (qwen2:7b)."""
+        import httpx
+        ollama_url = "http://localhost:11434/api/chat"
+        payload = {
+            "model": "qwen2:7b",
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": False,
+            "options": {"temperature": 0.1, "num_predict": 128},
+        }
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(ollama_url, json=payload)
+                resp.raise_for_status()
+                data = resp.json()
+                msg = data.get("message", {})
+                text = (msg.get("content") or "").strip()
+                return text[:120] if text else ""
+        except Exception as e:
+            logger.warning(f"contextualizer ollama call failed: {e}")
+            return ""
