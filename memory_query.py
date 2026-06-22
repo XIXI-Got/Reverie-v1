@@ -55,7 +55,7 @@ def _node_timestamp(chain: dict, node: dict) -> str:
     return f"{created}·节点{idx}" if created else f"节点{idx}"
 
 
-def _summary(text: str, max_len: int = 160) -> str:
+def _summary(text: str, max_len: int = 600) -> str:
     s = (text or "").replace("\n", " ").strip()
     if len(s) > max_len:
         return s[:max_len] + "…"
@@ -88,7 +88,9 @@ async def active_memory_query(
 
     hits: list[dict] = []
     seen_ids: set[str] = set()
+    chain_candidates: list[dict] = []
 
+    # Phase 1: collect chain node candidates (without scoring — need DF first)
     cs = ChainStore(config)
     for chain in cs.list_all():
         cid = chain.get("id", "")
@@ -102,20 +104,14 @@ async def active_memory_query(
             if bid in seen_ids:
                 continue
             seen_ids.add(bid)
-            sc = score_text_match(searchable, kw, mode)
-            hits.append({
-                "id": bid,
-                "title": title,
-                "timestamp": _node_timestamp(chain, node),
-                "chain_id": cid,
+            chain_candidates.append({
+                "searchable": searchable, "bid": bid, "title": title,
+                "body": body, "cid": cid, "timestamp": _node_timestamp(chain, node),
                 "node_index": int(node.get("index", 0)),
-                "summary": _summary(body),
-                "score": round(sc, 4),
-                "match_mode": mode,
-                "source": "chain",
                 "topics": node.get("topics") or [],
             })
 
+    # Phase 2: load buckets + build DF
     try:
         buckets = await bucket_mgr.list_all(include_archive=False)
         chain_buckets = await load_chain_memory_buckets(bucket_mgr, config)
@@ -131,6 +127,23 @@ async def active_memory_query(
     anchor_penalty = float(mm.get("content_anchor_penalty", 0.15))
     anchor_enabled = bool(mm.get("content_anchor_enabled", True))
 
+    # Phase 3: score chain nodes WITH df
+    for cc in chain_candidates:
+        sc = score_text_match(cc["searchable"], kw, mode, df=bigram_df)
+        hits.append({
+            "id": cc["bid"],
+            "title": cc["title"],
+            "timestamp": cc["timestamp"],
+            "chain_id": cc.get("cid"),
+            "node_index": cc["node_index"],
+            "summary": _summary(cc["body"]),
+            "score": round(sc, 4),
+            "match_mode": mode,
+            "source": "chain",
+            "topics": cc["topics"],
+        })
+
+    # Phase 4: score buckets WITH df
     for b in buckets:
         bid = b.get("id", "")
         if not bid or bid in seen_ids:
@@ -138,11 +151,14 @@ async def active_memory_query(
         meta = b.get("metadata", {}) or {}
         title = meta.get("name") or bid
         body = b.get("content") or ""
+        embed_text = meta.get("embedding_text") or ""
         searchable = f"{title}\n{body}"
+        if embed_text:
+            searchable += f"\n{embed_text}"
         if not text_matches_query(searchable, kw, mode, extra_keywords=kws):
             continue
         seen_ids.add(bid)
-        sc = score_text_match(searchable, kw, mode)
+        sc = score_text_match(searchable, kw, mode, df=bigram_df)
         hits.append({
             "id": bid,
             "title": title,
@@ -156,14 +172,30 @@ async def active_memory_query(
             "topics": meta.get("domain") or [],
         })
 
+    # ── Vector pass: first-class citizen, not supplement ────────────
     if (
         sem_enabled
         and embedding_engine is not None
         and getattr(embedding_engine, "enabled", False)
     ):
-        hits = await _semantic_supplement(
-            hits, kw, config, bucket_mgr, embedding_engine, mode, limit, seen_ids,
+        vector_hits = await _vector_search(
+            kw, config, bucket_mgr, embedding_engine, limit, seen_ids,
         )
+        # Merge: for items found by both, take max score
+        by_id: dict[str, dict] = {}
+        for h in hits:
+            by_id[h["id"]] = h
+        for vh in vector_hits:
+            vid = vh["id"]
+            if vid in by_id:
+                existing = by_id[vid]
+                existing["score"] = round(max(float(existing.get("score", 0)), float(vh.get("score", 0))), 4)
+                existing["vector_score"] = round(float(vh.get("score", 0)), 4)
+                if existing.get("match_mode") == "fuzzy" and float(vh.get("score", 0)) > float(existing.get("score", 0)):
+                    existing["match_mode"] = "hybrid"
+            else:
+                by_id[vid] = vh
+        hits = list(by_id.values())
 
     # ── Content-anchor penalty: suppress trap queries ──
     if anchor_enabled and content_bigrams_are_all_absent(kw, bigram_df):
@@ -197,34 +229,39 @@ async def active_memory_query(
     return hits[:limit]
 
 
-async def _semantic_supplement(
-    existing: list[dict],
+async def _vector_search(
     keyword: str,
     config: dict,
     bucket_mgr: "BucketManager",
     embedding_engine: "EmbeddingEngine",
-    mode: str,
     limit: int,
     seen_ids: set[str],
 ) -> list[dict]:
-    """Lightweight embedding fallback when fuzzy text hits are sparse."""
+    """Independent vector search — first-class citizen, not a supplement to fuzzy.
+
+    Scores chain nodes + buckets by cosine similarity to the query embedding.
+    Does NOT filter by seen_ids — caller merges with fuzzy results after.
+    """
     mm = config.get("memory_match", {}) or {}
     min_cos = float(mm.get("semantic_min_cosine", 0.55))
     try:
         qvec = await embedding_engine._generate_embedding(keyword)
         if not qvec:
-            return existing
+            return []
     except Exception as e:
-        logger.debug(f"semantic query embed failed: {e}")
-        return existing
+        logger.debug(f"vector search embed failed: {e}")
+        return []
 
-    out = list(existing)
+    out: list[dict] = []
+    local_seen: set[str] = set()
+
+    # Chain nodes
     cs = ChainStore(config)
     for chain in cs.list_all():
         cid = chain.get("id", "")
         for node in chain.get("nodes") or []:
             bid = str(node.get("legacy_bucket_id") or f"chain:{cid}:{node.get('index')}")
-            if bid in seen_ids:
+            if bid in local_seen:
                 continue
             body = (node.get("content") or "")[:800]
             if not body:
@@ -240,7 +277,7 @@ async def _semantic_supplement(
                 continue
             if cos < min_cos:
                 continue
-            seen_ids.add(bid)
+            local_seen.add(bid)
             title = node.get("legacy_name") or f"节点{node.get('index', '?')}"
             out.append({
                 "id": bid,
@@ -254,11 +291,48 @@ async def _semantic_supplement(
                 "source": "chain",
                 "topics": node.get("topics") or [],
             })
-            if len(out) >= limit:
-                break
-        if len(out) >= limit:
-            break
-    return out
+
+    # Buckets (non-chain)
+    try:
+        buckets = await bucket_mgr.list_all(include_archive=False)
+    except Exception:
+        buckets = []
+    for b in buckets:
+        bid = b.get("id", "")
+        if not bid or bid in local_seen:
+            continue
+        body = (b.get("content") or "")[:800]
+        if not body:
+            continue
+        try:
+            nvec = await embedding_engine.get_embedding(bid)
+            if not nvec:
+                nvec = await embedding_engine._generate_embedding(body[:400])
+            if not nvec:
+                continue
+            cos = embedding_engine._cosine_similarity(qvec, nvec)
+        except Exception:
+            continue
+        if cos < min_cos:
+            continue
+        local_seen.add(bid)
+        meta = b.get("metadata", {}) or {}
+        title = meta.get("name") or bid
+        out.append({
+            "id": bid,
+            "title": title,
+            "timestamp": meta.get("last_active") or meta.get("created") or "",
+            "chain_id": meta.get("chain_id"),
+            "node_index": meta.get("node_index"),
+            "summary": _summary(body),
+            "score": round(cos, 4),
+            "match_mode": "semantic",
+            "source": meta.get("type") or "bucket",
+            "topics": meta.get("domain") or [],
+        })
+
+    out.sort(key=lambda h: -float(h.get("score", 0)))
+    return out[:limit]
 
 
 def format_query_results(keyword: str, results: list[dict], *, match_mode: str = "fuzzy") -> str:

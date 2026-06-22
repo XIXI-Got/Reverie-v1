@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Iterable
 
@@ -13,6 +14,45 @@ from utils import detect_text_language
 KW_SPLIT_RE = re.compile(r"[\s,，、;；/|]+")
 CJK_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
 ASCII_TOKEN_RE = re.compile(r"[a-zA-Z0-9]{3,}")
+
+# ── Jieba-backed tokenizer ─────────────────────────────────
+# Lazy import so the file can be loaded even if jieba is absent.
+# Call _ensure_jieba() before any jieba-dependent function.
+
+_JIEBA_AVAILABLE: bool | None = None  # tri-state: None=unchecked, True/False
+
+
+def _ensure_jieba() -> bool:
+    global _JIEBA_AVAILABLE
+    if _JIEBA_AVAILABLE is None:
+        try:
+            import jieba  # noqa: F401
+            _JIEBA_AVAILABLE = True
+        except ImportError:
+            _JIEBA_AVAILABLE = False
+    return _JIEBA_AVAILABLE
+
+
+# ── Semantic token classes ─────────────────────────────────
+# Question words — closed set, always treated as non-core.
+_QUESTION_TOKENS: frozenset[str] = frozenset({
+    "什么", "怎么", "哪里", "哪儿", "哪个", "多少", "多久",
+    "干嘛", "为什么", "怎么样", "什么样", "干什么",
+    "叫", "吗", "呢", "吧", "几",
+})
+
+# Pure function / structural words that carry no semantic content.
+# They are allowed to appear as tokens (don't block matching) but are
+# never treated as core anchors for the "all core absent" penalty.
+_VIRTUAL_WORDS: frozenset[str] = frozenset({
+    "的", "了", "是", "在", "和", "也", "都", "就",
+    "还", "要", "会", "能", "很", "太", "最", "更",
+    "又", "只", "才", "总", "被", "把", "对", "从",
+    "到", "去", "上", "下", "里", "外", "这", "那",
+    "我", "你", "他", "她", "它", "说", "着", "过",
+    "来", "得", "给", "让", "吗", "吧", "呢", "啊",
+    "好", "看", "想", "做", "用", "做", "办",
+})
 
 
 
@@ -47,35 +87,48 @@ def extract_bigrams(text: str) -> list[str]:
 
 
 def _extract_keywords_zh(text: str, *, fuzzy: bool = False) -> list[str]:
-    """Chinese keyword extraction (CJK runs + optional bigram fuzzy)."""
+    """Chinese keyword extraction (jieba tokens + bigram fuzzy overlay)."""
     q = (text or "").strip()
-    parts = [p.strip() for p in KW_SPLIT_RE.split(q) if p.strip()]
-    if not parts:
-        parts = [q]
+    if not q:
+        return []
     out: list[str] = []
     seen: set[str] = set()
-    for part in parts:
-        for tok in CJK_TOKEN_RE.findall(part):
+
+    # ── jieba tokenization (core words with length ≥ 1, all semantics kept) ──
+    if _ensure_jieba():
+        import jieba
+        for tok in jieba.cut(q):
+            tok = tok.strip()
+            if not tok or not re.match(r"[\u4e00-\u9fff]", tok):
+                continue
+            if tok in _VIRTUAL_WORDS or tok in seen:
+                continue
+            seen.add(tok)
+            out.append(tok)
+    else:
+        # Fallback: old CJK_TOKEN_RE (≥2 CJK run)
+        for tok in CJK_TOKEN_RE.findall(q):
             if tok not in seen:
                 seen.add(tok)
                 out.append(tok)
-        for tok in ASCII_TOKEN_RE.findall(part):
-            low = tok.lower()
-            if low not in seen:
-                seen.add(low)
-                out.append(low)
-        if len(part) >= 2 and part not in seen and not CJK_TOKEN_RE.search(part):
-            low = part.lower()
-            if low not in seen:
-                seen.add(low)
-                out.append(low)
+
+    # ── ASCII tokens ──
+    for tok in ASCII_TOKEN_RE.findall(q):
+        low = tok.lower()
+        if low not in seen:
+            seen.add(low)
+            out.append(low)
+
     if not out and len(q) >= 2:
         out = [q.lower()]
+
+    # ── Bigram overlay (captures short CJK collocations that jieba might split) ──
     if fuzzy:
         for gram in extract_bigrams(q):
-            if gram not in seen:
+            if gram not in seen and gram not in _VIRTUAL_WORDS:
                 seen.add(gram)
                 out.append(gram)
+
     return out
 
 
@@ -178,8 +231,17 @@ def text_matches_query(
     return any(kw.lower() in text for kw in kws)
 
 
-def score_text_match(haystack: str, query: str, mode: str = "fuzzy") -> float:
-    """Simple relevance score for ranking query results."""
+def score_text_match(
+    haystack: str, query: str, mode: str = "fuzzy",
+    *, df: dict[str, int] | None = None,
+) -> float:
+    """Relevance score for ranking query results.
+
+    When *df* (document-frequency map) is provided, uses IDF weighting
+    so that rare keywords (e.g. "城西") contribute more than common ones
+    (e.g. "搬"). Without *df* behaves identically to the old equal-weight
+    ratio (backward compatible).
+    """
     text = (haystack or "").strip().lower()
     q = (query or "").strip().lower()
     if not q or not text:
@@ -191,53 +253,87 @@ def score_text_match(haystack: str, query: str, mode: str = "fuzzy") -> float:
     kws = keywords_for_search(q, mode)
     if not kws:
         return 0.0
-    hits = sum(1 for kw in kws if kw.lower() in text)
-    ratio = hits / len(kws) if kws else 0
+
+    if df:
+        total_docs = max(len(df), 1)
+        score_numer = 0.0
+        score_denom = 0.0
+        for kw in kws:
+            kw_lower = kw.lower()
+            kw_df = df.get(kw, 1)           # at least 1 → max idf
+            idf = math.log((total_docs + 1) / (kw_df + 1)) + 1  # +1 smoothing
+            if kw_lower in text:
+                score_numer += idf
+            score_denom += idf
+        ratio = score_numer / score_denom if score_denom > 0 else 0.0
+    else:
+        hits = sum(1 for kw in kws if kw.lower() in text)
+        ratio = hits / len(kws) if kws else 0.0
+
     title_bonus = 0.15 if any(kw.lower() in text[:80] for kw in kws) else 0.0
-    return min(1.0, (hits / len(kws)) * 0.85 + title_bonus)
+    return min(1.0, ratio * 0.85 + title_bonus)
 
 
 # ── Content-anchor penalty (trap suppression without min_score) ─────────────────
+# Core-token anchor check: query whose non-question non-virtual tokens all
+# have document-frequency 0 in the corpus is treated as "unanchored".
+# Score multiplier for unanchored queries (default 0.15).
 
-_CONTENT_ANCHOR_STOPWORDS: frozenset[str] = frozenset({
-    "什么", "怎么", "哪里", "哪儿", "那个", "这个", "我的", "你的", "他的",
-    "她的", "我们", "你们", "他们", "她们", "名字", "时候", "知道", "觉得",
-    "可以", "没有", "因为", "所以", "但是", "还是", "或者", "然后", "不过",
-    "就是", "这样", "那样", "为什么", "多少", "多久", "干嘛", "已经",
-    "工作", "城市", "哪个", "几个", "个人", "自己", "可能", "应该",
-    "在哪", "练了", "了几", "几年", "年了", "我在", "专业", "业是",
-    "有什", "么的", "份有", "做什", "么安",
-})
-
-_BIGRAM_DF_CACHE: dict[tuple, dict[str, int]] = {}
+_DF_CACHE: dict[tuple, dict[str, int]] = {}
 
 
-def build_bigram_df(buckets: list[dict]) -> dict[str, int]:
-    """Compute document frequency for every CJK bigram across all bucket contents."""
+def _core_tokens_from_query(query: str) -> list[str]:
+    """Extract content-bearing (non-question, non-virtual) tokens from a query."""
+    if not _ensure_jieba():
+        toks = extract_bigrams(query)
+        return [t for t in toks if t not in _QUESTION_TOKENS and t not in _VIRTUAL_WORDS]
+    import jieba
+    return [
+        tok for tok in jieba.cut(query)
+        if tok.strip()
+        and re.match(r"[\u4e00-\u9fff]", tok)
+        and tok not in _VIRTUAL_WORDS
+        and tok not in _QUESTION_TOKENS
+    ]
+
+
+def build_token_df(buckets: list[dict]) -> dict[str, int]:
+    """Compute document frequency for every CJK token (jieba) across bucket contents."""
     cache_key = tuple(sorted(b.get("id", "") for b in buckets))
-    if cache_key in _BIGRAM_DF_CACHE:
-        return _BIGRAM_DF_CACHE[cache_key]
+    if cache_key in _DF_CACHE:
+        return _DF_CACHE[cache_key]
 
     df: dict[str, int] = {}
+    has_jieba = _ensure_jieba()
+
     for b in buckets:
         body = b.get("content") or b.get("summary") or ""
         seen: set[str] = set()
-        for gram in extract_bigrams(body):
-            if gram not in seen:
-                seen.add(gram)
-                df[gram] = df.get(gram, 0) + 1
-    _BIGRAM_DF_CACHE[cache_key] = df
+
+        if has_jieba:
+            import jieba
+            for tok in jieba.cut(body):
+                if tok.strip() and re.match(r"[\u4e00-\u9fff]", tok) and tok not in seen:
+                    seen.add(tok)
+                    df[tok] = df.get(tok, 0) + 1
+        else:
+            for gram in extract_bigrams(body):
+                if gram not in seen and gram not in _VIRTUAL_WORDS:
+                    seen.add(gram)
+                    df[gram] = df.get(gram, 0) + 1
+
+    _DF_CACHE[cache_key] = df
     return df
 
 
-def content_bigrams_are_all_absent(query: str, df: dict[str, int]) -> bool:
-    """Return True if every non-stopword CJK bigram in query has df=0 in corpus."""
-    toks = extract_bigrams(query)
-    if not toks:
+def content_cores_are_all_absent(query: str, df: dict[str, int]) -> bool:
+    """Return True if every core (non-question, non-virtual) token in query has df=0."""
+    ct = _core_tokens_from_query(query)
+    if not ct:
         return False
+    return all(df.get(t, 0) == 0 for t in ct)
 
-    content_toks = [t for t in toks if t not in _CONTENT_ANCHOR_STOPWORDS]
-    if not content_toks:
-        return False
 
-    return all(df.get(t, 0) == 0 for t in content_toks)
+# Legacy alias — keep existing callers working
+build_bigram_df = build_token_df
+content_bigrams_are_all_absent = content_cores_are_all_absent
