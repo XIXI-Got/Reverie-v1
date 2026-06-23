@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # Module: Name Write-back (name_writeback.py)
 # Extract entity names from embedding_text and write back to
 # bucket name field when the current name is empty or generic.
@@ -129,20 +129,31 @@ def suggest_name_from_embedding_text(
     if not embedding_text or not str(embedding_text).strip():
         return None
 
-    existing = (current_name or "").strip()
-    if existing and len(existing) >= 2 and not existing.startswith("b_"):
-        return None
-
     entities = extract_entity_names(str(embedding_text))
     if not entities:
         return None
 
-    suggested = "·".join(entities[:2])
-    if len(suggested) > 30:
-        suggested = suggested[:30]
+    existing = (current_name or "").strip()
+    # If current name is empty or a bucket-id placeholder, replace entirely
+    if not existing or len(existing) < 2 or existing.startswith("b_"):
+        suggested = "·".join(entities[:2])
+        if len(suggested) > 30:
+            suggested = suggested[:30]
+        logger.info(
+            f"Name write-back: {fallback_name or '?'} -> '{suggested}' (from embedding_text entities)"
+        )
+        return suggested
 
+    # Existing name is meaningful — only append entities not already in it
+    missing = [e for e in entities if e not in existing]
+    if not missing:
+        return None
+    suffix = "·" + "·".join(missing[:2])
+    suggested = existing + suffix
+    if len(suggested) > 40:
+        suggested = suggested[:40]
     logger.info(
-        f"Name write-back: {fallback_name or '?'} -> '{suggested}' (from embedding_text entities)"
+        f"Name write-back: '{existing}' -> '{suggested}' (appended entities: {missing[:2]})"
     )
     return suggested
 

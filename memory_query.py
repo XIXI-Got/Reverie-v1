@@ -55,7 +55,14 @@ def _node_timestamp(chain: dict, node: dict) -> str:
     return f"{created}·节点{idx}" if created else f"节点{idx}"
 
 
-def _summary(text: str, max_len: int = 600) -> str:
+def _summary(text: str, max_len: int = 600, *, embedding_text: str = "") -> str:
+    """Best-effort summary: prefer embedding_text (LLM-refined, entity-dense),
+    fall back to plain truncation of content."""
+    if embedding_text and embedding_text.strip():
+        s = embedding_text.strip().replace("\n", " ")
+        if len(s) > max_len:
+            return s[:max_len] + "…"
+        return s
     s = (text or "").replace("\n", " ").strip()
     if len(s) > max_len:
         return s[:max_len] + "…"
@@ -199,7 +206,7 @@ async def active_memory_query(
             "timestamp": meta.get("last_active") or meta.get("created") or "",
             "chain_id": meta.get("chain_id"),
             "node_index": meta.get("node_index"),
-            "summary": _summary(body),
+            "summary": _summary(body, embedding_text=embed_text),
             "score": round(sc, 4),
             "match_mode": mode,
             "source": meta.get("type") or "bucket",
@@ -354,7 +361,7 @@ async def _vector_search(
             "timestamp": meta.get("last_active") or meta.get("created") or "",
             "chain_id": meta.get("chain_id"),
             "node_index": meta.get("node_index"),
-            "summary": _summary(body),
+            "summary": _summary(body, embedding_text=meta.get("embedding_text", "")),
             "score": round(cos, 4),
             "match_mode": "semantic",
             "source": meta.get("type") or "bucket",

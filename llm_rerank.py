@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # Module: LLM Rerank (llm_rerank.py)
 # Lightweight LLM relevance re-ranking for breath search results.
 # LLM 轻量重排序：breath 返回 TOP_K 候选后，LLM 逐条判断相关性。

@@ -295,7 +295,7 @@ async def create_memory(payload: dict = Body(...)):
         dedup_engine.schedule_after_write(bucket_id)
 
         # ── Name write-back: extract entities from embedding_text ──
-        if embedding_text and (not name or name == bucket_id):
+        if embedding_text:
             try:
                 bucket_obj = await bucket_mgr.get(bucket_id)
                 if bucket_obj:

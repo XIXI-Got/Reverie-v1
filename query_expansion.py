@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # Module: Query Expansion (query_expansion.py)
 # LLM-powered synonym query expansion for retrieval recall.
 # 查询同义扩展：LLM 生成同义/近似查询，不推断答案。
