@@ -1,4 +1,4 @@
-# ============================================================
+﻿# ============================================================
 # Module: Name Write-back (name_writeback.py)
 # Extract entity names from embedding_text and write back to
 # bucket name field when the current name is empty or generic.
@@ -100,6 +100,26 @@ def extract_entity_names(text: str, max_names: int = 5) -> list[str]:
             clean = seg.rstrip("".join(_CJK_PREPOSITIONS)).lstrip("".join(_CJK_PREPOSITIONS))
             if clean and clean not in _NON_ENTITY:
                 scored.append((2, clean[:6]))
+
+    # ── Sliding window person-name extraction for un-segmented embedding_text ──
+    # e.g. "周言升任书店咖啡区主管" → extract "周言", "言升", ..., and score
+    # repeated substrings higher (person names appear in multiple contexts).
+    t_clean = t.replace(" ", "").replace("\n", "")
+    window_counts: dict[str, int] = {}
+    for i in range(len(t_clean) - 1):
+        for win in (2, 3):
+            if i + win > len(t_clean):
+                break
+            sub = t_clean[i:i + win]
+            if not all('\u4e00' <= c <= '\u9fff' for c in sub):
+                continue
+            if sub in _NON_ENTITY:
+                continue
+            window_counts[sub] = window_counts.get(sub, 0) + 1
+    # Only keep substrings that appear 2+ times and are 2+ chars
+    for sub, cnt in window_counts.items():
+        if cnt >= 2 and len(sub) >= 2 and sub not in {s for _, s in scored}:
+            scored.append((1, sub))
 
     scored.sort(key=lambda x: -x[0])
 
