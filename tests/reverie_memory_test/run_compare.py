@@ -127,6 +127,25 @@ PROFILES = {
         "env": {},
         "skip_if": "run_bailian_fuzzy.json",
     },
+    # ── LLM-assisted: contextual + query expansion + rerank ──
+    "ctx_llm_assist": {
+        "name": "Contextual + query expansion + LLM rerank",
+        "config": {
+            "embedding": {"enabled": False},
+            "chains": {"enabled": True},
+            "dehydrator": {"enabled": True},
+            "memory_match": {"min_score": 0.15},
+            "surfacing": {"fuzzy_threshold": 0.3},
+            "retrieval": {
+                "query_expansion": {"enabled": True, "max_expansions": 3},
+                "llm_rerank": {"enabled": True, "min_confidence": 0.6, "max_items": 15},
+            },
+        },
+        "chunk_mode": "contextual",
+        "port": 8090,
+        "env": {},
+        "skip_if": "run_ctx_llm_assist.json",
+    },
 }
 
 

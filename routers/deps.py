@@ -18,6 +18,8 @@ from memory_service import MemoryService
 from ingest_engine import IngestEngine
 from topic_mixer import TopicMixer
 from sleep import SleepEngine, SleepScheduler
+from query_expansion import QueryExpander
+from llm_rerank import LLMReranker
 from subjective_time import SubjectiveTimeEngine
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -171,6 +173,8 @@ except Exception as e:
     sleep_engine = None
 sleep_scheduler = SleepScheduler(config, sleep_engine)
 ingest_engine = IngestEngine(config, bucket_mgr, embedding_engine)
+query_expander = QueryExpander(config)
+llm_reranker = LLMReranker(config)
 conversation_store = ConversationStore(config.get("buckets_dir", "buckets"))
 memory_service = MemoryService(
     config, bucket_mgr, dehydrator, embedding_engine, decay_engine, subjective_time, dedup_engine,

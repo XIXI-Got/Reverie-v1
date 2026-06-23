@@ -7,6 +7,8 @@ from routers.deps import (
     decay_engine,
     embedding_engine,
     subjective_time,
+    query_expander,
+    llm_reranker,
     _ok,
     _err,
 )
@@ -74,6 +76,16 @@ async def breath(payload: dict = Body(...)):
         match_mode = payload.get("match_mode")
         use_active = payload.get("use_active_query", True)
         if use_active:
+            # ── Query expansion: LLM synonym queries for recall boost (optional) ──
+            expanded_queries: list[str] = []
+            if query_expander.enabled:
+                try:
+                    expanded_queries = await query_expander.expand(query)
+                    if expanded_queries:
+                        logger.info(f"Query expanded: {query!r} → {expanded_queries}")
+                except Exception as e:
+                    logger.warning(f"Query expansion failed (silent): {e}")
+
             raw_hits = await active_memory_query(
                 query,
                 config,
@@ -82,6 +94,44 @@ async def breath(payload: dict = Body(...)):
                 limit=top_k,
                 match_mode=match_mode,
             )
+
+            # ── Merge results from expanded queries ──
+            if expanded_queries:
+                by_id: dict[str, dict] = {h["id"]: h for h in raw_hits}
+                for eq in expanded_queries:
+                    try:
+                        eq_hits = await active_memory_query(
+                            eq, config, bucket_mgr, embedding_engine,
+                            limit=top_k, match_mode=match_mode,
+                        )
+                        for h in eq_hits:
+                            bid = h.get("id", "")
+                            if bid in by_id:
+                                if float(h.get("score", 0)) > float(by_id[bid].get("score", 0)):
+                                    by_id[bid] = h
+                            else:
+                                by_id[bid] = h
+                    except Exception as e:
+                        logger.warning(f"Expanded query search failed for {eq!r}: {e}")
+                raw_hits = sorted(by_id.values(), key=lambda h: float(h.get("score", 0) or 0), reverse=True)
+
+            # ── LLM rerank: lightweight relevance re-ranking (optional) ──
+            if llm_reranker.enabled and raw_hits and query.strip():
+                try:
+                    candidates = []
+                    for h in raw_hits:
+                        candidates.append({
+                            "id": h.get("id", ""),
+                            "title": (h.get("title") or "")[:40],
+                            "summary": (h.get("summary") or "")[:120],
+                        })
+                    reranked = await llm_reranker.rerank(query, raw_hits)
+                    if reranked:
+                        raw_hits = reranked
+                        logger.info(f"LLM rerank applied: {len(raw_hits)} items for {query!r}")
+                except Exception as e:
+                    logger.warning(f"LLM rerank failed (silent): {e}")
+
             hits = []
             for h in raw_hits:
                 hits.append({
