@@ -54,7 +54,7 @@ class QueryExpander:
         self.api_key = resolve_api_key(config)
         self.model = qe_cfg.get("model") or dehy_cfg.get("model", "deepseek-chat")
         self.base_url = qe_cfg.get("base_url") or dehy_cfg.get("base_url", "https://api.deepseek.com/v1")
-        self.temperature = float(qe_cfg.get("temperature", 0.3))
+        self.temperature = float(qe_cfg.get("temperature", 0.0))
 
         if self.api_key:
             self.client = AsyncOpenAI(

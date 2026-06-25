@@ -102,10 +102,20 @@ def extract_entity_names(text: str, max_names: int = 5) -> list[str]:
                 scored.append((2, clean[:6]))
 
     # ── Sliding window person-name extraction for un-segmented embedding_text ──
-    # e.g. "周言升任书店咖啡区主管" → extract "周言", "言升", ..., and score
-    # repeated substrings higher (person names appear in multiple contexts).
+    # Only count 2-3 char CJK substrings that appear >=2 times
+    # AND appear at least once at a word boundary in the original text.
     t_clean = t.replace(" ", "").replace("\n", "")
+    # Map clean positions back to word boundaries in original text
+    boundary_positions: set[int] = set()
+    clean_pos = 0
+    for orig_i, ch in enumerate(t):
+        if ch == " ":
+            continue
+        if clean_pos == 0 or (orig_i > 0 and t[orig_i - 1] == " "):
+            boundary_positions.add(clean_pos)
+        clean_pos += 1
     window_counts: dict[str, int] = {}
+    at_boundary: set[str] = set()
     for i in range(len(t_clean) - 1):
         for win in (2, 3):
             if i + win > len(t_clean):
@@ -116,9 +126,10 @@ def extract_entity_names(text: str, max_names: int = 5) -> list[str]:
             if sub in _NON_ENTITY:
                 continue
             window_counts[sub] = window_counts.get(sub, 0) + 1
-    # Only keep substrings that appear 2+ times and are 2+ chars
+            if i in boundary_positions:
+                at_boundary.add(sub)
     for sub, cnt in window_counts.items():
-        if cnt >= 2 and len(sub) >= 2 and sub not in {s for _, s in scored}:
+        if cnt >= 2 and len(sub) >= 2 and sub in at_boundary and sub not in {s for _, s in scored}:
             scored.append((1, sub))
 
     scored.sort(key=lambda x: -x[0])
