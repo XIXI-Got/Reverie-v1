@@ -57,7 +57,10 @@ import httpx
 
 # --- Ensure same-directory modules can be imported ---
 # --- 确保同目录下的模块能被正确导入 ---
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_root = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _root)
+sys.path.insert(0, os.path.join(_root, "workspace-storage"))
+sys.path.insert(0, os.path.join(_root, "workspace-wander"))
 
 # --- Load .env early (REVERIE_*) ---
 from utils import ensure_dotenv
@@ -72,13 +75,17 @@ from dedup_engine import _extract_missing_keywords
 from embedding_engine import EmbeddingEngine
 from import_memory import ImportEngine
 from topic_mixer import TopicMixer
-from sleep import SleepEngine
+from sleep import SleepEngine, discover_sleep_bridges
 from ingest_engine import IngestEngine
 from subjective_time import SubjectiveTimeEngine, VALID_MODES
-from spreading_activation import activate as sa_activate, merge_scores as sa_merge, _sa_cfg
+from spreading_activation import activate as sa_activate, merge_scores as sa_merge, _sa_cfg, find_cold_spots
 from query_expansion import QueryExpander
 from llm_rerank import LLMReranker
 from name_writeback import write_back_name_if_needed, suggest_name_from_embedding_text
+
+# --- v3 Cognitive pipeline ---
+from cognitive_embedding import CognitiveEmbeddingStore
+from cognitive_store import CognitiveStore, load_cognitive_config
 from utils import (
     load_config,
     setup_logging,
@@ -132,9 +139,25 @@ dehydrator = Dehydrator(config)                      # Dehydrator / 脱水器
 subjective_time = SubjectiveTimeEngine(config)       # Phase 8: subjective tick + session mode
 decay_engine = DecayEngine(config, bucket_mgr, subjective_time=subjective_time)  # Decay engine / 衰减引擎
 import_engine = ImportEngine(config, bucket_mgr, dehydrator, embedding_engine)  # Import engine / 导入引擎
-topic_mixer = TopicMixer(config, bucket_mgr, embedding_engine)  # Phase 4: vector wander / 向量漫游
+# --- v3 Cognitive pipeline engines ---
+cognitive_embedding = CognitiveEmbeddingStore(config)
+cognitive_store = CognitiveStore(load_cognitive_config())
 try:
-    sleep_engine = SleepEngine(config, bucket_mgr, embedding_engine)  # Phase 5: background clustering + cross connections
+    cognitive_store.set_embedding_engine(cognitive_embedding)
+except Exception as e:
+    logger.warning("CognitiveStore embedding engine injection failed: %s", e)
+
+topic_mixer = TopicMixer(
+    config, bucket_mgr, embedding_engine,
+    cognitive_store=cognitive_store,
+    cognitive_embedding=cognitive_embedding,
+)
+try:
+    sleep_engine = SleepEngine(
+        config, bucket_mgr, embedding_engine,
+        cognitive_store=cognitive_store,
+        cognitive_embedding=cognitive_embedding,
+    )
 except Exception as e:
     logger.warning(f"Failed to initialize SleepEngine (sleep() tool will be unavailable): {e}")
     sleep_engine = None
@@ -1741,69 +1764,98 @@ async def session_mode(mode: str = "") -> str:
 # 失败永远安全返回提示串。
 # =============================================================
 @mcp.tool()
-async def wander(top_k: int = 5, force_noise: bool = False) -> str:
-    """（可选）执行向量漫游：随机挑选久未触达的高兴趣记忆，混合其 embedding 成合成查询向量，
-    检索语义相近的“切线记忆”，结果以 [wander:种子ID列表] 标注来源。
-    top_k 控制最多返回几条（1~20）；force_noise=true 可强制加噪声让每次漫游更不同。
-    仅当你需要打破思维定式、寻找意想不到的记忆关联时才调用；否则优先用 breath()。"""
+async def wander(top_k: int = 5, force_noise: bool = False, strategy: str = "random", multi_hop: bool = False) -> str:
+    """(Optional) Vector wander: randomly sample idle high-interest memories, mix their embeddings
+    into a synthetic query vector, and retrieve semantically adjacent "tangent" memories.
+    Result format: [wander:seed_ids] annotated. v3: new params strategy(random|context_biased|diversity), multi_hop.
+    Call only when you need to break thought loops or find unexpected memory associations."""
     try:
         if not embedding_engine or not embedding_engine.enabled:
-            return "向量漫游未启用：embedding.enabled=false 或缺少 API key。"
+            return "Vector wandering not enabled (embedding.enabled=false or missing API key)."
 
         tk = max(1, min(int(top_k or 5), 20))
         fn = bool(force_noise)
+        strat = str(strategy or "random").strip().lower()
+        mh = bool(multi_hop)
 
-        res = await topic_mixer.run_wander(top_k=tk, force_noise=fn)
-        seed_ids = res.get("seed_ids", []) or []
-        hits = res.get("hits", []) or []
+        res = await topic_mixer.run_wander(
+            top_k=tk, force_noise=fn, strategy=strat, multi_hop=mh,
+        )
+        if not res.seed_ids:
+            return "No eligible wander candidates (check min_interest, min_idle_days, or embedding availability)."
 
-        if not seed_ids:
-            return "没有符合漫游条件的候选记忆（需 interest>=min_interest、闲置 min_idle_days 以上、已向量化的动态记忆）。"
+        if not res.hits:
+            seed_preview = ",".join(res.seed_ids[:3])
+            return f"Sampled {len(res.seed_ids)} wander seeds ({seed_preview}...), but no results met similarity threshold."
 
-        if not hits:
-            seed_preview = ",".join(seed_ids[:3])
-            return f"已采样 {len(seed_ids)} 个漫游种子（{seed_preview}...），但未检索到相似度达标的结果。"
-
-        # build annotated results with token budget (simple, top_k small so cap loose)
         token_budget = 12000
+        seed_tag = f"[wander:{','.join(res.seed_ids)}] "
         results: list[str] = []
-        seed_tag = f"[wander:{','.join(seed_ids)}] "
 
-        for bid, sim in hits:
+        for h in res.hits:
             if token_budget <= 0:
                 break
             try:
-                bucket = await bucket_mgr.get(bid)
-                if not bucket:
-                    continue
-                meta = bucket.get("metadata", {}) or {}
-                if meta.get("pinned") or meta.get("protected"):
-                    continue
-                clean_meta = {k: v for k, v in meta.items() if k != "tags"}
-                summary = await dehydrator.dehydrate(strip_wikilinks(bucket.get("content", "")), clean_meta)
-                stoks = count_tokens_approx(summary)
-                if stoks > token_budget:
-                    break
-                # annotate source
-                line = f"{seed_tag}[sim:{sim:.3f}] [bucket_id:{bid}] {summary}"
-                results.append(line)
-                token_budget -= stoks
-                try:
-                    await bucket_mgr.touch(bid)
-                    decay_engine.record_engagement(bid, meta)
-                except Exception:
-                    pass  # touch fail must not break result
+                bucket = await bucket_mgr.get(h.item_id)
+                if bucket:
+                    meta = bucket.get("metadata", {}) or {}
+                    if meta.get("pinned") or meta.get("protected"):
+                        continue
+                    clean_meta = {k: v for k, v in meta.items() if k != "tags"}
+                    summary = await dehydrator.dehydrate(strip_wikilinks(bucket.get("content", "")), clean_meta)
+                    stoks = count_tokens_approx(summary)
+                    if stoks > token_budget:
+                        break
+                    line = f"{seed_tag}[sim:{h.similarity:.3f}] [bucket_id:{h.item_id}] {summary}"
+                    results.append(line)
+                    token_budget -= stoks
+                    try:
+                        await bucket_mgr.touch(h.item_id)
+                        decay_engine.record_engagement(h.item_id, bucket.get("metadata", {}))
+                    except Exception:
+                        pass
+                else:
+                    # Fallback: use WanderHit excerpt (no full bucket)
+                    line = f"{seed_tag}[sim:{h.similarity:.3f}] [{h.item_id}] {h.title}: {h.excerpt[:300]}"
+                    results.append(line)
+                    token_budget -= count_tokens_approx(line)
             except Exception as e:
-                logger.warning(f"wander dehydrate/touch failed for {bid}: {e}")
-                continue
+                logger.warning("wander tool hit processing failed for %s: %s", h.item_id, e)
 
         if not results:
-            return f"漫游种子已就绪，但脱水/过滤后无可用结果（种子: {','.join(seed_ids[:2])}...）。"
+            return f"Wander seeds ready but no results after filter (seeds: {','.join(res.seed_ids[:2])}...)."
 
-        header = f"=== 向量漫游 (seeds={len(seed_ids)}, noise={'on' if fn else 'cfg'}) ===\n"
-        return header + "\n---\n".join(results)
+        hdr = f"=== Vector Wander (seeds={len(res.seed_ids)}, strategy={strat}, multi_hop={mh}, noise={'on' if fn else 'cfg'}) ===\n"
+        return hdr + "\n---\n".join(results)
     except Exception as e:
-        logger.warning(f"wander tool failed (silent): {e}")
+        logger.warning("wander tool failed: %s", e)
+        return ""
+
+
+@mcp.tool()
+async def spread(seed_ids_str: str = "") -> str:
+    """(Optional v3) Run spreading activation from comma-separated seed IDs.
+    Returns activated nodes with activation strength, hops, and source paths."""
+    try:
+        ids = [s.strip() for s in (seed_ids_str or "").split(",") if s.strip()]
+        if not ids:
+            return "No seed IDs provided. Usage: spread(\"id1,id2,id3\")"
+
+        result = await sa_activate(
+            ids, config, bucket_mgr, embedding_engine,
+            cognitive_store=cognitive_store,
+            cognitive_embedding=cognitive_embedding,
+        )
+        if not result.activated:
+            return "No nodes activated (graph may be empty or seeds not found)."
+
+        lines = [f"=== Spreading Activation ({len(result.activated)} nodes, max_hops={result.max_hops}, decay={result.effective_decay:.2f}) ==="]
+        for node in result.activated[:15]:
+            paths_str = " -> ".join(str(p) for p in node.source_paths[:3]) if node.source_paths else "seed"
+            lines.append(f"[act:{node.activation:.3f}|hops:{node.hops}|{'seed' if node.is_seed else 'linked'}] {node.title} (via {paths_str})")
+        return "\n".join(lines)
+    except Exception as e:
+        logger.warning("spread tool failed: %s", e)
         return ""
 
 
@@ -1820,19 +1872,17 @@ async def wander(top_k: int = 5, force_noise: bool = False) -> str:
 # =============================================================
 @mcp.tool()
 async def sleep(dry_run: bool = False) -> str:
-    """（可选，建议空闲时调用）执行睡眠模式：对有效记忆做阈值聚类，找出跨簇但高度相似的“意外关联”，
-    幂等追加到对应桶的 relations 字段。dry_run=true 只发现不写入。
-    这是纯向量后台整理工作，零 LLM 开销，失败永远静默。"""
+    """(Optional, call during idle) Run sleep mode: discover time-distant but semantically
+    similar memory bridges. v3: time-aware semantic bridge discovery, read-only.
+    dry_run=true previews only. Zero LLM cost, failures are silent."""
     if sleep_engine is None:
-        return "睡眠引擎未初始化（可能缺少 embedding 或启动时异常），本次跳过。"
+        return "Sleep engine not initialized, skipping."
 
     try:
         dr = bool(dry_run)
         loop = asyncio.get_running_loop()
 
         def _run_sleep_in_worker():
-            # Fresh event loop in worker thread to run the (potentially long) async clustering
-            # without blocking the main MCP asyncio loop.
             worker_loop = asyncio.new_event_loop()
             try:
                 asyncio.set_event_loop(worker_loop)
@@ -1843,7 +1893,7 @@ async def sleep(dry_run: bool = False) -> str:
         result = await loop.run_in_executor(None, _run_sleep_in_worker)
         return result
     except Exception as e:
-        logger.warning(f"sleep tool failed (completely silent to caller): {e}")
+        logger.warning("sleep tool failed: %s", e)
         return ""
 
 

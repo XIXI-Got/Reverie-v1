@@ -23,7 +23,10 @@ import asyncio
 from contextlib import asynccontextmanager
 
 # Ensure local modules are importable when run as `python api.py`
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+_root = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _root)
+sys.path.insert(0, os.path.join(_root, "workspace-storage"))
+sys.path.insert(0, os.path.join(_root, "workspace-wander"))
 
 import uvicorn
 from pathlib import Path

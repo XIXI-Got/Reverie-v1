@@ -9,6 +9,8 @@ from routers.deps import (
     subjective_time,
     query_expander,
     llm_reranker,
+    cognitive_store,
+    cognitive_embedding,
     _ok,
     _err,
 )
@@ -70,13 +72,16 @@ async def breath(payload: dict = Body(...)):
                 })
             return _ok({"mode": "surfacing", "hits": hits})
 
-        # search mode: active fuzzy query (探寻) — does not use auto-surfacing vector gate
-        from memory_query import active_memory_query
-
+        # search mode: active fuzzy query
+        # v3: prefer cognitive_store when available, fall back to legacy memory_query
         match_mode = payload.get("match_mode")
         use_active = payload.get("use_active_query", True)
+        use_cognitive = (
+            payload.get("use_cognitive", False)
+            and cognitive_store is not None
+        )
         if use_active:
-            # ── Query expansion: LLM synonym queries for recall boost (optional) ──
+            # ── Query expansion ──
             expanded_queries: list[str] = []
             if query_expander.enabled:
                 try:
@@ -86,36 +91,45 @@ async def breath(payload: dict = Body(...)):
                 except Exception as e:
                     logger.warning(f"Query expansion failed (silent): {e}")
 
-            raw_hits = await active_memory_query(
-                query,
-                config,
-                bucket_mgr,
-                embedding_engine,
-                limit=top_k,
-                match_mode=match_mode,
-            )
+            # ── v3: cognitive_store unified_search ──
+            if use_cognitive:
+                raw_hits = await _breath_cognitive(
+                    cognitive_store, query, expanded_queries, top_k,
+                )
+            else:
+                # ── legacy: active_memory_query on old buckets ──
+                from memory_query import active_memory_query
 
-            # ── Merge results from expanded queries ──
-            if expanded_queries:
-                by_id: dict[str, dict] = {h["id"]: h for h in raw_hits}
-                for eq in expanded_queries:
-                    try:
-                        eq_hits = await active_memory_query(
-                            eq, config, bucket_mgr, embedding_engine,
-                            limit=top_k, match_mode=match_mode,
-                        )
-                        for h in eq_hits:
-                            bid = h.get("id", "")
-                            if bid in by_id:
-                                if float(h.get("score", 0)) > float(by_id[bid].get("score", 0)):
+                raw_hits = await active_memory_query(
+                    query,
+                    config,
+                    bucket_mgr,
+                    embedding_engine,
+                    limit=top_k,
+                    match_mode=match_mode,
+                )
+
+                # Merge expanded queries
+                if expanded_queries:
+                    by_id: dict[str, dict] = {h["id"]: h for h in raw_hits}
+                    for eq in expanded_queries:
+                        try:
+                            eq_hits = await active_memory_query(
+                                eq, config, bucket_mgr, embedding_engine,
+                                limit=top_k, match_mode=match_mode,
+                            )
+                            for h in eq_hits:
+                                bid = h.get("id", "")
+                                if bid in by_id:
+                                    if float(h.get("score", 0)) > float(by_id[bid].get("score", 0)):
+                                        by_id[bid] = h
+                                else:
                                     by_id[bid] = h
-                            else:
-                                by_id[bid] = h
-                    except Exception as e:
-                        logger.warning(f"Expanded query search failed for {eq!r}: {e}")
-                raw_hits = sorted(by_id.values(), key=lambda h: float(h.get("score", 0) or 0), reverse=True)
+                        except Exception as e:
+                            logger.warning(f"Expanded query search failed for {eq!r}: {e}")
+                    raw_hits = sorted(by_id.values(), key=lambda h: float(h.get("score", 0) or 0), reverse=True)
 
-            # ── LLM rerank: lightweight relevance re-ranking (optional) ──
+            # ── LLM rerank ──
             if llm_reranker.enabled and raw_hits and query.strip():
                 try:
                     candidates = []
@@ -328,3 +342,50 @@ async def breath_debug(
     except Exception as e:
         logger.exception("breath_debug failed")
         return _err(f"breath-debug error: {e}", 500)
+
+
+# ============================================================
+# Helper: cognitive_store unified search with QE merge
+# ============================================================
+async def _breath_cognitive(
+    cognitive_store,
+    query: str,
+    expanded_queries: list[str],
+    top_k: int,
+) -> list[dict]:
+    """Search cognitive_store (new v3 pipeline), merge with expanded queries."""
+    all_queries = [query] + (expanded_queries or [])
+    by_id: dict[str, dict] = {}
+
+    for q in all_queries:
+        if not q.strip():
+            continue
+        try:
+            results = await cognitive_store.unified_search(
+                user_id="",  # empty = search all users
+                query=q,
+                limit=top_k * 2,
+            )
+        except Exception as e:
+            logger.warning(f"Cognitive search failed for {q!r}: {e}")
+            continue
+
+        for sr in results:
+            entry = sr.entry
+            eid = getattr(entry, "id", str(hash(q)))  # type: ignore[union-attr]
+            if eid in by_id and float(sr.score) <= float(by_id[eid].get("score", 0)):
+                continue
+            title = getattr(entry, "title", "") or ""
+            summary = getattr(entry, "summary", "") or getattr(entry, "excerpt", "") or ""
+            by_id[eid] = {
+                "id": eid,
+                "title": title,
+                "summary": summary[:600],
+                "score": float(sr.score),
+                "timestamp": str(getattr(entry, "timestamp", "")),
+                "source": sr.source,
+                "topics": [getattr(entry, "category", "general")],
+            }
+
+    hits = sorted(by_id.values(), key=lambda h: float(h.get("score", 0) or 0), reverse=True)
+    return hits[:top_k]
