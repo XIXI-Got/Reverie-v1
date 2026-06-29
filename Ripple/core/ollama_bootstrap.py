@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-logger = logging.getLogger("ripple.ollama")
+logger = logging.getLogger("reverie.ollama")
 
 _ollama_proc: subprocess.Popen | None = None
 
