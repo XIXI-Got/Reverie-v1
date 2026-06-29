@@ -1,56 +1,251 @@
 # ============================================================
-# Module: Sleep Engine (sleep.py) — Phase 5
-# 模块：睡眠引擎（记忆聚类与意外连接发现）
+# Module: Sleep Engine (sleep.py) -- Phase 4 v3
 #
-# Pure vector / numpy operations on embeddings.db + bucket metadata.
-# NO LLM API calls at any point (by design and by construction).
-# Uses simple threshold nearest-neighbor clustering (union-find + cosine)
-# to group similar memories, then discovers high-similarity pairs that sit
-# in different clusters — these are "surprising but related" connections.
-# Writes are append-only + idempotent via BucketManager.append_relations.
+# v3: Time-aware semantic bridge discovery (read-only).
+#     Old clustering + cross-cluster writing is deprecated.
 #
-# Intended for background / idle-time or explicit user-triggered runs.
-# Exposed as the sleep() MCP tool (with dry_run safety valve).
+# New model: walks time chains (prev/next card links), discovers
+# semantically similar but temporally distant pairs ("bridges"),
+# and reports them without writing to any storage.
+#
+# Old SleepEngine class preserved for backward compatibility
+# with existing API routes and MCP tools.
 # ============================================================
+
+from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 from typing import Any
 from collections import defaultdict
 
 import numpy as np
 import sqlite3
 
-from bucket_manager import BucketManager
-from embedding_engine import EmbeddingEngine
 from utils import is_news_domain
+from wander_types import SleepBridge, SleepBridgeResult
 
 logger = logging.getLogger("reverie.sleep")
 
 
+# ============================================================
+# v3: Time-aware semantic bridge discovery
+# ============================================================
+
+async def discover_sleep_bridges(
+    cognitive_store,
+    cognitive_embedding,
+    config: dict,
+    *,
+    min_cosine: float = 0.55,
+    top_k: int = 5,
+    max_bridges: int = 20,
+    sample_rate: float = 1.0,
+) -> SleepBridgeResult:
+    """
+    Walk time chains through prev/next card links, find semantically
+    similar but temporally distant card pairs.
+
+    Filter exclusions:
+      - Direct prev/next neighbors (already linked in time chain)
+      - Same segment_group (already confirmed related by topic_slicer)
+
+    Returns SleepBridgeResult (zero writes).
+    """
+    s_cfg = config.get("sleep", {}) or {}
+    min_cosine = min_cosine or float(s_cfg.get("cross_cluster_threshold", 0.70))
+    max_bridges = max_bridges or int(s_cfg.get("max_connections_per_run", 20))
+
+    result = SleepBridgeResult(
+        min_cosine=min_cosine,
+        max_bridges=max_bridges,
+        dry_run=True,   # v3: always read-only
+    )
+
+    if not cognitive_embedding or not cognitive_embedding.enabled:
+        result.message = "Embedding engine not enabled"
+        return result
+
+    # --- Load all summary cards with chain metadata ---
+    try:
+        conn = sqlite3.connect(cognitive_store.summaries.db_path)
+        rows = conn.execute(
+            "SELECT summary_id, title, timestamp, category, keywords_json, "
+            "chain_id, segment_group, prev_card_id, next_card_id, score "
+            "FROM summaries ORDER BY timestamp ASC"
+        ).fetchall()
+        conn.close()
+    except Exception as e:
+        logger.warning("discover_sleep_bridges: failed to load summaries: %s", e)
+        result.message = f"Failed to load summaries: {e}"
+        return result
+
+    if len(rows) < 2:
+        result.message = f"Need at least 2 cards, found {len(rows)}"
+        return result
+
+    import json
+
+    cards: list[dict] = []
+    for r in rows:
+        cards.append({
+            "id": r[0], "title": r[1] or "",
+            "timestamp": _parse_iso(r[2]),
+            "category": r[3] or "",
+            "keywords": _safe_json(r[4]),
+            "chain_id": r[5] or "",
+            "segment_group": r[6] or "",
+            "prev_card_id": r[7],
+            "next_card_id": r[8],
+            "score": float(r[9] or 1.0),
+        })
+
+    result.cards_scanned = len(cards)
+    card_ids = {c["id"] for c in cards}
+    id_to_card = {c["id"]: c for c in cards}
+
+    # --- Get embeddings ---
+    embed_ids = await cognitive_embedding.list_all_ids(item_type="summary")
+    embed_id_set = {eid for eid, _ in embed_ids}
+    emb_card_ids = [cid for cid in card_ids if cid in embed_id_set]
+    result.cards_with_embedding = len(emb_card_ids)
+
+    if len(emb_card_ids) < 2:
+        result.message = f"Need at least 2 cards with embeddings, found {len(emb_card_ids)}"
+        return result
+
+    batch_embs = await cognitive_embedding.get_embeddings_batch(emb_card_ids)
+
+    # --- Filter for active cards (score > threshold) ---
+    active_cards = [c for c in cards if c["id"] in batch_embs and c["score"] > 0.05]
+
+    # If too many cards, sample to control runtime
+    import random
+    if sample_rate < 1.0 and len(active_cards) > 100:
+        k = max(50, int(len(active_cards) * sample_rate))
+        active_cards = random.sample(active_cards, k)
+
+    # --- For each card, find top-k similar via embedding ---
+    bridge_candidates: list[dict] = []
+
+    for card in active_cards:
+        cid = card["id"]
+        vec = batch_embs.get(cid)
+        if not vec:
+            continue
+
+        # Build exclusion set for this card
+        excluded: set[str] = {cid}  # self
+
+        # Exclude prev/next chain neighbors
+        if card["prev_card_id"] and card["prev_card_id"] in card_ids:
+            excluded.add(card["prev_card_id"])
+        if card["next_card_id"] and card["next_card_id"] in card_ids:
+            excluded.add(card["next_card_id"])
+
+        # Exclude same segment_group
+        sg = card["segment_group"]
+
+        # Find similar cards
+        sim_candidates: list[tuple[str, float]] = []
+        for other in active_cards:
+            oid = other["id"]
+            if oid in excluded:
+                continue
+            # Exclude same segment_group
+            if sg and other["segment_group"] == sg:
+                continue
+            ovec = batch_embs.get(oid)
+            if not ovec:
+                continue
+            sim = cognitive_embedding.cosine_similarity(vec, ovec)
+            if sim >= min_cosine:
+                sim_candidates.append((oid, sim))
+
+        # Keep top-k per card
+        sim_candidates.sort(key=lambda x: x[1], reverse=True)
+        for oid, sim in sim_candidates[:top_k]:
+            other_card = id_to_card.get(oid)
+            if not other_card:
+                continue
+
+            time_gap = 0.0
+            if card["timestamp"] and other_card["timestamp"]:
+                time_gap = abs(
+                    (card["timestamp"] - other_card["timestamp"]).total_seconds()
+                ) / 86400.0
+
+            shared_kw = [
+                kw for kw in card["keywords"]
+                if kw in other_card.get("keywords", [])
+            ]
+
+            bridge_candidates.append({
+                "card_a": cid, "card_b": oid,
+                "card_a_title": card["title"],
+                "card_b_title": other_card["title"],
+                "similarity": sim,
+                "time_gap_days": time_gap,
+                "shared_keywords": shared_kw,
+            })
+
+    # Deduplicate: keep max similarity per (a,b) pair
+    bridge_map: dict[tuple[str, str], dict] = {}
+    for b in bridge_candidates:
+        key = (b["card_a"], b["card_b"]) if b["card_a"] < b["card_b"] else (b["card_b"], b["card_a"])
+        if key not in bridge_map or b["similarity"] > bridge_map[key]["similarity"]:
+            bridge_map[key] = b
+
+    # Sort by similarity descending, take top N
+    sorted_bridges = sorted(bridge_map.values(), key=lambda x: x["similarity"], reverse=True)
+    result.bridges = [
+        SleepBridge(
+            card_a_id=b["card_a"], card_b_id=b["card_b"],
+            card_a_title=b["card_a_title"], card_b_title=b["card_b_title"],
+            similarity=b["similarity"], time_gap_days=b["time_gap_days"],
+            shared_keywords=b["shared_keywords"],
+        ) for b in sorted_bridges[:max_bridges]
+    ]
+    result.total_bridges = len(result.bridges)
+
+    time_gaps = [b.time_gap_days for b in result.bridges if b.time_gap_days > 0]
+    avg_gap = sum(time_gaps) / len(time_gaps) if time_gaps else 0.0
+    result.message = (
+        f"Discovered {result.total_bridges} semantic bridges across "
+        f"{result.cards_scanned} cards ({result.cards_with_embedding} with embeddings). "
+        f"Average time gap: {avg_gap:.1f} days."
+    )
+
+    return result
+
+
+# ============================================================
+# Legacy SleepEngine (preserved for backward compat)
+# ============================================================
+
 class SleepEngine:
     """
     Phase 5: Background memory consolidation via vector clustering.
-    睡眠模式：纯向量聚类 + 跨簇意外连接发现 + 幂等追加 relations。
+    (Legacy / deprecated in v3 -- kept for backward API compatibility.)
 
-    设计承诺（最重要）：
-    - 全程零 LLM 调用（只读 embeddings.db + 桶元数据，只写 relations 字段）
-    - 所有异常路径静默保护（logger.warning + 返回安全空结果）
-    - 写入严格幂等（同一对 ID 永远不会重复出现在 relations 里）
+    v3 note: The old clustering + cross-cluster write approach is superseded
+    by discover_sleep_bridges() which is time-aware and read-only.
+    This class forwards to the new engine when cognitive_store is available.
     """
 
-    def __init__(self, config: dict, bucket_mgr: BucketManager, embedding_engine: EmbeddingEngine):
+    def __init__(self, config: dict, bucket_mgr=None, embedding_engine=None,
+                 *, cognitive_store=None, cognitive_embedding=None):
         self.config = config or {}
         self.bucket_mgr = bucket_mgr
         self.embedding_engine = embedding_engine
+        self.cognitive_store = cognitive_store
+        self.cognitive_embedding = cognitive_embedding
         self.s_cfg: dict[str, Any] = self.config.get("sleep", {}) or {}
 
-    # ---------------------------------------------------------
-    # Internal: small cosine (numpy) — keeps module self-contained
-    # ---------------------------------------------------------
+    # --- Legacy cosine helpers (keep for backward compat) ---
     @staticmethod
     def _cosine(a: np.ndarray, b: np.ndarray) -> float:
-        """Single-pair cosine similarity (edge cases / tests)."""
         na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
         if na < 1e-12 or nb < 1e-12:
             return 0.0
@@ -58,7 +253,6 @@ class SleepEngine:
 
     @staticmethod
     def _pairwise_cosine_sim(vecs_list: list[np.ndarray]) -> np.ndarray:
-        """L2-normalized pairwise cosine similarity matrix (n × n)."""
         if not vecs_list:
             return np.zeros((0, 0))
         mat = np.stack(vecs_list, axis=0)
@@ -67,51 +261,30 @@ class SleepEngine:
         mat_norm = mat / norms
         return mat_norm @ mat_norm.T
 
-    # ---------------------------------------------------------
-    # Core: cluster_memories
-    # ---------------------------------------------------------
+    # --- Legacy cluster_memories ---
     async def cluster_memories(self) -> list[list[str]]:
-        """
-        从 embeddings.db 读取所有有效 embedding：
-          - 排除 resolved=True
-          - 排除 type="feel"
-          - 排除 chunk 的子块（chunk_index > 0）
-          - 排除 domain 含 "news" 的外部知识（Phase 6）
-        用余弦阈值做轻量近邻聚类（无需预设 K）。
-        返回若干 cluster，每个 cluster 是成员 bucket_id 列表（已按 size 降序）。
-        任何异常返回 []（安全）。
-        """
         if not self.embedding_engine or not self.embedding_engine.enabled:
             return []
-
         cluster_threshold = float(self.s_cfg.get("cluster_threshold", 0.75))
         min_cluster_size = int(self.s_cfg.get("min_cluster_size", 2))
-
-        # 1. 取所有有向量的 id
         try:
             conn = sqlite3.connect(self.embedding_engine.db_path)
             emb_rows = conn.execute("SELECT bucket_id, embedding FROM embeddings").fetchall()
             conn.close()
         except Exception as e:
-            logger.warning(f"Failed to read embeddings.db for sleep clustering: {e}")
+            logger.warning("Failed to read embeddings.db for sleep clustering: %s", e)
             return []
-
         if not emb_rows:
             return []
-
-        # 2. 取元数据做过滤
         try:
             all_buckets = await self.bucket_mgr.list_all(include_archive=False)
         except Exception as e:
-            logger.warning(f"list_all failed in cluster_memories: {e}")
+            logger.warning("list_all failed in cluster_memories: %s", e)
             return []
-
         meta_map = {b["id"]: b.get("metadata", {}) or {} for b in all_buckets}
-
-        # 3. 过滤 + 加载向量到内存（numpy）
         valid_ids: list[str] = []
         vecs: dict[str, np.ndarray] = {}
-
+        import json
         for bid, emb_json in emb_rows:
             m = meta_map.get(bid, {})
             if m.get("resolved", False):
@@ -122,73 +295,47 @@ class SleepEngine:
             if btype == "chunk" and int(m.get("chunk_index", 0)) != 0:
                 continue
             if is_news_domain(m):
-                continue  # Phase 6: external news/knowledge excluded from sleep clustering
-
+                continue
             try:
-                v = np.asarray(__import__("json").loads(emb_json), dtype=float)
+                v = np.asarray(json.loads(emb_json), dtype=float)
                 if len(v) > 0:
                     vecs[bid] = v
                     valid_ids.append(bid)
             except Exception:
                 continue
-
         n = len(valid_ids)
         if n < 2:
             return []
-
-        # 4. 阈值近邻聚类（union-find）
         parent = {bid: bid for bid in valid_ids}
-
-        def find(x: str) -> str:
+        def find(x):
             while parent[x] != x:
-                parent[x] = parent[parent[x]]  # path compression
+                parent[x] = parent[parent[x]]
                 x = parent[x]
             return x
-
-        def union(x: str, y: str) -> None:
+        def union(x, y):
             px, py = find(x), find(y)
             if px != py:
                 parent[px] = py
-
         sim = self._pairwise_cosine_sim([vecs[bid] for bid in valid_ids])
         i_idx, j_idx = np.where(np.triu(sim, k=1) >= cluster_threshold)
         for i, j in zip(i_idx, j_idx):
             union(valid_ids[i], valid_ids[j])
-
-        # 5. 收集连通分量 + 过滤最小尺寸
         groups: dict[str, list[str]] = defaultdict(list)
         for bid in valid_ids:
             groups[find(bid)].append(bid)
-
         clusters = [g for g in groups.values() if len(g) >= min_cluster_size]
-        # 排序：大簇在前，便于观察
         clusters.sort(key=len, reverse=True)
         return clusters
 
-    # ---------------------------------------------------------
-    # Core: find_new_connections (cross-cluster high sim)
-    # ---------------------------------------------------------
     async def find_new_connections(self, clusters: list[list[str]]) -> list[tuple[str, str]]:
-        """
-        在不同 cluster 之间找出相似度 ≥ cross_cluster_threshold 的记忆对。
-        返回 [(id_a, id_b), ...]（a < b 保证唯一性，不含自环）。
-        任何异常返回 []。
-        """
         if not clusters or len(clusters) < 2:
             return []
-
         cross_threshold = float(self.s_cfg.get("cross_cluster_threshold", 0.70))
-
-        # 建 cluster 归属 + 加载相关向量
         id_to_cluster: dict[str, int] = {}
         for ci, cl in enumerate(clusters):
             for bid in cl:
                 id_to_cluster[bid] = ci
-
-        # 需要的所有 id
         all_ids = [bid for cl in clusters for bid in cl]
-
-        # 批量取向量（容错）
         vecs: dict[str, np.ndarray] = {}
         for bid in all_ids:
             try:
@@ -197,127 +344,97 @@ class SleepEngine:
                     vecs[bid] = np.asarray(v, dtype=float)
             except Exception:
                 continue
-
         ids_with_vecs = [bid for bid in all_ids if bid in vecs]
         if len(ids_with_vecs) < 2:
             return []
-
         sim = self._pairwise_cosine_sim([vecs[bid] for bid in ids_with_vecs])
         cluster_arr = np.array([id_to_cluster[bid] for bid in ids_with_vecs])
         cross_mask = cluster_arr[:, np.newaxis] != cluster_arr[np.newaxis, :]
         triu_mask = np.triu(np.ones(sim.shape, dtype=bool), k=1)
         hit_i, hit_j = np.where(triu_mask & cross_mask & (sim >= cross_threshold))
-
         pairs: list[tuple[str, str]] = []
         for i, j in zip(hit_i, hit_j):
             a, b = ids_with_vecs[i], ids_with_vecs[j]
             pairs.append((min(a, b), max(a, b)))
+        return list(dict.fromkeys(pairs))
 
-        # 去重（理论上已去）
-        unique_pairs = list(dict.fromkeys(pairs))  # preserve order, remove dups
-        return unique_pairs
-
-    # ---------------------------------------------------------
-    # Core: write_connections (幂等追加)
-    # ---------------------------------------------------------
     async def write_connections(self, pairs: list[tuple[str, str]], dry_run: bool = False) -> int:
-        """
-        把发现的新连接写回对应 bucket 的 relations 字段（双向）。
-        严格走 BucketManager.append_relations（已保证幂等 + utf-8 + 不改激活时间）。
-        dry_run=True 时只统计、不真正写入。
-        返回本次实际新增的关联数（每个方向计一次）。
-        任何异常返回 0（静默）。
-        """
         if not pairs:
             return 0
-
         max_conn = int(self.s_cfg.get("max_connections_per_run", 20))
-        limited_pairs = pairs[:max_conn]
-
+        limited = pairs[:max_conn]
         if dry_run:
-            # 仍做一次模拟计数（考虑已有 relations 的去重）
-            count = 0
-            for a, b in limited_pairs:
-                # 粗略估算：至少会尝试写入两个方向
-                count += 2
-            return min(count, max_conn * 2)
-
+            return min(len(limited) * 2, max_conn * 2)
         written = 0
-        for a, b in limited_pairs:
-            # 双向追加（幂等由 BM 保证）
+        for a, b in limited:
             ok1 = await self.bucket_mgr.append_relations(a, [b])
             ok2 = await self.bucket_mgr.append_relations(b, [a])
             if ok1:
                 written += 1
             if ok2:
                 written += 1
-
         return written
 
-    # ---------------------------------------------------------
-    # Orchestrator for the MCP tool
-    # ---------------------------------------------------------
+    # --- run_sleep: v3 routes to new engine if available ---
+
     async def run_sleep(self, dry_run: bool = False) -> str:
         """
-        一站式睡眠流程：
-          1. 聚类
-          2. 找跨簇高相似对
-          3. 写入（或 dry_run 模拟）
-        返回给 Claude 的友好摘要。
-        失败永远返回空字符串（不阻塞）。
+        v3: Prefers time-aware semantic bridge discovery when
+        cognitive_store + cognitive_embedding are available.
+        Falls back to legacy clustering + cross-cluster for old storage.
         """
+        # v3 new path
+        if self.cognitive_store and self.cognitive_embedding and self.cognitive_embedding.enabled:
+            try:
+                result = await discover_sleep_bridges(
+                    self.cognitive_store, self.cognitive_embedding, self.config,
+                )
+                return result.message
+            except Exception as e:
+                logger.warning("discover_sleep_bridges failed, falling back to legacy: %s", e)
+
+        # Legacy path
         try:
             clusters = await self.cluster_memories()
             if not clusters:
-                return "睡眠模式：当前没有足够的可聚类记忆（需要至少 2 条有效 embedding 且满足过滤条件）。"
-
+                return "Sleep: not enough clusterable memories (need >= 2 valid embeddings meeting filters)."
             cross_pairs = await self.find_new_connections(clusters)
             newly_written = await self.write_connections(cross_pairs, dry_run=dry_run)
-
             cluster_sizes = [len(c) for c in clusters]
-            summary_lines = [
-                "=== 睡眠模式 (Phase 5 记忆整理) ===",
-                f"发现 {len(clusters)} 个记忆簇（大小分布: {cluster_sizes}）",
-                f"跨簇高相似候选对: {len(cross_pairs)}",
+            summary = [
+                "=== Sleep Mode (Phase 5 memory consolidation) ===",
+                f"Found {len(clusters)} clusters (sizes: {cluster_sizes})",
+                f"Cross-cluster candidates: {len(cross_pairs)}",
             ]
             if dry_run:
-                summary_lines.append(f"[dry_run] 预计可追加 {newly_written} 条新关联（未实际写入）")
+                summary.append(f"[dry_run] Would write {newly_written} new relations")
             else:
-                summary_lines.append(f"实际新增关联: {newly_written} 条（已幂等去重，写入 frontmatter.relations）")
-
-            summary_lines.append("提示：这些是「意外但相关」的连接，可在下次 breath/dream 中自然浮现。")
-            return "\n".join(summary_lines)
-
+                summary.append(f"Wrote {newly_written} new relations (idempotent)")
+            summary.append("Tip: these are 'surprising but related' connections, surfaced in next breath/dream.")
+            return "\n".join(summary)
         except Exception as e:
-            logger.warning(f"run_sleep encountered unexpected error (silently ignored): {e}")
-            return ""  # 严格静默失败
+            logger.warning("run_sleep encountered unexpected error: %s", e)
+            return ""
 
 
 # ---------------------------------------------------------
 # Background scheduler (api.py lifespan)
 # ---------------------------------------------------------
-async def run_sleep_in_executor(sleep_engine: "SleepEngine", dry_run: bool = False) -> str:
-    """Run sleep in a worker thread so clustering does not block the event loop."""
-    import asyncio
-
-    loop = asyncio.get_running_loop()
-
-    def _worker() -> str:
-        worker_loop = asyncio.new_event_loop()
+async def run_sleep_in_executor(sleep_engine, dry_run: bool = False) -> str:
+    import asyncio as _asyncio
+    loop = _asyncio.get_running_loop()
+    def _worker():
+        worker_loop = _asyncio.new_event_loop()
         try:
-            asyncio.set_event_loop(worker_loop)
+            _asyncio.set_event_loop(worker_loop)
             return worker_loop.run_until_complete(sleep_engine.run_sleep(dry_run=dry_run))
         finally:
             worker_loop.close()
-
     return await loop.run_in_executor(None, _worker)
 
 
 class SleepScheduler:
-    """
-    Periodic background sleep runs (same semantics as POST /api/sleep).
-    Enabled via config sleep.auto_run.
-    """
+    """Periodic background sleep runs."""
 
     def __init__(self, config: dict, sleep_engine: SleepEngine | None):
         s_cfg = config.get("sleep", {}) or {}
@@ -343,10 +460,7 @@ class SleepScheduler:
             return
         self._running = True
         self._task = asyncio.create_task(self._background_loop())
-        logger.info(
-            f"Sleep scheduler started, interval: {self.interval_hours}h, "
-            f"dry_run={self.dry_run}"
-        )
+        logger.info("Sleep scheduler started, interval: %sh, dry_run=%s", self.interval_hours, self.dry_run)
 
     async def stop(self) -> None:
         self._running = False
@@ -359,20 +473,17 @@ class SleepScheduler:
         logger.info("Sleep scheduler stopped")
 
     async def _background_loop(self) -> None:
-        import asyncio
-
         if self.run_on_startup:
             try:
                 await asyncio.sleep(self.startup_delay_seconds)
                 if not self._running:
                     return
                 result = await run_sleep_in_executor(self.sleep_engine, self.dry_run)
-                logger.info(f"Startup sleep cycle: {(result or '')[:300]}")
+                logger.info("Startup sleep cycle: %s", (result or "")[:300])
             except asyncio.CancelledError:
                 return
             except Exception as e:
-                logger.warning(f"Startup sleep cycle failed: {e}")
-
+                logger.warning("Startup sleep cycle failed: %s", e)
         while self._running:
             try:
                 await asyncio.sleep(self.interval_hours * 3600)
@@ -382,6 +493,28 @@ class SleepScheduler:
                 break
             try:
                 result = await run_sleep_in_executor(self.sleep_engine, self.dry_run)
-                logger.info(f"Scheduled sleep cycle: {(result or '')[:300]}")
+                logger.info("Scheduled sleep cycle: %s", (result or "")[:300])
             except Exception as e:
-                logger.warning(f"Scheduled sleep cycle failed: {e}")
+                logger.warning("Scheduled sleep cycle failed: %s", e)
+
+
+# --- helpers ---
+
+def _parse_iso(ts: str | None) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        return datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+
+
+def _safe_json(raw) -> list:
+    if not raw:
+        return []
+    try:
+        import json
+        val = json.loads(raw) if isinstance(raw, str) else raw
+        return val if isinstance(val, list) else []
+    except Exception:
+        return []

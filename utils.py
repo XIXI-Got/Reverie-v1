@@ -789,6 +789,31 @@ def compute_bm25_scores(query: str, buckets: list[dict]) -> dict[str, float]:
     return bm.get_scores(query or "")
 
 
+def compute_bm25_scores_v2(
+    query: str,
+    cards: list[dict],
+) -> dict[str, float]:
+    """v3: Build corpus from SummaryCard-like dicts.
+
+    Fields used: title, category, keywords[], summary + excerpt.
+    Maps: title->name, category->domain (single), keywords->tags, summary+excerpt->content.
+    """
+    if not cards:
+        return {}
+    docs: list[tuple[str, str]] = []
+    for c in cards:
+        text_parts = [
+            str(c.get("title", "")),
+            str(c.get("category", "")),
+            " ".join(c.get("keywords", []) or []),
+            str(c.get("summary", "") or "") + " " + str(c.get("excerpt", "") or ""),
+        ]
+        full = " ".join(p[:1500] for p in text_parts if p)
+        docs.append((str(c.get("id", c.get("summary_id", ""))), full))
+    bm = SimpleBM25(docs)
+    return bm.get_scores(query or "")
+
+
 def compute_retrieval_scores(
     query: str,
     buckets: list[dict],
@@ -796,11 +821,8 @@ def compute_retrieval_scores(
     alpha: float = 0.3,
     gamma: float = 0.1,
 ) -> dict[str, float]:
-    """
-    Phase 7 core: for each bucket compute fused(bm25, cosine) * recency_multiplier.
-    Returns {bucket_id: retrieval_score}.
-    cosine_map: optional precomputed {id: 0~1}; missing treated as 0.
-    """
+    """Phase 7 core: for each bucket compute fused(bm25, cosine) * recency_multiplier.
+    Returns {bucket_id: retrieval_score}."""
     bm25_map = compute_bm25_scores(query, buckets)
     cos_map = cosine_map or {}
     out: dict[str, float] = {}
@@ -812,4 +834,39 @@ def compute_retrieval_scores(
         days = _safe_days_since(b.get("metadata", {}))
         rec = recency_multiplier(days, gamma)
         out[bid] = fused * rec
+    return out
+
+
+def compute_retrieval_scores_v2(
+    query: str,
+    cards: list[dict],
+    cosine_map: dict[str, float] | None = None,
+    alpha: float = 0.3,
+    gamma: float = 0.1,
+) -> dict[str, float]:
+    """v3: Retrieval scoring for SummaryCard-like dicts.
+    Uses title+category+keywords+summary+excerpt for BM25.
+    Uses card.timestamp for recency (not last_active)."""
+    from datetime import datetime
+    bm25_map = compute_bm25_scores_v2(query, cards)
+    cos_map = cosine_map or {}
+    out: dict[str, float] = {}
+    for c in cards:
+        cid = str(c.get("id", c.get("summary_id", "")))
+        bm = bm25_map.get(cid, 0.0)
+        co = float(cos_map.get(cid, 0.0))
+        fused = fuse_scores(bm, co, alpha)
+        ts = c.get("timestamp")
+        days = 30.0
+        if ts:
+            try:
+                if isinstance(ts, str):
+                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+                else:
+                    dt = ts
+                days = max(0.0, (datetime.now() - dt.replace(tzinfo=None)).total_seconds() / 86400.0)
+            except Exception:
+                pass
+        rec = recency_multiplier(days, gamma)
+        out[cid] = fused * rec
     return out

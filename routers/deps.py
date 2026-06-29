@@ -22,6 +22,17 @@ from query_expansion import QueryExpander
 from llm_rerank import LLMReranker
 from subjective_time import SubjectiveTimeEngine
 
+# --- v3 Cognitive pipeline engines ---
+from cognitive_embedding import CognitiveEmbeddingStore
+from cognitive_store import CognitiveStore
+from wander_types import (
+    WanderResult, WanderSeed, WanderHit,
+    ActivationResult, ActivationNode,
+    UnifiedWanderResult, MergedHit,
+    SleepBridge, SleepBridgeResult,
+    EdgeTypeWeights,
+)
+
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CONFIG_PATH = os.path.join(_ROOT, "config.yaml")
 config = load_config()
@@ -165,9 +176,27 @@ dedup_engine = DedupEngine(config, bucket_mgr, embedding_engine, dehydrator)
 decay_engine = DecayEngine(
     config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
 )
-topic_mixer = TopicMixer(config, bucket_mgr, embedding_engine)
+
+# --- v3 Cognitive pipeline engines ---
+cognitive_embedding = CognitiveEmbeddingStore(config)
+cognitive_store = CognitiveStore(config)
 try:
-    sleep_engine = SleepEngine(config, bucket_mgr, embedding_engine)
+    cognitive_store.set_embedding_engine(cognitive_embedding)
+except Exception as e:
+    logger.warning("CognitiveStore embedding engine injection failed: %s", e)
+
+# topic_mixer: dual-path (new cognitive_store primary, old bucket_mgr fallback)
+topic_mixer = TopicMixer(
+    config, bucket_mgr, embedding_engine,
+    cognitive_store=cognitive_store,
+    cognitive_embedding=cognitive_embedding,
+)
+try:
+    sleep_engine = SleepEngine(
+        config, bucket_mgr, embedding_engine,
+        cognitive_store=cognitive_store,
+        cognitive_embedding=cognitive_embedding,
+    )
 except Exception as e:
     logger.warning(f"SleepEngine init failed (sleep endpoint will report unavailable): {e}")
     sleep_engine = None
@@ -227,6 +256,135 @@ def _mask_secret(value: str) -> str:
     if len(v) <= 8:
         return "****"
     return f"{v[:4]}…{v[-4:]}"
+
+
+def _config_snapshot() -> dict:
+    """Return full runtime config (dehydration + embedding) for GET /api/config."""
+    dehy = dict(config.get("dehydration", {}) or {})
+    embed = dict(config.get("embedding", {}) or {})
+    dehy_key = (dehy.get("api_key") or get_env("REVERIE_API_KEY") or "").strip()
+    embed_key = (embed.get("api_key") or dehy_key or "").strip()
+    embed_base = (embed.get("base_url") or dehy.get("base_url") or "").strip()
+    return {
+        "dehydration": {
+            "model": dehy.get("model", "deepseek-chat"),
+            "base_url": dehy.get("base_url", ""),
+            "api_key_masked": _mask_secret(dehy_key),
+            "api_key_configured": bool(dehy_key),
+            "max_tokens": dehy.get("max_tokens", 4096),
+            "temperature": dehy.get("temperature", 0.7),
+        },
+        "embedding": {
+            "enabled": bool(getattr(embedding_engine, "enabled", False)),
+            "model": embed.get("model", "nomic-embed-text"),
+            "base_url": embed_base,
+            "api_key_masked": _mask_secret(embed_key),
+            "api_key_configured": bool(embed_key),
+        },
+    }
+
+
+def _patch_config(updates: dict) -> dict:
+    """Apply runtime config changes and persist to disk."""
+    global config, embedding_engine, chat_engine
+
+    changed = []
+
+    # --- dehydration (LLM) ---
+    dehy = dict(config.get("dehydration", {}) or {})
+    dehy_updates = updates.get("dehydration", {})
+    dehy_allowed = {"model", "base_url", "api_key", "max_tokens", "temperature"}
+    for key, val in dehy_updates.items():
+        if key not in dehy_allowed:
+            continue
+        if val is not None and str(val).strip():
+            dehy[key] = str(val).strip()
+            changed.append(f"dehydration.{key}")
+    config["dehydration"] = dehy
+
+    # --- embedding ---
+    embed = dict(config.get("embedding", {}) or {})
+    embed_updates = updates.get("embedding", {})
+    embed_allowed = {"enabled", "model", "base_url", "api_key"}
+    for key, val in embed_updates.items():
+        if key not in embed_allowed:
+            continue
+        if isinstance(val, bool) or (val is not None and str(val).strip()):
+            if isinstance(val, bool):
+                embed[key] = val
+            else:
+                embed[key] = str(val).strip()
+            changed.append(f"embedding.{key}")
+    config["embedding"] = embed
+
+    # Persist to config.yaml
+    try:
+        on_disk: dict = {}
+        if os.path.isfile(_CONFIG_PATH):
+            with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+                on_disk = yaml.safe_load(f) or {}
+        on_disk["dehydration"] = dehy
+        on_disk["embedding"] = embed
+        with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+            yaml.dump(on_disk, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    except Exception as e:
+        logger.warning(f"config persist failed: {e}")
+
+    # Re-initialize embedding engine for immediate effect
+    try:
+        from embedding_engine import EmbeddingEngine
+        new_ee = EmbeddingEngine(config)
+        embedding_engine = new_ee
+        logger.info("Embedding engine re-initialized after config change")
+    except Exception as e:
+        logger.warning(f"Embedding engine re-init failed: {e}")
+
+    # Re-initialize chat engine so new API key / model / base_url take effect immediately
+    try:
+        new_chat = ChatEngine(
+            config, conversation_store, bucket_mgr, decay_engine, dehydrator, memory_service,
+            embedding_engine=embedding_engine,
+        )
+        logger.info(
+            "Chat engine re-initialized after config change: available=%s, model=%s, has_key=%s",
+            new_chat.available,
+            new_chat.model,
+            bool(new_chat.api_key),
+        )
+        chat_engine = new_chat
+    except Exception as e:
+        logger.warning(f"Chat engine re-init failed: {e}")
+
+    return {"updated": changed}
+
+
+def _patch_embedding_enabled(enabled: bool) -> dict:
+    """Toggle embedding_enabled and persist immediately."""
+    global config, embedding_engine
+    embed = dict(config.get("embedding", {}) or {})
+    embed["enabled"] = bool(enabled)
+    config["embedding"] = embed
+
+    try:
+        on_disk: dict = {}
+        if os.path.isfile(_CONFIG_PATH):
+            with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+                on_disk = yaml.safe_load(f) or {}
+        on_disk.setdefault("embedding", {})["enabled"] = bool(enabled)
+        with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+            yaml.dump(on_disk, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+    except Exception as e:
+        logger.warning(f"embedding enabled persist failed: {e}")
+
+    # Re-init embedding engine
+    try:
+        from embedding_engine import EmbeddingEngine
+        new_ee = EmbeddingEngine(config)
+        embedding_engine = new_ee
+    except Exception as e:
+        logger.warning(f"Embedding engine re-init failed: {e}")
+
+    return {"enabled": bool(enabled)}
 
 
 def _config_summary() -> dict:

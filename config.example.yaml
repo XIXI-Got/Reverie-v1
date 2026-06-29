@@ -316,6 +316,13 @@ spreading_activation:
   activation_weight: 0.3       # Weight of activation in merged score
   min_activation: 0.05          # Minimum activation to include node
   seed_count: 5                 # Number of top-scoring seeds
+  adaptive_decay: true          # v3: adjust decay per graph density
+  # Edge type weights for multi-edge graph propagation
+  edge_weights:
+    chain_next: 0.6             # prev/next card chain (undirected)
+    segment: 0.8                # same segment_group
+    source_shared: 0.6          # shared source_event_ids (start low, test first)
+    similarity: 0.7             # embedding cosine top-k
 
 # ============================================================
 # Dialogue chains + chain surfacing (v2/v3)

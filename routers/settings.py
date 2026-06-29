@@ -1,5 +1,3 @@
-import association_store as as_store
-
 from fastapi import APIRouter, Body
 
 from routers.deps import (
@@ -7,6 +5,9 @@ from routers.deps import (
     logger,
     _ok,
     _err,
+    _config_snapshot,
+    _patch_config,
+    _patch_embedding_enabled,
     _memory_match_settings_snapshot,
     _patch_memory_match_config,
     _surfacing_settings_snapshot,
@@ -16,6 +17,39 @@ from routers.deps import (
 )
 
 router = APIRouter()
+
+# --- Runtime config (LLM / Embedding) ---
+@router.get("/api/config")
+async def get_runtime_config():
+    """Return current dehydration + embedding config (masked secrets)."""
+    return _ok(_config_snapshot())
+
+
+@router.post("/api/config")
+async def update_runtime_config(payload: dict = Body(...)):
+    """Update dehydration/embedding config and persist."""
+    try:
+        if not isinstance(payload, dict):
+            return _err("body must be a JSON object", 422)
+        result = _patch_config(payload)
+        return _ok(result)
+    except Exception as e:
+        logger.exception("update_runtime_config failed")
+        return _err(f"config error: {e}", 500)
+
+
+@router.patch("/api/config/embedding-enabled")
+async def toggle_embedding_enabled(payload: dict = Body(...)):
+    """Toggle embedding enabled state on/off."""
+    try:
+        enabled = bool(payload.get("enabled", True))
+        result = _patch_embedding_enabled(enabled)
+        return _ok(result)
+    except Exception as e:
+        logger.exception("toggle_embedding_enabled failed")
+        return _err(f"embedding toggle error: {e}", 500)
+
+
 @router.get("/api/memory-match/settings")
 async def get_memory_match_settings():
     return _ok(_memory_match_settings_snapshot())

@@ -1,0 +1,256 @@
+# ============================================================
+# Memory group vault helpers — list summaries + group detail payloads
+# ============================================================
+
+from __future__ import annotations
+
+from typing import Any
+
+from card_store import CardStore
+from chain_store import ChainStore
+from memory_group_store import MemoryGroupStore, normalize_group_id
+
+
+def _chain_group_id(chain: dict) -> str:
+    mg = chain.get("memory_group") or {}
+    return normalize_group_id(str(mg.get("id") or chain.get("memory_group_id") or ""))
+
+
+def _opening_snippet(chain: dict, *, max_len: int = 120) -> str:
+    nodes = chain.get("nodes") or []
+    if not nodes:
+        return ""
+    text = str((nodes[0].get("content") or "")).strip().replace("\n", " ")
+    if len(text) > max_len:
+        return text[: max_len - 1] + "…"
+    return text
+
+
+def _tail_turn_nodes(chain: dict) -> list[dict]:
+    nodes = chain.get("nodes") or []
+    if not nodes:
+        return []
+    imp = chain.get("import_meta") or {}
+    storage_mode = str(imp.get("storage_mode") or "")
+    slice_status = str(imp.get("slice_status") or "")
+
+    if storage_mode == "full" or slice_status == "skipped":
+        return list(nodes)
+
+    tail_from = imp.get("context_tail_from_node")
+    if tail_from is not None:
+        start = int(tail_from)
+        return [n for n in nodes if int(n.get("index") or 0) >= start]
+
+    keep = int(imp.get("keep_recent_turns") or 0)
+    if keep > 0:
+        return nodes[-keep:] if len(nodes) > keep else list(nodes)
+    return []
+
+
+def _format_turns(turns: list[dict]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for n in turns:
+        content = str(n.get("content") or "").strip()
+        if not content:
+            continue
+        out.append({
+            "index": int(n.get("index") or 0),
+            "role": str(n.get("role") or "unknown"),
+            "content": content,
+        })
+    return out
+
+
+def _cards_for_chain(card_store: CardStore, chain_id: str) -> list[dict]:
+    cid = str(chain_id or "").strip()
+    if not cid:
+        return []
+    cards = [c for c in card_store.list_all() if str(c.get("chain_id") or "") == cid]
+    cards.sort(
+        key=lambda c: (
+            int(c.get("timeline_order") or 0),
+            int(c.get("segment_index") or 0),
+            int(c.get("node_start") or 0),
+            str(c.get("title") or ""),
+        )
+    )
+    return cards
+
+
+def _card_summary(card: dict) -> dict[str, Any]:
+    return {
+        "id": card.get("id"),
+        "title": card.get("title") or "",
+        "summary": card.get("summary") or "",
+        "category": card.get("category") or "未分类",
+        "topic_labels": card.get("topic_labels") or [],
+        "timeline_order": card.get("timeline_order"),
+        "node_start": card.get("node_start"),
+        "node_end": card.get("node_end"),
+        "chain_id": card.get("chain_id"),
+    }
+
+
+def _chain_memory_count(chain: dict, cards: list[dict]) -> int:
+    imp = chain.get("import_meta") or {}
+    storage_mode = str(imp.get("storage_mode") or "")
+    slice_status = str(imp.get("slice_status") or "")
+    tail = _tail_turn_nodes(chain)
+    card_n = len(cards) if cards else int(imp.get("card_count") or 0)
+
+    if storage_mode == "full" or slice_status == "skipped":
+        nodes = chain.get("nodes") or []
+        if card_n:
+            return card_n + len(tail)
+        return len(nodes) if nodes else 1
+    return card_n + len(tail)
+
+
+def _ordered_group_chains(
+    group: dict,
+    chain_store: ChainStore,
+    *,
+    filter_gid: str = "",
+) -> list[dict]:
+    """Newest imported chain first (last registered in group.chain_ids)."""
+    chain_ids = list(group.get("chain_ids") or [])
+    chains: list[dict] = []
+    seen: set[str] = set()
+    for cid in reversed(chain_ids):
+        cid_s = str(cid).strip()
+        if not cid_s or cid_s in seen:
+            continue
+        chain = chain_store.get(cid_s)
+        if not chain or cid_s.startswith("live_"):
+            continue
+        if filter_gid and _chain_group_id(chain) != filter_gid:
+            continue
+        seen.add(cid_s)
+        chains.append(chain)
+
+    if chains:
+        return chains
+
+    # Fallback when chain_ids index is stale
+    gid = normalize_group_id(str(group.get("id") or ""))
+    fallback: list[dict] = []
+    for chain in chain_store.list_all():
+        cid = str(chain.get("id") or "")
+        if not cid or cid.startswith("live_"):
+            continue
+        if _chain_group_id(chain) != gid:
+            continue
+        fallback.append(chain)
+    fallback.sort(key=lambda c: c.get("updated") or c.get("created") or "", reverse=True)
+    return fallback
+
+
+def enrich_group_list_item(
+    group: dict,
+    chain_store: ChainStore,
+    card_store: CardStore,
+) -> dict[str, Any]:
+    gid = normalize_group_id(str(group.get("id") or ""))
+    chains = _ordered_group_chains(group, chain_store, filter_gid=gid)
+    preview = ""
+    memory_count = 0
+    if chains:
+        preview = _opening_snippet(chains[0])
+        for chain in chains:
+            cid = str(chain.get("id") or "")
+            cards = _cards_for_chain(card_store, cid)
+            memory_count += _chain_memory_count(chain, cards)
+
+    item: dict[str, Any] = {
+        "id": group.get("id"),
+        "label": group.get("label") or group.get("id"),
+        "source_kind": group.get("source_kind"),
+        "source_ref": group.get("source_ref"),
+        "chain_count": group.get("chain_count") or len(chains),
+        "preview": preview,
+        "memory_count": memory_count,
+        "created": group.get("created"),
+        "updated": group.get("updated"),
+    }
+    sp = group.get("style_profile")
+    if isinstance(sp, dict) and str(sp.get("tone_anchor") or "").strip():
+        item["style_profile"] = sp
+    return item
+
+
+def build_group_vault(
+    group_id: str,
+    config: dict | None = None,
+) -> dict[str, Any] | None:
+    gid = normalize_group_id(group_id)
+    if not gid:
+        return None
+    groups = MemoryGroupStore(config)
+    chain_store = ChainStore(config)
+    card_store = CardStore(config)
+    group = groups.get(gid)
+    if not group:
+        return None
+
+    chains_out: list[dict[str, Any]] = []
+    memory_count = 0
+    for chain in _ordered_group_chains(group, chain_store, filter_gid=gid):
+        cid = str(chain.get("id") or "")
+        imp = chain.get("import_meta") or {}
+        cards = _cards_for_chain(card_store, cid)
+        tail_turns = _format_turns(_tail_turn_nodes(chain))
+        count = _chain_memory_count(chain, cards)
+        memory_count += count
+        tail_text = "\n\n".join(
+            f"[{t['role']}] {t['content']}" for t in tail_turns
+        )
+        chains_out.append({
+            "id": cid,
+            "chain_id": cid,
+            "title": chain.get("title") or cid,
+            "updated": chain.get("updated"),
+            "slice_status": imp.get("slice_status"),
+            "slice_error": imp.get("slice_error"),
+            "storage_mode": imp.get("storage_mode"),
+            "turn_count": len(chain.get("nodes") or []),
+            "memory_count": count,
+            "context_tail": {
+                "turns": tail_turns,
+                "preview": tail_text[:480] + ("…" if len(tail_text) > 480 else ""),
+                "text": tail_text,
+            },
+            "cards": [_card_summary(c) for c in cards],
+        })
+
+    return {
+        "group": {
+            "id": group.get("id"),
+            "label": group.get("label") or group.get("id"),
+            "source_kind": group.get("source_kind"),
+            "source_ref": group.get("source_ref"),
+            "chain_count": len(chains_out),
+            "memory_count": memory_count,
+            "created": group.get("created"),
+            "updated": group.get("updated"),
+        },
+        "chains": chains_out,
+    }
+
+
+def build_group_continuation(group_id: str, config: dict | None = None) -> dict[str, Any] | None:
+    vault = build_group_vault(group_id, config)
+    if not vault:
+        return None
+    chains = []
+    for ch in vault.get("chains") or []:
+        ctx = ch.get("context_tail") or {}
+        chains.append({
+            "id": ch.get("id"),
+            "title": ch.get("title"),
+            "turns": ctx.get("turns") or [],
+        })
+    return {
+        "group_id": vault["group"]["id"],
+        "chains": chains,
+    }

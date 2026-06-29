@@ -2,10 +2,10 @@ from attachment_store import store_attachment, resolve_attachment_path
 from fastapi import APIRouter, Query, Body, UploadFile, File
 from fastapi.responses import StreamingResponse, FileResponse
 
+from routers import deps
 from routers.deps import (
     config,
     logger,
-    chat_engine,
     conversation_store,
     _ok,
     _err,
@@ -212,7 +212,7 @@ async def send_message(conversation_id: str, payload: dict = Body(...)):
     client_message_id = str(payload.get("client_message_id") or "").strip() or None
 
     async def event_stream():
-        async for line in chat_engine.stream_reply(
+        async for line in deps.chat_engine.stream_reply(
             conversation_id,
             content,
             show_thinking=show_thinking,

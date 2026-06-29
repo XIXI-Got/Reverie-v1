@@ -1,20 +1,28 @@
 # ============================================================
 # Module: Network Graph Builder (network_graph.py)
 # Hybrid edges: embedding cosine (top-k per node) + sleep relations.
+# v3: added build_cognitive_network_graph() for SummaryCard model.
 # ============================================================
 
 from __future__ import annotations
 
 import glob
+import json
 import logging
 import os
 import random
-from typing import Any
+import sqlite3
+from typing import Any, TYPE_CHECKING
 
 import frontmatter
 
 from chain_store import ChainStore
 from utils import load_config
+from wander_types import EdgeTypeWeights, NetworkNode, NetworkEdge
+
+if TYPE_CHECKING:
+    from cognitive_store import CognitiveStore
+    from cognitive_embedding import CognitiveEmbeddingStore
 
 logger = logging.getLogger("reverie.network")
 
@@ -375,3 +383,186 @@ async def build_network_graph(
             "edge_counts": kind_counts,
         },
     }
+
+
+# ============================================================
+# v3: CognitiveStore-based network graph
+# ============================================================
+
+async def build_cognitive_network_graph(
+    cognitive_store: "CognitiveStore",
+    cognitive_embedding: "CognitiveEmbeddingStore | None",
+    config: dict,
+) -> dict[str, Any]:
+    """Build nodes + edges from CognitiveStore SummaryCards.
+
+    Edge kinds: chain_next, segment, source_shared, similarity.
+    Returns same {nodes, edges, layout, meta} dict as legacy build_network_graph()
+    for API backward compatibility.
+    """
+    net_cfg = config.get("network", {}) or {}
+    use_embedding_layout = bool(net_cfg.get("use_embedding_layout", True))
+    max_neighbors = int(net_cfg.get("max_neighbors_per_node", 5))
+    thresholds = resolve_network_thresholds(config)
+    sim_th = thresholds["similarity_threshold"]
+    edge_weights = EdgeTypeWeights.from_config(config.get("spreading_activation", {}))
+
+    # --- Load all summaries ---
+    try:
+        conn = sqlite3.connect(cognitive_store.summaries.db_path)
+        rows = conn.execute(
+            "SELECT summary_id, title, category, score, chain_id, segment_group, "
+            "prev_card_id, next_card_id, source_event_ids_json, keywords_json "
+            "FROM summaries"
+        ).fetchall()
+        conn.close()
+    except Exception as e:
+        logger.warning("build_cognitive_network_graph: failed to load summaries: %s", e)
+        return {"nodes": [], "edges": [], "layout": {}, "meta": {"error": str(e)}}
+
+    nodes: list[dict] = []
+    embeddings: dict[str, list[float]] = {}
+    card_ids: set[str] = set()
+
+    for r in rows:
+        sid = r[0]
+        card_ids.add(sid)
+        has_emb = False
+        if cognitive_embedding and cognitive_embedding.enabled:
+            try:
+                emb = await cognitive_embedding.get_embedding(sid)
+                if emb:
+                    embeddings[sid] = emb
+                    has_emb = True
+            except Exception:
+                pass
+
+        src_ids = _safe_json_list(r[8])
+        keywords = _safe_json_list(r[9])
+
+        nodes.append(NetworkNode(
+            id=sid, name=r[1] or sid, type="summary",
+            category=r[2] or "", score=float(r[3] or 1.0),
+            has_embedding=has_emb,
+        ).to_dict())
+
+    # --- Build edges ---
+    edge_map: dict[tuple[str, str], dict] = {}
+
+    # chain_next edges
+    for r in rows:
+        sid = r[0]
+        for nb in (r[6], r[7]):  # prev_card_id, next_card_id
+            if nb and nb in card_ids and nb != sid:
+                key = _canonical_pair(sid, nb)
+                if key not in edge_map:
+                    edge_map[key] = NetworkEdge(
+                        source=key[0], target=key[1],
+                        similarity=edge_weights.chain_next,
+                        kind="chain_next",
+                    ).to_dict()
+
+    # segment edges
+    by_segment: dict[str, list[str]] = {}
+    for r in rows:
+        sg = r[5] or ""
+        if sg:
+            by_segment.setdefault(sg, []).append(r[0])
+    for sg, members in by_segment.items():
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                key = _canonical_pair(a, b)
+                if key not in edge_map:
+                    edge_map[key] = NetworkEdge(
+                        source=key[0], target=key[1],
+                        similarity=edge_weights.segment,
+                        kind="segment",
+                    ).to_dict()
+
+    # source_shared edges
+    by_source: dict[str, set[str]] = {}
+    for r in rows:
+        src_ids = _safe_json_list(r[8])
+        for evt_id in src_ids:
+            by_source.setdefault(evt_id, set()).add(r[0])
+    for evt_id, member_set in by_source.items():
+        members = list(member_set)
+        for i, a in enumerate(members):
+            for b in members[i + 1:]:
+                key = _canonical_pair(a, b)
+                if key not in edge_map:
+                    edge_map[key] = NetworkEdge(
+                        source=key[0], target=key[1],
+                        similarity=edge_weights.source_shared,
+                        kind="source_shared",
+                    ).to_dict()
+
+    # similarity edges (embedding cosine top-k)
+    emb_ids = list(embeddings.keys())
+    for i, id_a in enumerate(emb_ids):
+        for id_b in emb_ids[i + 1:]:
+            raw_sim = cognitive_embedding.cosine_similarity(
+                embeddings[id_a], embeddings[id_b])
+            if raw_sim < sim_th:
+                continue
+            key = _canonical_pair(id_a, id_b)
+            kind = "similarity"
+            if key in edge_map and edge_map[key].get("kind") != "similarity":
+                kind = "both"
+            edge_map[key] = NetworkEdge(
+                source=key[0], target=key[1],
+                similarity=round(raw_sim, 3),
+                raw_similarity=round(raw_sim, 3),
+                kind=kind,
+            ).to_dict()
+
+    # Top-k prune similarity edges per node
+    sim_only_keys = [k for k, e in edge_map.items() if e.get("kind") in ("similarity", "both")]
+    if max_neighbors > 0 and sim_only_keys:
+        by_node: dict[str, list[tuple[float, tuple[str, str]]]] = {}
+        for key in sim_only_keys:
+            e = edge_map[key]
+            sim = float(e.get("raw_similarity", e.get("similarity", 0)))
+            by_node.setdefault(key[0], []).append((sim, key))
+            by_node.setdefault(key[1], []).append((sim, key))
+        to_remove: set[tuple[str, str]] = set()
+        for nid, items in by_node.items():
+            items.sort(key=lambda x: x[0], reverse=True)
+            for _, key in items[max_neighbors:]:
+                to_remove.add(key)
+        for key in to_remove:
+            edge_map.pop(key, None)
+
+    edges = list(edge_map.values())
+    kind_counts: dict[str, int] = {}
+    for e in edges:
+        k = e.get("kind", "similarity")
+        kind_counts[k] = kind_counts.get(k, 0) + 1
+
+    layout = _embedding_layout_2d(embeddings) if use_embedding_layout else {}
+
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "layout": layout,
+        "meta": {
+            **thresholds,
+            "include_sleep_relations": False,
+            "use_embedding_layout": use_embedding_layout,
+            "max_neighbors_per_node": max_neighbors,
+            "embedded_node_count": len(embeddings),
+            "total_nodes": len(nodes),
+            "edge_counts": kind_counts,
+            "backend": "cognitive",
+        },
+    }
+
+
+def _safe_json_list(raw) -> list:
+    if not raw:
+        return []
+    try:
+        val = json.loads(raw) if isinstance(raw, str) else raw
+        return val if isinstance(val, list) else []
+    except Exception:
+        return []
