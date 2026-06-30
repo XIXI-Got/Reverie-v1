@@ -55,24 +55,6 @@ export const UI_STYLES: UiStyleDefinition[] = [
     swatch: 'linear-gradient(180deg, #A3D1CC 0%, #EAFBFB 20%, #F7F7EA 40%, #FAEDCD 60%, #EEBF79 80%, #E9A254 100%)',
     swatchRing: 'rgba(163, 209, 204, 0.55)',
   },
-  {
-    id: '7',
-    name: '樱粉',
-    swatch: 'linear-gradient(145deg, #FFF0F5 0%, #F4A6C0 45%, #FF6FA5 78%, #6E3550 100%)',
-    swatchRing: 'rgba(255, 111, 165, 0.45)',
-  },
-  {
-    id: '8',
-    name: '雾松',
-    swatch: 'linear-gradient(145deg, #EEF3ED 0%, #6FAE8F 50%, #3F6B53 100%)',
-    swatchRing: 'rgba(111, 174, 143, 0.45)',
-  },
-  {
-    id: '9',
-    name: '霓虹夜',
-    swatch: 'linear-gradient(145deg, #0B0B14 0%, #FF2E97 42%, #19E3FF 100%)',
-    swatchRing: 'rgba(255, 46, 151, 0.5)',
-  },
 ]
 
 const UI_STYLE_ID_SET = new Set(UI_STYLES.map(item => item.id))

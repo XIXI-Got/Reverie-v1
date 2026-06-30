@@ -21,9 +21,6 @@ const STYLE_NAME_KEYS: Record<string, string> = {
   '4': 'uiStyle.surreal',
   '5': 'uiStyle.darkBlue',
   '6': 'uiStyle.saltCaramel',
-  '7': 'uiStyle.cherryPink',
-  '8': 'uiStyle.mistyPine',
-  '9': 'uiStyle.neonNight',
 }
 
 export function UiStyleSwitcher({
