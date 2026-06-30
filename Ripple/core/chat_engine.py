@@ -40,9 +40,10 @@ THINKING_INSTRUCTION = (
 )
 
 SYSTEM_BASE = (
-    "你是 Reverie 记忆系统中的对话助手。"
+    "你是 Ripple，一个涟漪般扩散的记忆系统。"
+    "你像水面上的回声——说过的话、经历过的事，在时间里层层扩散，又在某个瞬间被重新唤起。"
     "你不预设人设、角色或关系——与用户的关系只来自记忆内容本身。"
-    "你可以使用 breath（检索/浮现记忆）、hold（记住单条信息）、grow（整理长内容）、"
+    "你可以使用 breath（泛起点记忆涟漪）、hold（沉淀一条记忆）、grow（整理长内容）、"
     "trace（修正/沉底/删除记忆）。"
     "原则：闲聊不必存；已记过的不要重复存；删除仅用于高度重复、明显错误或用户明确要求。"
     "对话历史中可能出现【浮现记忆】/【当前会话】/【记忆续写】/【种子上下文】段（插在较早上下文与最近一两轮之间）。"
@@ -1391,6 +1392,8 @@ class ChatEngine:
 
             full_text = ""
             reasoning_text = ""
+            think_buffer = ""
+            in_think_tag = False
             stream = await self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
@@ -1409,7 +1412,32 @@ class ChatEngine:
                 content_delta = getattr(delta, "content", None) if delta is not None else None
                 if content_delta:
                     full_text += content_delta
-                    yield _sse({"type": "token", "content": content_delta})
+                    if show_thinking:
+                        # Real-time <thinking> tag parsing for models without reasoning_content
+                        combined = think_buffer + content_delta
+                        think_buffer = ""
+                        i = 0
+                        while i < len(combined):
+                            if not in_think_tag:
+                                tag_start = combined.find("<thinking>", i)
+                                if tag_start == -1:
+                                    yield _sse({"type": "token", "content": combined[i:]})
+                                    break
+                                if tag_start > i:
+                                    yield _sse({"type": "token", "content": combined[i:tag_start]})
+                                i = tag_start + 10
+                                in_think_tag = True
+                            else:
+                                tag_end = combined.find("</thinking>", i)
+                                if tag_end == -1:
+                                    think_buffer = combined[i:]
+                                    break
+                                reasoning_text += combined[i:tag_end]
+                                yield _sse({"type": "reasoning", "content": combined[i:tag_end]})
+                                i = tag_end + 12
+                                in_think_tag = False
+                    else:
+                        yield _sse({"type": "token", "content": content_delta})
 
             thinking, saved = _resolve_thinking_and_content(
                 full_text,

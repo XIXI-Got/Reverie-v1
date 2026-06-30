@@ -203,7 +203,7 @@ _mount_frontend_spa()
 
 if __name__ == "__main__":
     port = int(os.environ.get("API_PORT", "8080"))
-    logger.info(f"Starting Reverie REST API on 0.0.0.0:{port}")
+    logger.info(f"Starting Ripple API on 0.0.0.0:{port}")
     uvicorn.run(
         "api:app",
         host="0.0.0.0",
