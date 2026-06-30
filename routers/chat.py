@@ -182,6 +182,7 @@ async def send_message(conversation_id: str, payload: dict = Body(...)):
     content = (payload.get("content") or "").strip()
     show_thinking = bool(payload.get("show_thinking", False))
     depth = str(payload.get("depth") or "standard")
+    auto_surface = payload.get("auto_surface")
     attachment_ids = payload.get("attachment_ids") or []
     if not isinstance(attachment_ids, list):
         attachment_ids = []
@@ -210,6 +211,15 @@ async def send_message(conversation_id: str, payload: dict = Body(...)):
         return _err("content or attachment_ids required", 422)
 
     client_message_id = str(payload.get("client_message_id") or "").strip() or None
+
+    # Auto-surface: persist per-conversation override before streaming
+    if auto_surface is not None:
+        try:
+            await conversation_store.update_settings(
+                conversation_id, {"auto_surface": bool(auto_surface)},
+            )
+        except Exception:
+            pass
 
     async def event_stream():
         async for line in deps.chat_engine.stream_reply(

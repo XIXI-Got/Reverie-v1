@@ -1,11 +1,36 @@
 import { useState, useEffect } from 'react'
-import { api, auth, type SystemStatus } from '../lib/api'
+import { api, auth, type SystemStatus, type RuntimeConfig } from '../lib/api'
 import { useT } from '../contexts/LanguageContext'
+
+const LLM_PRESET_MODELS = [
+  'deepseek-chat',
+  'deepseek-reasoner',
+  'deepseek-v4-flash',
+  'deepseek-v4-pro',
+]
 
 export function ConfigPage() {
   const { t } = useT()
   const [status, setStatus]       = useState<SystemStatus | null>(null)
+  const [_runtimeConfig, setRuntimeConfig] = useState<RuntimeConfig | null>(null)
   const [loading, setLoading]     = useState(true)
+
+  // --- LLM config state ---
+  const [llmModel, setLlmModel] = useState('deepseek-chat')
+  const [llmCustomModel, setLlmCustomModel] = useState('')
+  const [llmCustomMode, setLlmCustomMode] = useState(false)
+  const [llmBaseUrl, setLlmBaseUrl] = useState('https://api.deepseek.com/v1')
+  const [llmApiKey, setLlmApiKey] = useState('')
+  const [llmConfigured, setLlmConfigured] = useState(false)
+  const [configSaving, setConfigSaving] = useState(false)
+  const [configMsg, setConfigMsg] = useState('')
+  const [configMsgOk, setConfigMsgOk] = useState(false)
+
+  // --- Vector search toggle ---
+  const [embeddingEnabled, setEmbeddingEnabled] = useState(false)
+  const [embeddingToggling, setEmbeddingToggling] = useState(false)
+
+  // --- Existing state ---
   const [curPwd, setCurPwd]       = useState('')
   const [newPwd, setNewPwd]       = useState('')
   const [newPwd2, setNewPwd2]     = useState('')
@@ -25,15 +50,92 @@ export function ConfigPage() {
       api.status(),
       api.chainsSettings().catch(() => null),
       api.surfacingSettings().catch(() => null),
+      api.getConfig().catch(() => null),
     ])
-      .then(([s, chains, surf]) => {
+      .then(([s, chains, surf, cfg]) => {
         setStatus(s)
         if (chains?.extraction_sort) setExtractionSort(chains.extraction_sort)
         if (surf) setAutoSurface(!!surf.auto_surface_on_message)
+        setEmbeddingEnabled(!!s?.embedding_enabled)
+
+        // Determine LLM config from /api/config (preferred) or /api/status (fallback)
+        const llmInfo = cfg?.dehydration ?? s?.config_summary?.llm
+        if (llmInfo?.model) {
+          const modelLower = llmInfo.model.toLowerCase()
+          if (LLM_PRESET_MODELS.includes(modelLower)) {
+            setLlmModel(modelLower)
+            setLlmCustomMode(false)
+          } else {
+            setLlmCustomModel(llmInfo.model)
+            setLlmCustomMode(true)
+          }
+        }
+        if (llmInfo?.base_url) setLlmBaseUrl(llmInfo.base_url)
+        // cfg uses api_key_configured, status uses configured
+        const configured = cfg?.dehydration?.api_key_configured ?? s?.config_summary?.llm?.configured ?? false
+        setLlmConfigured(!!configured)
+        if (cfg) setRuntimeConfig(cfg)
       })
       .catch(() => setStatus(null))
       .finally(() => setLoading(false))
   }, [])
+
+  async function saveLlmConfig() {
+    setConfigSaving(true)
+    setConfigMsg('')
+    setConfigMsgOk(false)
+    try {
+      const model = llmCustomMode ? llmCustomModel.trim() : llmModel
+      if (!model) {
+        setConfigMsg(t('config.configSaveFailed'))
+        setConfigSaving(false)
+        return
+      }
+      const payload: Record<string, unknown> = {
+        dehydration: {
+          model,
+          base_url: llmBaseUrl.trim() || 'https://api.deepseek.com/v1',
+        },
+      }
+      if (llmApiKey.trim()) {
+        (payload.dehydration as Record<string, unknown>).api_key = llmApiKey.trim()
+      }
+      await api.updateConfig(payload as any)
+      setConfigMsg(t('config.configSaved'))
+      setConfigMsgOk(true)
+      setLlmConfigured(true)
+
+      // Re-fetch config to update masked key display
+      const newCfg = await api.getConfig().catch(() => null)
+      if (newCfg) {
+        setRuntimeConfig(newCfg)
+        setLlmApiKey('') // clear the input after save
+      }
+    } catch (e: unknown) {
+      setConfigMsg(e instanceof Error ? e.message : t('config.configSaveFailed'))
+    } finally {
+      setConfigSaving(false)
+    }
+  }
+
+  async function toggleEmbedding() {
+    setEmbeddingToggling(true)
+    const newVal = !embeddingEnabled
+    try {
+      await api.updateEmbeddingEnabled(newVal)
+      setEmbeddingEnabled(newVal)
+      // Also update local status for immediate feedback
+      if (status) {
+        setStatus({ ...status, embedding_enabled: newVal })
+      }
+    } catch (e: unknown) {
+      // revert on error
+      setEmbeddingEnabled(!newVal)
+      console.error('Toggle embedding failed:', e)
+    } finally {
+      setEmbeddingToggling(false)
+    }
+  }
 
   async function saveAutoSurface(enabled: boolean) {
     setSurfaceSaving(true)
@@ -95,6 +197,94 @@ export function ConfigPage() {
         <div className="loading-text">{t('common.loading')}</div>
       ) : (
         <>
+          {/* ---- LLM / Embedding Section (top) ---- */}
+          <section className="config-section">
+            <div className="config-section-title">{t('config.llmEmbedding')}</div>
+
+            {/* LLM Model selector */}
+            <div className="config-form" style={{ marginBottom: '12px' }}>
+              <div className="config-form-label">{t('config.llmModel')}</div>
+              {!llmCustomMode ? (
+                <div className="model-btn-group">
+                  {LLM_PRESET_MODELS.map(m => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`filter-btn${llmModel === m ? ' active' : ''}`}
+                      onClick={() => setLlmModel(m)}
+                    >
+                      {m.toUpperCase()}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="filter-btn filter-btn-more"
+                    onClick={() => setLlmCustomMode(true)}
+                  >
+                    {t('config.customModel')}
+                  </button>
+                </div>
+              ) : (
+                <div className="config-form-row">
+                  <input
+                    className="config-input"
+                    type="text"
+                    value={llmCustomModel}
+                    onChange={e => setLlmCustomModel(e.target.value)}
+                    placeholder={t('config.modelPlaceholder')}
+                  />
+                  <button
+                    type="button"
+                    className="config-btn config-btn-sm"
+                    onClick={() => setLlmCustomMode(false)}
+                  >
+                    {t('config.modelPresets')}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* API Base URL */}
+            <div className="config-form" style={{ marginBottom: '12px' }}>
+              <div className="config-form-label">{t('config.llmApiBaseUrl')}</div>
+              <input
+                className="config-input config-input-full"
+                type="text"
+                value={llmBaseUrl}
+                onChange={e => setLlmBaseUrl(e.target.value)}
+                placeholder={t('config.llmApiBaseUrlPlaceholder')}
+              />
+            </div>
+
+            {/* API Key input */}
+            <div className="config-form" style={{ marginBottom: '12px' }}>
+              <div className="config-form-label">{t('config.llmApi')}</div>
+              <div className="config-form-row">
+                <input
+                  className="config-input config-input-flex"
+                  type="password"
+                  value={llmApiKey}
+                  onChange={e => setLlmApiKey(e.target.value)}
+                  placeholder={llmConfigured ? '••••••••' : t('config.llmApiPlaceholder')}
+                />
+                {llmConfigured && (
+                  <span className="config-badge config-badge-ok">{t('common.configured')}</span>
+                )}
+              </div>
+            </div>
+
+            {/* Save button */}
+            <div className="config-form" style={{ flexDirection: 'row', alignItems: 'center', gap: '0.75rem' }}>
+              <button className="config-btn" onClick={saveLlmConfig} disabled={configSaving}>
+                {configSaving ? '…' : t('config.saveConfig')}
+              </button>
+              {configMsg && (
+                <div className={`config-msg${configMsgOk ? ' ok' : ''}`}>{configMsg}</div>
+              )}
+            </div>
+          </section>
+
+          {/* ---- System Status (with clickable vector search) ---- */}
           <section className="config-section">
             <div className="config-section-title">{t('config.systemStatus')}</div>
             <div className="config-grid">
@@ -105,7 +295,15 @@ export function ConfigPage() {
               <div className="config-cell">
                 <div className="config-cell-lbl">{t('config.vectorSearch')}</div>
                 <div className="config-cell-val">
-                  {status?.embedding_enabled ? t('common.enabled') : t('common.disabled')}
+                  <span
+                    className="config-toggle-text"
+                    role="button"
+                    tabIndex={0}
+                    onClick={toggleEmbedding}
+                    onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') toggleEmbedding() }}
+                  >
+                    {embeddingToggling ? '…' : (embeddingEnabled ? t('common.enabled') : t('common.disabled'))}
+                  </span>
                 </div>
               </div>
               <div className="config-cell">
@@ -121,40 +319,7 @@ export function ConfigPage() {
             </div>
           </section>
 
-          {status?.config_summary && (
-            <section className="config-section">
-              <div className="config-section-title">{t('config.llmEmbedding')}</div>
-              <div className="config-grid">
-                <div className="config-cell">
-                  <div className="config-cell-lbl">{t('config.chatModel')}</div>
-                  <div className="config-cell-val config-cell-sm">
-                    {status.config_summary.llm?.model || '—'}
-                  </div>
-                </div>
-                <div className="config-cell">
-                  <div className="config-cell-lbl">{t('config.llmApi')}</div>
-                  <div className="config-cell-val config-cell-sm">
-                    {status.config_summary.llm?.configured ? t('common.configured') : t('common.notConfigured')}
-                    {' · '}{status.config_summary.llm?.api_key}
-                  </div>
-                </div>
-                <div className="config-cell">
-                  <div className="config-cell-lbl">{t('config.embedding')}</div>
-                  <div className="config-cell-val config-cell-sm">
-                    {status.config_summary.embedding?.enabled ? t('common.enabled') : t('common.disabled')}
-                    {' · '}{status.config_summary.embedding?.model}
-                  </div>
-                </div>
-                <div className="config-cell config-cell-wide">
-                  <div className="config-cell-lbl">{t('config.configHint')}</div>
-                  <div className="config-cell-val config-cell-sm">
-                    {status.config_summary.embedding?.setup_hint}
-                  </div>
-                </div>
-              </div>
-            </section>
-          )}
-
+          {/* ---- Memory Surfacing ---- */}
           <section className="config-section">
             <div className="config-section-title">{t('config.memorySurfacing')}</div>
             <div className="config-hint">{t('config.surfacingHint')}</div>
@@ -179,6 +344,7 @@ export function ConfigPage() {
             {surfaceMsg && <div className="config-hint" style={{ marginTop: '0.5rem' }}>{surfaceMsg}</div>}
           </section>
 
+          {/* ---- Extraction Sort ---- */}
           <section className="config-section">
             <div className="config-section-title">{t('config.extractionSort')}</div>
             <div className="config-hint">{t('config.extractionHint')}</div>
@@ -211,6 +377,7 @@ export function ConfigPage() {
             {sortMsg && <div className="config-hint" style={{ marginTop: '0.5rem' }}>{sortMsg}</div>}
           </section>
 
+          {/* ---- Password ---- */}
           <section className="config-section">
             <div className="config-section-title">{t('config.accessPassword')}</div>
             {status?.using_env_password ? (
