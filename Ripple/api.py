@@ -136,12 +136,13 @@ app.add_middleware(
 
 # Paths under /api/ that must stay reachable without an authenticated session.
 _AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
+_AUTH_EXEMPT_PATHS = {"/api/health", "/api/config", "/api/status"}
 
 
 @app.middleware("http")
 async def dashboard_auth_middleware(request: Request, call_next):
     path = request.url.path
-    if not path.startswith("/api/") or path == "/api/health":
+    if not path.startswith("/api/") or path == "/api/health" or path in _AUTH_EXEMPT_PATHS:
         return await call_next(request)
     if path.startswith(_AUTH_EXEMPT_PREFIXES):
         return await call_next(request)

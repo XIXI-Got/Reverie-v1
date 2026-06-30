@@ -22,9 +22,17 @@ from datetime import datetime
 def ensure_dotenv() -> None:
     """Load project .env so REVERIE_* vars are in os.environ."""
     try:
-        from dotenv import load_dotenv
-        root = os.path.dirname(os.path.abspath(__file__))
-        load_dotenv(os.path.join(root, ".env"))
+        from dotenv import load_dotenv, find_dotenv
+        # Find .env from project root (parent of core/), not core/ itself
+        env_path = find_dotenv(usecwd=True)
+        if not env_path:
+            # fallback: project root = parent of this file's directory
+            root = os.path.dirname(os.path.abspath(__file__))
+            project_root = os.path.dirname(root)  # go up from core/ to Ripple/
+            env_path = os.path.join(project_root, ".env")
+            if not os.path.exists(env_path):
+                env_path = os.path.join(os.path.dirname(project_root), ".env")
+        load_dotenv(env_path, override=True)
     except ImportError:
         pass
 
