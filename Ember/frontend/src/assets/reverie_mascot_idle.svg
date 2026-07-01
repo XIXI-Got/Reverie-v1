@@ -1,0 +1,53 @@
+<svg viewBox="0 0 680 480" xmlns="http://www.w3.org/2000/svg">
+  <ellipse class="mascot-shadow" cx="340" cy="368" rx="58" ry="8" fill="#8B5C2A" opacity="0.18"/>
+  <g class="mascot-body">
+    <g>
+      <ellipse cx="392" cy="292" rx="10" ry="15" fill="#C96B45" transform="rotate(18, 392, 292)"/>
+      <ellipse cx="400" cy="282" rx="7" ry="10" fill="#DB8060" transform="rotate(25, 400, 282)"/>
+    </g>
+    <ellipse cx="340" cy="300" rx="72" ry="78" fill="#CB6B42"/>
+    <ellipse cx="340" cy="310" rx="44" ry="50" fill="#DC8060" opacity="0.55"/>
+    <g>
+      <ellipse cx="292" cy="236" rx="18" ry="22" fill="#CB6B42"/>
+      <ellipse cx="292" cy="238" rx="10" ry="13" fill="#E8A090" opacity="0.7"/>
+    </g>
+    <g>
+      <ellipse cx="388" cy="236" rx="18" ry="22" fill="#CB6B42"/>
+      <ellipse cx="388" cy="238" rx="10" ry="13" fill="#E8A090" opacity="0.7"/>
+    </g>
+    <ellipse cx="340" cy="258" rx="62" ry="58" fill="#CB6B42"/>
+    <ellipse cx="332" cy="248" rx="28" ry="22" fill="#DC8060" opacity="0.28"/>
+    <ellipse cx="310" cy="252" rx="16" ry="17" fill="white"/>
+    <ellipse cx="370" cy="252" rx="16" ry="17" fill="white"/>
+    <g class="mascot-eye mascot-eye-left">
+      <ellipse cx="312" cy="254" rx="9" ry="10" fill="#2A1F12"/>
+      <ellipse cx="316" cy="250" rx="4" ry="4" fill="white" opacity="0.75"/>
+      <ellipse cx="309" cy="258" rx="2" ry="2" fill="white" opacity="0.45"/>
+    </g>
+    <g class="mascot-eye mascot-eye-right">
+      <ellipse cx="372" cy="254" rx="9" ry="10" fill="#2A1F12"/>
+      <ellipse cx="376" cy="250" rx="4" ry="4" fill="white" opacity="0.75"/>
+      <ellipse cx="369" cy="258" rx="2" ry="2" fill="white" opacity="0.45"/>
+    </g>
+    <ellipse class="mascot-cheek" cx="296" cy="268" rx="13" ry="8" fill="#E87060" opacity="0.32"/>
+    <ellipse class="mascot-cheek" cx="384" cy="268" rx="13" ry="8" fill="#E87060" opacity="0.32"/>
+    <ellipse cx="340" cy="274" rx="7" ry="5" fill="#A04830"/>
+    <ellipse cx="338" cy="272" rx="3" ry="2" fill="#C06050" opacity="0.5"/>
+    <path d="M328 283 Q340 292 352 283" stroke="#A04830" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+    <ellipse cx="276" cy="308" rx="16" ry="12" fill="#CB6B42" transform="rotate(-20, 276, 308)"/>
+    <ellipse cx="276" cy="312" rx="10" ry="7" fill="#DC8060" opacity="0.5" transform="rotate(-20, 276, 312)"/>
+    <ellipse cx="404" cy="308" rx="16" ry="12" fill="#CB6B42" transform="rotate(20, 404, 308)"/>
+    <ellipse cx="404" cy="312" rx="10" ry="7" fill="#DC8060" opacity="0.5" transform="rotate(20, 404, 312)"/>
+    <ellipse cx="316" cy="362" rx="20" ry="14" fill="#B85C35"/>
+    <ellipse cx="364" cy="362" rx="20" ry="14" fill="#B85C35"/>
+    <ellipse cx="316" cy="368" rx="14" ry="8" fill="#A04830"/>
+    <ellipse cx="364" cy="368" rx="14" ry="8" fill="#A04830"/>
+    <ellipse cx="310" cy="370" rx="4" ry="3" fill="#8A3820" opacity="0.5"/>
+    <ellipse cx="316" cy="372" rx="4" ry="3" fill="#8A3820" opacity="0.5"/>
+    <ellipse cx="322" cy="370" rx="4" ry="3" fill="#8A3820" opacity="0.5"/>
+    <ellipse cx="358" cy="370" rx="4" ry="3" fill="#8A3820" opacity="0.5"/>
+    <ellipse cx="364" cy="372" rx="4" ry="3" fill="#8A3820" opacity="0.5"/>
+    <ellipse cx="370" cy="370" rx="4" ry="3" fill="#8A3820" opacity="0.5"/>
+  </g>
+  <line class="mascot-ground" x1="200" y1="372" x2="480" y2="372" stroke="#C0A882" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+</svg>

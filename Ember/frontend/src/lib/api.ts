@@ -1,0 +1,1373 @@
+/**
+ * Reverie Dashboard API Client (Scheme B)
+ * Proxies to api.py on :8080 for all /api/* endpoints.
+ * All /api/* responses follow the standard format: { success: bool, data: T, error: string|null }
+ * Auth: /api/auth/* on api.py (cookie for same-origin web, Bearer token for Capacitor).
+ */
+
+import { authHeader, clearAuthToken, setAuthToken } from './authToken'
+
+const BASE = import.meta.env.VITE_API_BASE ?? ''
+
+async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(await authHeader()),
+      ...(init?.headers || {}),
+    },
+    ...init,
+  })
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(text || `Request failed: ${res.status}`)
+  }
+  return res.json() as Promise<T>
+}
+
+/**
+ * Wrapper for api.py endpoints.
+ * Automatically unwraps { success, data, error } and throws on !success.
+ */
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const body = await jsonFetch<{ success: boolean; data: T; error: string | null }>(path, init)
+  if (!body.success) {
+    throw new Error(body.error || 'API returned error')
+  }
+  return body.data
+}
+
+// ===== Auth =====
+export interface AuthStatus {
+  authenticated: boolean
+  setup_needed: boolean
+}
+
+export const auth = {
+  status: () => jsonFetch<AuthStatus>('/api/auth/status'),
+  setup: async (password: string) => {
+    const res = await jsonFetch<{ ok: true; token?: string }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    })
+    if (res.token) await setAuthToken(res.token)
+    return res
+  },
+  login: async (password: string) => {
+    const res = await jsonFetch<{ ok: true; token?: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    })
+    if (res.token) await setAuthToken(res.token)
+    return res
+  },
+  logout: async () => {
+    await clearAuthToken()
+    return fetch(`${BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' })
+  },
+  changePassword: async (current: string, newPwd: string) => {
+    const res = await fetch(`${BASE}/api/auth/change-password`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await authHeader()),
+      },
+      body: JSON.stringify({ current, new: newPwd }),
+    })
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(body.error || '修改密码失败')
+    if (body.token) await setAuthToken(body.token)
+    return body
+  },
+}
+
+// ===== Core Data =====
+/** custom_scores 维度评分显示顺序（非 tags） */
+export const SCORE_DIMENSIONS = [
+  'interest',
+  'inspiration',
+  'openness',
+  'certainty',
+  'novelty',
+] as const
+
+export const SCORE_LABELS: Record<string, string> = {
+  interest: '兴趣',
+  inspiration: '启发性',
+  openness: '开放性',
+  certainty: '确定性',
+  novelty: '新鲜感',
+}
+
+export interface BucketMeta {
+  id: string
+  name?: string
+  source_type: string
+  type?: string
+  domain?: string[]
+  created_at: string
+  last_accessed: string | null
+  importance: number
+  valence: number
+  arousal: number
+  tags: string[]
+  ref?: string
+  pinned: boolean
+  resolved: boolean
+  digested?: boolean
+  chunk_count?: number
+  content_preview?: string
+  content?: string
+  custom_scores?: Record<string, number>
+  parent_id?: string
+  chunk_index?: number
+}
+
+export function formatImportance(importance: number): number {
+  if (importance > 1) return Math.round(importance * 10) / 10
+  return Math.round(importance * 10 * 10) / 10
+}
+
+export function buildCardTags(m: {
+  domain?: string[]
+  custom_scores?: Record<string, unknown>
+}): string[] {
+  const domain = Array.isArray(m.domain) ? m.domain : []
+  const scores = m.custom_scores || {}
+  const scoreTags = Object.entries(scores)
+    .filter(([k, v]) => typeof v === 'number' && v > 0.5 && SCORE_LABELS[k])
+    .sort((a, b) => (b[1] as number) - (a[1] as number))
+    .slice(0, 2)
+    .map(([k]) => SCORE_LABELS[k])
+  return [...domain.slice(0, 2), ...scoreTags].slice(0, 4)
+}
+
+export interface BucketDetail extends BucketMeta {
+  content: string
+  relations?: Array<{ target_id: string; reason: string }>
+}
+
+/** Raw item from GET /api/memories before BucketMeta mapping */
+export interface RawMemoryItem {
+  id?: string
+  name?: string
+  type?: string
+  domain?: string[]
+  last_active?: string
+  importance?: number
+  valence?: number
+  arousal?: number
+  tags?: string[]
+  ref?: string
+  pinned?: boolean
+  resolved?: boolean
+  digested?: boolean
+  chunk_count?: number
+  content_preview?: string
+  content?: string
+  custom_scores?: Record<string, number>
+  parent_id?: string
+  chunk_index?: number
+}
+
+/** Paginated list from GET /api/memories */
+export interface MemoriesListResponse {
+  items: RawMemoryItem[]
+  next_cursor: string | null
+  has_more: boolean
+  total: number
+}
+
+/** Full detail from GET /api/memories/{id} */
+export interface MemoryDetailResponse {
+  id: string
+  name?: string
+  domain?: string[]
+  type?: string
+  valence?: number
+  arousal?: number
+  importance?: number
+  pinned?: boolean
+  resolved?: boolean
+  digested?: boolean
+  last_active?: string
+  created?: string
+  activation_count?: number
+  custom_scores?: Record<string, number>
+  source?: string
+  content: string
+  content_preview?: string
+  tags?: string[]
+  ref?: string
+  parent_id?: string
+  chunk_index?: number
+  chunk_count?: number
+  mode?: string
+  relations?: Array<{ target_id: string; name: string; reason?: string }>
+}
+
+export interface BreathRequestPayload {
+  query?: string
+  domain?: string | string[]
+  top_k?: number
+  use_context?: boolean
+}
+
+export interface BreathResponse {
+  mode: 'surfacing' | 'search' | string
+  query?: string
+  hits: BreathHit[]
+  /** Legacy alias used by some clients */
+  results?: BreathHit[]
+}
+
+export interface BreathDebugScoreBreakdown {
+  topic: number
+  emotion: number
+  time: number
+  importance: number
+}
+
+export interface BreathDebugResult {
+  id: string
+  name: string
+  domain?: string[]
+  type?: string
+  resolved?: boolean
+  pinned?: boolean
+  scores: BreathDebugScoreBreakdown
+  weights?: Record<string, number>
+  raw_total: number
+  normalized: number
+  passed_threshold: boolean
+}
+
+export interface BreathDebugResponse {
+  query: string
+  valence?: number | null
+  arousal?: number | null
+  weights?: Record<string, number>
+  threshold?: number
+  total_candidates?: number
+  passed_count?: number
+  results: BreathDebugResult[]
+}
+
+export interface CreateMemoryPayload {
+  content: string
+  name?: string
+  domain?: string[] | string
+  importance?: number
+  pinned?: boolean
+  feel?: boolean
+  valence?: number
+  arousal?: number
+  tags?: string[] | string
+  source?: string
+  custom_scores?: Record<string, number>
+  mode?: string
+}
+
+export interface CreateMemoryResponse {
+  bucket_id: string
+  status: string
+}
+
+export interface IngestPayload {
+  content: string
+  source_url?: string
+  domain?: string | string[]
+  custom_scores?: Record<string, number>
+  importance?: number
+  valence?: number
+  arousal?: number
+}
+
+export interface IngestResponse {
+  status: string
+  bucket_id?: string
+  error?: string
+}
+
+export interface TracePayload {
+  bucket_id?: string
+  delete?: boolean
+  name?: string
+  content?: string
+  domain?: string[] | string
+  valence?: number
+  arousal?: number
+  importance?: number
+  tags?: string[] | string
+  ref?: string
+  resolved?: number | boolean
+  pinned?: number | boolean
+  digested?: number | boolean
+}
+
+export interface TraceResponse {
+  status: string
+  bucket_id?: string
+  changed_fields?: string[]
+  message?: string
+}
+
+export interface WanderResponse {
+  // v2 compat
+  seed_ids?: string[]
+  hits?: BreathHit[]
+  message?: string
+  // v3
+  seedIds?: string[]
+  seeds?: WanderSeed[]
+  strategy?: string
+  multiHop?: boolean
+  hopsUsed?: number
+}
+
+export interface WanderSeed {
+  itemId: string
+  itemType: string
+  title: string
+  category: string
+  interest: number
+  daysIdle: number
+}
+
+export interface WanderHitV3 {
+  itemId: string
+  itemType: string
+  title: string
+  similarity: number
+  category: string
+  excerpt: string
+  keywords: string[]
+}
+
+export interface ActivationNode {
+  itemId: string
+  itemType: string
+  title: string
+  activation: number
+  hops: number
+  sourcePaths: string[]
+  isSeed: boolean
+  category: string
+}
+
+export interface ActivationResult {
+  seeds: string[]
+  activated: ActivationNode[]
+  totalNodes: number
+  maxHops: number
+  decayFactor: number
+  adaptiveDecay: boolean
+  effectiveDecay: number
+  edgeCounts: Record<string, number>
+  diversityReranked: boolean
+}
+
+export interface MergedHitV3 {
+  itemId: string
+  itemType: string
+  title: string
+  category: string
+  retrievalScore: number
+  activation: number
+  activationHops: number
+  isSeed: boolean
+  finalScore: number
+  source: string
+  excerpt: string
+}
+
+export interface UnifiedWanderResult {
+  wander: WanderResponse
+  activation: ActivationResult
+  merged: MergedHitV3[]
+}
+
+export interface SleepBridgeV3 {
+  cardAId: string
+  cardBId: string
+  cardATitle: string
+  cardBTitle: string
+  similarity: number
+  timeGapDays: number
+  sharedKeywords: string[]
+}
+
+export interface SleepBridgeResponse {
+  bridges: SleepBridgeV3[]
+  totalBridges: number
+  cardsScanned: number
+  cardsWithEmbedding: number
+  minCosine: number
+  maxBridges: number
+  dryRun: boolean
+  message: string
+}
+
+export interface SleepResponse {
+  result?: string
+  dry_run?: boolean
+  message?: string
+  // v3
+  bridges?: SleepBridgeV3[]
+  totalBridges?: number
+}
+
+export interface RecallResponse {
+  mode: string
+  hits: BreathHit[]
+  count: number
+}
+
+export interface DeleteMemoryResponse {
+  status: string
+  bucket_id: string
+}
+
+export interface RuntimeConfig {
+  dehydration?: {
+    model?: string
+    base_url?: string
+    api_key_masked?: string
+    api_key_configured?: boolean
+    max_tokens?: number
+    temperature?: number
+  }
+  embedding?: {
+    enabled?: boolean
+    model?: string
+    base_url?: string
+    api_key_masked?: string
+    api_key_configured?: boolean
+  }
+}
+
+export interface ConfigUpdatePayload {
+  dehydration?: {
+    model?: string
+    base_url?: string
+    api_key?: string
+    max_tokens?: number
+    temperature?: number
+  }
+  embedding?: {
+    enabled?: boolean
+    model?: string
+    base_url?: string
+    api_key?: string
+  }
+}
+
+export interface ConfigUpdateResponse {
+  updated?: string[]
+  error?: string
+}
+
+// Map api.py /api/memories item → shape the current UI expects (BucketMeta-like)
+function mapMemoryToBucketMeta(m: RawMemoryItem | null | undefined): BucketMeta {
+  if (!m || typeof m !== 'object') {
+    return {
+      id: 'unknown-' + Math.random().toString(36).slice(2),
+      source_type: 'dynamic',
+      created_at: new Date().toISOString(),
+      last_accessed: null,
+      importance: 0.5,
+      valence: 0,
+      arousal: 0,
+      tags: [],
+      pinned: false,
+      resolved: false,
+    }
+  }
+  return {
+    id: String(m.id ?? 'unknown-' + Math.random().toString(36).slice(2)),
+    name: m.name || undefined,
+    source_type: m.type || 'dynamic',
+    type: m.type || 'dynamic',
+    domain: Array.isArray(m.domain) ? m.domain : [],
+    created_at: m.last_active || new Date().toISOString(),
+    last_accessed: m.last_active || null,
+    importance: typeof m.importance === 'number' ? m.importance : 0.5,
+    valence: typeof m.valence === 'number' ? m.valence : 0,
+    arousal: typeof m.arousal === 'number' ? m.arousal : 0,
+    tags: Array.isArray(m.tags) && m.tags.length > 0
+      ? m.tags.map(String)
+      : buildCardTags(m),
+    ref: m.ref ? String(m.ref) : undefined,
+    pinned: !!m.pinned,
+    resolved: !!m.resolved,
+    digested: !!m.digested,
+    chunk_count: m.chunk_count,
+    content_preview: m.content_preview || undefined,
+    content: m.content,
+    custom_scores: m.custom_scores || {},
+    parent_id: m.parent_id,
+    chunk_index: m.chunk_index,
+  }
+}
+
+export const api = {
+  // System (api.py standard wrapper)
+  status: () => apiFetch<SystemStatus>('/api/status'),
+  // NOTE: uses the new /api/memories endpoint + auto-unwrap + shape mapping
+  // (no more legacy /api/buckets special handling)
+  buckets: async (): Promise<BucketMeta[]> => {
+    try {
+      const allItems: RawMemoryItem[] = []
+      let cursor: string | null = null
+      for (;;) {
+        const qs = new URLSearchParams({
+          limit: '100',
+          include_archive: 'false',
+        })
+        if (cursor) qs.set('cursor', cursor)
+        const raw = await apiFetch<MemoriesListResponse | RawMemoryItem[]>(
+          `/api/memories?${qs.toString()}`
+        )
+        if (Array.isArray(raw)) {
+          allItems.push(...raw)
+          break
+        }
+        const page = raw as MemoriesListResponse
+        if (Array.isArray(page.items)) {
+          allItems.push(...page.items)
+        }
+        if (!page.has_more || !page.next_cursor) break
+        cursor = page.next_cursor
+      }
+      return allItems.map(mapMemoryToBucketMeta)
+    } catch (e) {
+      console.error('[api] buckets fetch failed:', e)
+      return []
+    }
+  },
+
+  // Full detail (for modal) - includes "content" + chunk info
+  getMemory: (id: string) => apiFetch<MemoryDetailResponse>(`/api/memories/${encodeURIComponent(id)}`),
+  bucket: (id: string) => apiFetch<BucketDetail>(`/api/memories/${encodeURIComponent(id)}`), // may need adjustment later
+  search: (query: string) => apiFetch<BreathResponse>(`/api/breath?q=${encodeURIComponent(query)}`), // example
+
+  // Config & host vault
+  getConfig: () => apiFetch<RuntimeConfig>('/api/config'),
+  updateConfig: (payload: ConfigUpdatePayload) => apiFetch<ConfigUpdateResponse>('/api/config', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
+  updateEmbeddingEnabled: (enabled: boolean) =>
+    apiFetch<{ enabled: boolean }>('/api/config/embedding-enabled', {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  surfacingSettings: () => apiFetch<SurfacingSettings>('/api/surfacing/settings'),
+  updateSurfacingSettings: (payload: Partial<SurfacingSettings>) =>
+    apiFetch<SurfacingSettings>('/api/surfacing/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  chainsSettings: () => apiFetch<ChainsSettings>('/api/chains/settings'),
+  updateChainsSettings: (payload: Partial<ChainsSettings>) =>
+    apiFetch<ChainsSettings>('/api/chains/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  memoryMatchSettings: () => apiFetch<MemoryMatchSettings>('/api/memory-match/settings'),
+  updateMemoryMatchSettings: (payload: Partial<MemoryMatchSettings>) =>
+    apiFetch<MemoryMatchSettings>('/api/memory-match/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  queryMemories: (keyword: string, opts?: { limit?: number; match_mode?: 'fuzzy' | 'exact' }) => {
+    const params = new URLSearchParams({ keyword })
+    if (opts?.limit) params.set('limit', String(opts.limit))
+    if (opts?.match_mode) params.set('match_mode', opts.match_mode)
+    return apiFetch<MemoryQueryResponse>(`/api/query?${params.toString()}`)
+  },
+
+  network: () => apiFetch<NetworkGraphResponse>('/api/network'),
+  breathDebug: (q?: string) =>
+    apiFetch<BreathDebugResponse>(`/api/breath-debug${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+
+  // Create memory (New Memory Modal)
+  createMemory: (payload: CreateMemoryPayload) =>
+    apiFetch<CreateMemoryResponse>('/api/memories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Breath / search (for Search & Emerge + Breath Debug tabs)
+  breath: (payload: Partial<BreathRequestPayload>) =>
+    apiFetch<BreathResponse>('/api/breath', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Ingest (Import & Review tab)
+  ingest: (payload: IngestPayload) =>
+    apiFetch<IngestResponse>('/api/ingest', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Demo seed (test / debug)
+  demoStatus: () => apiFetch<DemoStatus>('/api/demo/status'),
+  demoSeed: (force = false) =>
+    apiFetch<DemoSeedResult>('/api/demo/seed', {
+      method: 'POST',
+      body: JSON.stringify({ force }),
+    }),
+  demoClear: () =>
+    apiFetch<DemoClearResult>('/api/demo/clear', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  // ===== Test Console (new Phase X tools) =====
+  // Full POST variants for advanced tools
+  wander: (payload: { top_k?: number; force_noise?: boolean; strategy?: string; multi_hop?: boolean; context_query?: string } = {}) =>
+    apiFetch<WanderResponse>('/api/wander', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  sleep: (payload: { dry_run?: boolean } = { dry_run: true }) =>
+    apiFetch<SleepResponse>('/api/sleep', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  sleepBridges: (payload: { min_cosine?: number; top_k?: number; max_bridges?: number } = {}) =>
+    apiFetch<SleepBridgeResponse>('/api/sleep/bridges', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  spread: (payload: { seed_ids?: string[] } = {}) =>
+    apiFetch<ActivationResult>('/api/spread', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  wanderSpread: (payload: { top_k?: number; strategy?: string } = {}) =>
+    apiFetch<UnifiedWanderResult>('/api/wander/spread', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  spreadWander: (payload: { seed_ids?: string[]; top_k?: number; cold_degree_pctile?: number; cold_activation_max?: number } = {}) =>
+    apiFetch<{ activation: ActivationResult; coldSpots: string[]; wanderHits: WanderHitV3[] }>('/api/spread/wander', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  trace: (payload: TracePayload) =>
+    apiFetch<TraceResponse>('/api/trace', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteMemory: (id: string) =>
+    apiFetch<DeleteMemoryResponse>(`/api/memories/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getSession: () => apiFetch<SessionState>('/api/session'),
+  updateSession: (payload: { mode?: string; increment?: number; tick?: number }) =>
+    apiFetch<SessionState>('/api/session', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  tick: (n: number = 1) =>
+    apiFetch<SessionState>('/api/tick', {
+      method: 'POST',
+      body: JSON.stringify({ n }),
+    }),
+  recall: (limit?: number) =>
+    apiFetch<RecallResponse>(`/api/recall${limit ? `?limit=${limit}` : ''}`),
+
+  getHostVault: () => apiFetch<HostVaultInfo>('/api/host-vault'),
+  setHostVault: (value: string) =>
+    apiFetch<HostVaultInfo>('/api/host-vault', {
+      method: 'POST',
+      body: JSON.stringify({ value }),
+    }),
+
+  ingestPending: () => apiFetch<{ items: PendingIngestItem[]; total: number }>('/api/ingest/pending'),
+  ingestApprove: (id: string) =>
+    apiFetch<{ status: string; bucket_id: string }>(`/api/ingest/approve/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  ingestReject: (id: string) =>
+    apiFetch<{ status: string; bucket_id: string }>(`/api/ingest/reject/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+
+  listConversations: () =>
+    apiFetch<{ conversations: ConversationSummary[] }>('/api/conversations'),
+
+  searchConversations: (q: string) =>
+    apiFetch<{ conversations: ConversationSummary[] }>(
+      `/api/conversations/search?q=${encodeURIComponent(q)}`
+    ),
+
+  createConversation: (opts?: { title?: string; memoryGroupIds?: string[] }) =>
+    apiFetch<ConversationDetail>('/api/conversations', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(opts?.title ? { title: opts.title } : {}),
+        ...(opts?.memoryGroupIds?.length
+          ? { memory_group_ids: opts.memoryGroupIds }
+          : {}),
+      }),
+    }),
+
+  listMemoryGroups: () =>
+    apiFetch<{ groups: MemoryGroupSummary[] }>('/api/memory-groups'),
+
+  getDefaultLiveGroup: () =>
+    apiFetch<MemoryGroupSummary>('/api/memory-groups/default-live'),
+
+  getMemoryGroupVault: (groupId: string) =>
+    apiFetch<MemoryGroupVault>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}/vault`,
+    ),
+
+  getMemoryGroupContinuation: (groupId: string) =>
+    apiFetch<MemoryGroupContinuation>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}/continuation`,
+    ),
+
+  listMemoryChains: (groupId?: string) =>
+    apiFetch<{ chains: MemoryChainSummary[] }>(
+      groupId
+        ? `/api/memory-chains?group_id=${encodeURIComponent(groupId)}`
+        : '/api/memory-chains',
+    ),
+
+  listMemorySegments: (groupId?: string) =>
+    apiFetch<{ segments: MemorySegmentSummary[] }>(
+      groupId
+        ? `/api/memory-segments?group_id=${encodeURIComponent(groupId)}`
+        : '/api/memory-segments',
+    ),
+
+  importConversation: (payload: ImportConversationPayload) =>
+    apiFetch<ImportConversationResult>('/api/import/conversation', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateGroupStyleProfile: (groupId: string, toneAnchor: string) =>
+    apiFetch<{ memory_group?: MemoryGroupSummary; style_profile?: StyleProfile | null }>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}/style-profile`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ tone_anchor: toneAnchor, manual: true }),
+      },
+    ),
+
+  clearGroupImportedChain: (groupId: string) =>
+    apiFetch<{
+      memory_group_id: string
+      deleted_chain_ids: string[]
+      deleted_card_ids?: string[]
+      deleted_card_count?: number
+      message?: string
+    }>(`/api/memory-groups/${encodeURIComponent(groupId)}/imported-chain`, {
+      method: 'DELETE',
+    }),
+
+  sliceChain: (chainId: string, useCache = false) =>
+    apiFetch<ImportConversationResult>(
+      `/api/chains/${encodeURIComponent(chainId)}/slice`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ use_cache: useCache }),
+      },
+    ),
+
+  createSeededConversationFromSegments: (segmentGroups: string[], title?: string) =>
+    apiFetch<ConversationDetail>('/api/conversations', {
+      method: 'POST',
+      body: JSON.stringify({
+        segment_groups: segmentGroups,
+        ...(title ? { title } : {}),
+      }),
+    }),
+
+  listCards: () =>
+    apiFetch<{ cards: MemoryCardSummary[] }>('/api/cards'),
+
+  getCard: (cardId: string) =>
+    apiFetch<{ card: MemoryCardDetail }>(
+      `/api/cards/${encodeURIComponent(cardId)}`,
+    ),
+
+  getConversation: (id: string) =>
+    apiFetch<ConversationDetail>(`/api/conversations/${encodeURIComponent(id)}`),
+
+  deleteConversation: (id: string) =>
+    apiFetch<{ status: string }>(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  patchConversation: (
+    id: string,
+    payload: Partial<ChatSettings> & { title?: string },
+  ) =>
+    apiFetch<ConversationDetail>(`/api/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  clearConversation: (id: string) =>
+    apiFetch<ConversationDetail>(
+      `/api/conversations/${encodeURIComponent(id)}/clear`,
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  uploadAttachment: async (conversationId: string, file: File): Promise<ChatAttachment> => {
+    const form = new FormData()
+    form.append('file', file)
+    const res = await fetch(
+      `${BASE}/api/conversations/${encodeURIComponent(conversationId)}/attachments`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: await authHeader(),
+        body: form,
+      },
+    )
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      throw new Error(text || `Upload failed: ${res.status}`)
+    }
+    const body = await res.json() as { success: boolean; data: ChatAttachment; error: string | null }
+    if (!body.success) throw new Error(body.error || 'Upload failed')
+    return body.data
+  },
+
+  sendMessageStream: async (
+    conversationId: string,
+    content: string,
+    settings: ChatSettings,
+    onEvent: (ev: ChatStreamEvent) => void,
+    signal?: AbortSignal,
+    attachmentIds?: string[],
+  ) => {
+    const res = await fetch(
+      `${BASE}/api/conversations/${encodeURIComponent(conversationId)}/messages`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          ...(await authHeader()),
+        },
+        body: JSON.stringify({
+          content,
+          ...settings,
+          client_message_id: crypto.randomUUID(),
+          attachment_ids: attachmentIds?.length ? attachmentIds : undefined,
+        }),
+        signal,
+      },
+    )
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      throw new Error(text || `Request failed: ${res.status}`)
+    }
+    const reader = res.body?.getReader()
+    if (!reader) throw new Error('Streaming not supported')
+
+    const decoder = new TextDecoder()
+    let buffer = ''
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const parts = buffer.split('\n\n')
+      buffer = parts.pop() || ''
+      for (const part of parts) {
+        for (const line of part.split('\n')) {
+          if (line.startsWith('data: ')) {
+            try {
+              onEvent(JSON.parse(line.slice(6)) as ChatStreamEvent)
+            } catch {
+              /* ignore malformed chunk */
+            }
+          }
+        }
+      }
+    }
+  },
+}
+
+export interface NetworkNode {
+  id: string
+  name: string
+  type: string
+  score: number
+  pinned: boolean
+  resolved: boolean
+}
+
+export type NetworkEdgeKind = 'similarity' | 'relation' | 'both'
+
+export interface NetworkEdge {
+  source: string
+  target: string
+  similarity: number
+  raw_similarity?: number | null
+  kind?: NetworkEdgeKind
+}
+
+export interface SurfacingSettings {
+  auto_surface_on_message: boolean
+}
+
+export interface ChainsSettings {
+  enabled: boolean
+  extraction_sort: 'narrative' | 'timeline' | 'by_topic'
+  timeline_max_nodes: number
+  timeline_max_chars: number
+}
+
+export interface MemoryMatchSettings {
+  default_mode: 'fuzzy' | 'exact'
+  semantic_associations: boolean
+  use_static_associations: boolean
+  semantic_min_cosine: number
+}
+
+export interface MemoryQueryHit {
+  id: string
+  title?: string
+  name?: string
+  timestamp?: string
+  chain_id?: string | null
+  node_index?: number | null
+  summary?: string
+  content_preview?: string
+  score?: number
+  retrieval_score?: number
+  match_mode?: string
+  source?: string
+  topics?: string[]
+  normalized?: number
+}
+
+export interface MemoryQueryResponse {
+  keyword: string
+  match_mode?: string
+  count: number
+  hits: MemoryQueryHit[]
+}
+
+export interface NetworkGraphMeta {
+  similarity_threshold?: number
+  cross_cluster_threshold?: number
+  relation_boost?: number
+  include_sleep_relations?: boolean
+  use_embedding_layout?: boolean
+  max_neighbors_per_node?: number
+  embedded_node_count?: number
+  edge_counts?: Record<string, number>
+}
+
+export interface NetworkGraphResponse {
+  nodes: NetworkNode[]
+  edges: NetworkEdge[]
+  layout?: Record<string, { x: number; y: number }>
+  meta?: NetworkGraphMeta
+}
+
+export interface ConfigSummary {
+  llm?: {
+    model?: string
+    base_url?: string
+    api_key?: string
+    configured?: boolean
+  }
+  embedding?: {
+    enabled?: boolean
+    model?: string
+    base_url?: string
+    api_key?: string
+    provider_hint?: string
+    setup_hint?: string
+  }
+  session_mode_map?: Record<string, string>
+}
+
+export interface SessionState {
+  tick?: number
+  mode?: string
+  enabled?: boolean
+}
+
+export interface SystemStatus {
+  version?: string
+  buckets?: {
+    permanent?: number
+    dynamic?: number
+    archive?: number
+    feel?: number
+    total?: number
+    total_size_kb?: number
+  }
+  decay_mode?: string
+  embedding_enabled?: boolean
+  buckets_dir?: string
+  using_env_password?: boolean
+  subjective_time?: SessionState
+  config_summary?: ConfigSummary
+}
+
+export interface HostVaultInfo {
+  value: string
+  source?: string
+  env_file?: string
+  note?: string
+}
+
+export interface DemoStatus {
+  present: boolean
+  seeded_at?: string
+  bucket_count?: number
+  pending_count?: number
+  chain_id?: string
+  group_id?: string
+}
+
+export interface DemoSeedResult {
+  status: string
+  message?: string
+  bucket_count?: number
+  pending_count?: number
+  embeddings_written?: number
+  seeded_at?: string
+}
+
+export interface DemoClearResult {
+  status: string
+  message?: string
+  deleted_buckets?: number
+}
+
+export interface PendingIngestItem {
+  id: string
+  name: string
+  content_preview: string
+  source: string
+  domain: string[]
+  created?: string
+}
+
+export interface ChatSettings {
+  show_thinking: boolean
+  depth: 'fast' | 'standard' | 'deep'
+  /** Per-conversation auto memory surfacing; falls back to global when unset */
+  auto_surface: boolean
+}
+
+export interface ConversationSummary {
+  id: string
+  title: string
+  created_at?: string
+  updated_at?: string
+  preview?: string
+  message_count?: number
+  seeded_card_count?: number
+  seeded_segment_count?: number
+  seed_phase_active?: boolean
+  memory_group_id?: string | null
+  memory_group_label?: string | null
+}
+
+export interface ChatAttachment {
+  id: string
+  filename?: string
+  mime_type?: string
+  size?: number
+  url?: string
+}
+
+export interface ChatToolAction {
+  name: string
+  result: string
+}
+
+export interface SurfacedTimelineNode {
+  bucket_id: string
+  chain_id?: string
+  node_index?: number
+  name?: string
+  topic_ref?: string | null
+  topic_name?: string | null
+  preview?: string
+}
+
+export interface MemoryRef {
+  id: string
+  name: string
+  about?: string
+  ref?: string | null
+  preview?: string
+  anchor_node?: number
+  surface_mode?: string
+  node_range?: string
+  node_count?: number
+  timeline_nodes?: SurfacedTimelineNode[]
+}
+
+export interface ChatMessage {
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  thinking?: string
+  memory_refs?: MemoryRef[]
+  tool_actions?: ChatToolAction[]
+  attachments?: ChatAttachment[]
+  created_at?: string
+}
+
+export interface ConversationDetail {
+  id: string
+  title: string
+  created_at?: string
+  updated_at?: string
+  messages: ChatMessage[]
+  settings?: Partial<ChatSettings>
+  seeded_card_ids?: string[]
+  seeded_segment_groups?: string[]
+  seed_injected_index?: number
+  memory_scope?: { group_ids?: string[] }
+  memory_group_ids?: string[]
+}
+
+export interface StyleProfile {
+  tone_anchor: string
+  traits?: Record<string, string | string[]>
+  analyzed_at?: string
+  sample_size?: number
+  manual?: boolean
+}
+
+export interface MemoryGroupSummary {
+  id: string
+  label: string
+  source_kind?: string
+  source_ref?: string
+  chain_count?: number
+  preview?: string
+  memory_count?: number
+  created?: string
+  updated?: string
+  style_profile?: StyleProfile | null
+}
+
+/** Shared bucket for in-app chat without explicit import binding. */
+export const DEFAULT_LIVE_GROUP_ID = 'mg_reverie_live'
+
+export interface MemoryVaultTurn {
+  index: number
+  role: string
+  content: string
+}
+
+export interface MemoryVaultCard {
+  id: string
+  title: string
+  summary?: string
+  category?: string
+  topic_labels?: string[]
+  timeline_order?: number | null
+  node_start?: number | null
+  node_end?: number | null
+  chain_id?: string
+}
+
+export interface MemoryVaultChain {
+  id: string
+  chain_id: string
+  title: string
+  updated?: string
+  slice_status?: string
+  slice_error?: string
+  storage_mode?: string
+  turn_count?: number
+  memory_count?: number
+  context_tail?: {
+    turns?: MemoryVaultTurn[]
+    preview?: string
+    text?: string
+  }
+  cards?: MemoryVaultCard[]
+}
+
+export interface MemoryGroupVault {
+  group: MemoryGroupSummary
+  chains: MemoryVaultChain[]
+}
+
+export interface MemoryGroupContinuation {
+  group_id: string
+  chains: Array<{
+    id: string
+    title?: string
+    turns: MemoryVaultTurn[]
+  }>
+}
+
+export interface MemoryChainSummary {
+  id: string
+  chain_id: string
+  title: string
+  summary?: string
+  preview?: string
+  turn_count?: number
+  source?: string
+  memory_group_id?: string | null
+  memory_group?: MemoryGroupSummary | null
+  storage_mode?: string
+  slice_status?: string
+  slice_error?: string
+  keep_recent_turns?: number
+  context_tail_from_node?: number
+  card_count?: number
+  updated?: string
+}
+
+export interface MemorySegmentCardSummary {
+  id: string
+  title?: string
+  category?: string
+}
+
+export interface MemorySegmentSummary {
+  id: string
+  segment_group: string
+  title: string
+  summary?: string
+  card_count?: number
+  segment_total?: number
+  chain_id?: string
+  memory_group_id?: string | null
+  timeline_order?: number | null
+  topic_labels?: string[]
+  card_titles?: string[]
+  cards?: MemorySegmentCardSummary[]
+}
+
+export interface ImportConversationPayload {
+  text: string
+  title?: string
+  memory_group_label?: string
+  memory_group_id?: string
+  source_ref?: string
+  apply_slice?: boolean
+}
+
+export interface ImportConversationResult {
+  chain_id: string
+  memory_group_id: string
+  memory_group?: MemoryGroupSummary
+  style_profile?: StyleProfile | null
+  title?: string
+  turn_count?: number
+  storage_mode?: string
+  slice_status?: string
+  card_count?: number
+  saved_card_ids?: string[]
+  needs_slice?: boolean
+  slice_skipped?: boolean
+  slice_error?: string
+  message?: string
+}
+
+export interface MemoryCardSummary {
+  id: string
+  title: string
+  summary?: string
+  category?: string
+  timeline_order?: number | null
+  topic_labels?: string[]
+}
+
+export interface MemoryCardBeat {
+  node_index?: number
+  note?: string
+}
+
+export interface MemoryCardDetail extends MemoryCardSummary {
+  excerpt?: string
+  chain_id?: string
+  node_start?: number
+  node_end?: number
+  beats?: MemoryCardBeat[]
+  prev_card_id?: string | null
+  next_card_id?: string | null
+  segment_group?: string
+  segment_index?: number
+  segment_total?: number
+}
+
+/** 种子批次尚未播完时为 true（此阶段不应出现浮现 popup） */
+export function isSeedPhaseActive(
+  conv: Pick<
+    ConversationDetail,
+    'seeded_card_ids' | 'seeded_segment_groups' | 'seed_injected_index'
+  > | null | undefined,
+): boolean {
+  const segments = conv?.seeded_segment_groups
+  if (segments?.length) {
+    return (conv!.seed_injected_index ?? 0) < segments.length
+  }
+  const ids = conv?.seeded_card_ids
+  if (!ids?.length) return false
+  return (conv!.seed_injected_index ?? 0) < ids.length
+}
+
+export type ChatStreamEvent = {
+  type: 'token' | 'reasoning' | 'memory' | 'tool' | 'done' | 'error' | 'warn'
+  message?: string
+  content?: string
+  items?: MemoryRef[]
+  name?: string
+  result?: string
+  message_id?: string
+  thinking?: string | null
+  tool_actions?: ChatToolAction[]
+  error?: string
+}
+
+export interface BreathHit {
+  id: string
+  name?: string
+  title?: string
+  content_preview?: string
+  summary?: string
+  timestamp?: string
+  chain_id?: string | null
+  node_index?: number | null
+  type?: string
+  valence?: number
+  arousal?: number
+  last_active?: string
+  retrieval_score?: number
+  score?: number
+  normalized?: number
+  match_mode?: string
+  source?: string
+  // Reverie v2: Spreading Activation
+  spreading_activation?: number
+  activation_hops?: number
+  activation_source?: string[]
+  is_seed?: boolean
+}

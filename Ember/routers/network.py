@@ -1,0 +1,248 @@
+from fastapi import APIRouter, Body
+
+import spreading_activation as sa
+from network_graph import (
+    build_network_graph, build_cognitive_network_graph,
+    load_chain_network_sources,
+)
+from routers.deps import (
+    config,
+    logger,
+    bucket_mgr,
+    ember_store,
+    ember_embedding,
+    decay_engine,
+    embedding_engine,
+    topic_mixer,
+    _ok,
+    _err,
+)
+
+router = APIRouter()
+
+
+@router.get("/api/network")
+async def network():
+    """
+    Hybrid graph: embedding similarity + relations edges.
+    v3: prefers EmberStore backend when available, falls back to legacy.
+    """
+    try:
+        if ember_embedding and ember_embedding.enabled:
+            graph = await build_cognitive_network_graph(
+                ember_store, ember_embedding, config,
+            )
+            return _ok(graph)
+
+        # Legacy fallback
+        await decay_engine.ensure_started()
+        all_buckets = await bucket_mgr.list_all(include_archive=False)
+        chain_buckets, seq_edges = load_chain_network_sources(config)
+        seen = {b["id"] for b in all_buckets}
+        for cb in chain_buckets:
+            if cb["id"] not in seen:
+                all_buckets.append(cb)
+                seen.add(cb["id"])
+        graph = await build_network_graph(
+            all_buckets, embedding_engine, decay_engine, config,
+            extra_sequence_edges=seq_edges,
+        )
+        return _ok(graph)
+    except Exception as e:
+        logger.exception("network failed")
+        return _err(f"network error: {e}", 500)
+
+
+@router.post("/api/wander")
+async def wander(payload: dict = Body(default={})):
+    """
+    Vector roam (Phase 4 / v3).
+    Returns WanderResult with seed_ids + hits.
+    v3 params: strategy, context_query, multi_hop.
+    """
+    try:
+        if not embedding_engine or not getattr(embedding_engine, "enabled", False):
+            return _ok({
+                "seedIds": [], "seeds": [], "hits": [],
+                "strategy": "random", "multiHop": False,
+                "message": "Vector roaming not enabled (embedding.enabled=false or no valid vectors)",
+            })
+
+        top_k = max(1, min(int(payload.get("top_k", 5)), 20))
+        force_noise = bool(payload.get("force_noise", False))
+        strategy = str(payload.get("strategy", "random")).strip().lower()
+        context_query = (payload.get("context_query") or "").strip() or None
+        context_keywords = payload.get("context_keywords") or None
+        multi_hop = bool(payload.get("multi_hop", False))
+        max_hops = max(1, min(int(payload.get("max_hops", 2)), 4))
+
+        res = await topic_mixer.run_wander(
+            top_k=top_k,
+            force_noise=force_noise,
+            strategy=strategy,
+            context_query=context_query,
+            context_keywords=context_keywords,
+            multi_hop=multi_hop,
+            max_hops=max_hops,
+        )
+        return _ok(res.to_dict())
+    except Exception as e:
+        logger.exception("wander failed")
+        return _err(f"wander error: {e}", 500)
+
+
+@router.post("/api/spread")
+async def spread(payload: dict = Body(default={})):
+    """
+    Spreading activation (v3).
+    Accepts seed_ids and returns ActivationResult.
+    """
+    try:
+        seed_ids = payload.get("seed_ids") or []
+        if not seed_ids:
+            return _ok({
+                "seeds": [], "activated": [], "totalNodes": 0,
+                "message": "No seed_ids provided",
+            })
+
+        seed_ids = [str(s).strip() for s in seed_ids if s][:20]
+
+        res = await sa.activate(
+            seed_ids, config, bucket_mgr, embedding_engine,
+            ember_store=ember_store,
+            ember_embedding=ember_embedding,
+        )
+        return _ok(res.to_dict())
+    except Exception as e:
+        logger.exception("spread failed")
+        return _err(f"spread error: {e}", 500)
+
+
+@router.post("/api/wander/spread")
+async def wander_spread(payload: dict = Body(default={})):
+    """
+    Unified wander -> spreading activation pipeline (v3 Phase 3.1).
+    Returns UnifiedWanderResult with wander + activation + merged.
+    """
+    try:
+        top_k = max(1, min(int(payload.get("top_k", 5)), 20))
+        force_noise = bool(payload.get("force_noise", False))
+        strategy = str(payload.get("strategy", "random")).strip().lower()
+
+        # Step 1: wander
+        wander_res = await topic_mixer.run_wander(
+            top_k=top_k, force_noise=force_noise, strategy=strategy,
+        )
+        if not wander_res.hits:
+            from wander_types import UnifiedWanderResult
+            return _ok(UnifiedWanderResult(wander_result=wander_res).to_dict())
+
+        # Step 2: use wander hits as seeds for spreading activation
+        seed_ids = [h.item_id for h in wander_res.hits[:10]]
+        act_res = await sa.activate(
+            seed_ids, config, bucket_mgr, embedding_engine,
+            ember_store=ember_store,
+            ember_embedding=ember_embedding,
+        )
+
+        # Step 3: merge scores
+        hits_list = [
+            {
+                "id": h.item_id, "item_id": h.item_id,
+                "item_type": h.item_type, "title": h.title,
+                "category": h.category,
+                "retrieval_score": h.similarity,
+            }
+            for h in wander_res.hits
+        ]
+        merged = sa.merge_scores(hits_list, act_res, config, score_field="retrieval_score")
+
+        from wander_types import UnifiedWanderResult, MergedHit
+        merged_hits = [
+            MergedHit(
+                item_id=m.get("id", m.get("item_id", "")),
+                item_type=m.get("item_type", "summary"),
+                title=m.get("title", ""),
+                category=m.get("category", ""),
+                retrieval_score=m.get("retrieval_score", 0),
+                activation=m.get("spreading_activation", 0),
+                activation_hops=m.get("activation_hops", 0),
+                is_seed=m.get("is_seed", False),
+                final_score=m.get("final_score", 0),
+                source="wander+spread",
+            )
+            for m in merged
+        ]
+
+        return _ok(UnifiedWanderResult(
+            wander_result=wander_res,
+            activation_result=act_res,
+            merged=merged_hits,
+        ).to_dict())
+
+    except Exception as e:
+        logger.exception("wander/spread failed")
+        return _err(f"wander/spread error: {e}", 500)
+
+
+@router.post("/api/spread/wander")
+async def spread_wander(payload: dict = Body(default={})):
+    """
+    Reverse pipeline: spread activation -> find cold spots -> directed wander.
+    Cold spots = structurally central but under-activated nodes.
+    Phase 3.2.
+    """
+    try:
+        seed_ids_raw = payload.get("seed_ids") or []
+        seed_ids = [str(s).strip() for s in seed_ids_raw if s][:10]
+        if not seed_ids:
+            return _err("seed_ids required", 400)
+
+        top_k = max(1, min(int(payload.get("top_k", 5)), 20))
+        force_noise = bool(payload.get("force_noise", False))
+
+        # Step 1: spreading activation
+        act_res = await sa.activate(
+            seed_ids, config, bucket_mgr, embedding_engine,
+            ember_store=ember_store,
+            ember_embedding=ember_embedding,
+        )
+
+        # Step 2: find cold spots (need the multi-edge graph)
+        # We need to rebuild the graph to pass to find_cold_spots.
+        # In the new path, activate() already built it internally;
+        # for this pipeline we save it in a side attribute.
+        cold_ids: list[str] = []
+        if ember_embedding and ember_embedding.enabled:
+            multi_adj = await sa._build_multi_edge_graph(
+                ember_store, ember_embedding, config,
+            )
+            cold_ids = sa.find_cold_spots(
+                act_res, multi_adj,
+                degree_pctile=float(payload.get("cold_degree_pctile", 70)),
+                activation_max=float(payload.get("cold_activation_max", 0.3)),
+                top_k=min(top_k, len(act_res.activated) if act_res.activated else 5),
+            )
+
+        # Step 3: directed wander from cold spots
+        wander_hits = []
+        if cold_ids and topic_mixer:
+            # Use cold spots as context keywords for biased wander
+            wander_res = await topic_mixer.run_wander(
+                top_k=top_k, force_noise=force_noise,
+                strategy="context_biased",
+                context_keywords=cold_ids,
+            )
+            wander_hits = wander_res.hits
+
+        return _ok({
+            "activation": act_res.to_dict(),
+            "coldSpots": cold_ids,
+            "coldSpotCount": len(cold_ids),
+            "wanderHits": [h.to_dict() for h in wander_hits],
+            "wanderHitCount": len(wander_hits),
+        })
+
+    except Exception as e:
+        logger.exception("spread/wander failed")
+        return _err(f"spread/wander error: {e}", 500)

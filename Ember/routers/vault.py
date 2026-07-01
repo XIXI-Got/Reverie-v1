@@ -1,0 +1,356 @@
+from fastapi import APIRouter, Query, Body
+
+from routers.deps import config, logger, _ok, _err
+
+router = APIRouter()
+@router.post("/api/import/conversation")
+async def import_conversation(payload: dict = Body(default={})):
+    """
+    Parse imported chat text into a dialogue chain.
+    Long imports: slice older turns into memory cards; keep recent turns on chain.
+    Does NOT create a chat conversation (user starts seed chat manually).
+    """
+    try:
+        from import_conversation import ImportConversationPipeline
+
+        text = (payload.get("text") or "").strip()
+        if not text:
+            return _err("text is required", 422)
+        title = payload.get("title")
+        title_s = title if isinstance(title, str) else None
+        apply_slice = payload.get("apply_slice", True)
+        if not isinstance(apply_slice, bool):
+            apply_slice = bool(apply_slice)
+        pipeline = ImportConversationPipeline(config)
+        mg_label = payload.get("memory_group_label")
+        mg_label_s = mg_label if isinstance(mg_label, str) else None
+        mg_id = payload.get("memory_group_id")
+        mg_id_s = mg_id if isinstance(mg_id, str) else None
+        source_ref = payload.get("source_ref")
+        source_ref_s = source_ref if isinstance(source_ref, str) else None
+        result = await pipeline.import_text(
+            text,
+            title=title_s,
+            source=str(payload.get("source") or "import:api"),
+            apply_slice=apply_slice,
+            memory_group_label=mg_label_s,
+            memory_group_id=mg_id_s,
+            source_ref=source_ref_s,
+        )
+        if result.get("slice_status") in ("pending", "running"):
+            result.setdefault("message", "链已创建，记忆段正在后台切片中")
+        return _ok(result)
+    except ValueError as e:
+        return _err(str(e), 422)
+    except Exception as e:
+        logger.exception("import_conversation failed")
+        return _err(f"import conversation error: {e}", 500)
+
+@router.get("/api/memory-groups")
+async def list_memory_groups():
+    """Memory provenance groups (import batches / source archives)."""
+    try:
+        from card_store import CardStore
+        from chain_store import ChainStore
+        from memory_group_store import MemoryGroupStore, ensure_default_live_group
+        from memory_vault_helpers import enrich_group_list_item
+
+        group_store = MemoryGroupStore(config)
+        ensure_default_live_group(group_store)
+        chain_store = ChainStore(config)
+        card_store = CardStore(config)
+        items = []
+        for group in group_store.list_all():
+            items.append(enrich_group_list_item(group, chain_store, card_store))
+        items.sort(key=lambda x: x.get("updated") or "", reverse=True)
+        return _ok({"groups": items})
+    except Exception as e:
+        logger.exception("list_memory_groups failed")
+        return _err(f"list memory groups error: {e}", 500)
+
+@router.patch("/api/memory-groups/{group_id}/style-profile")
+async def update_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
+    """Manually set or clear a group's tone_anchor (style profile override)."""
+    try:
+        from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
+        from persona_analyzer import build_style_profile
+        from utils import now_iso
+
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return _err("memory group id required", 422)
+        if is_default_live_group(gid):
+            return _err("本地对话组不支持风格画像", 422)
+
+        store = MemoryGroupStore(config)
+        group = store.get(gid)
+        if not group:
+            return _err("memory group not found", 404)
+
+        if payload.get("clear"):
+            store.set_style_profile(gid, None)
+            updated = store.get(gid)
+            return _ok({"memory_group": updated, "style_profile": None})
+
+        tone_anchor = str(payload.get("tone_anchor") or "").strip()
+        if not tone_anchor:
+            return _err("tone_anchor is required", 422)
+
+        existing = group.get("style_profile") if isinstance(group.get("style_profile"), dict) else {}
+        traits = payload.get("traits") if isinstance(payload.get("traits"), dict) else existing.get("traits")
+        profile = build_style_profile(
+            tone_anchor=tone_anchor,
+            traits=traits if isinstance(traits, dict) else {},
+            sample_size=int(existing.get("sample_size") or 0),
+        )
+        profile["analyzed_at"] = existing.get("analyzed_at") or now_iso()
+        if payload.get("manual"):
+            profile["manual"] = True
+        store.set_style_profile(gid, profile)
+        updated = store.get(gid)
+        return _ok({
+            "memory_group": updated,
+            "style_profile": updated.get("style_profile") if updated else profile,
+        })
+    except Exception as e:
+        logger.exception("update_memory_group_style_profile failed")
+        return _err(f"update style profile error: {e}", 500)
+
+@router.get("/api/memory-groups/default-live")
+async def get_default_live_memory_group():
+    """Ensure and return the shared group for in-app chat without explicit import."""
+    try:
+        from memory_group_store import MemoryGroupStore, ensure_default_live_group
+
+        group = ensure_default_live_group(MemoryGroupStore(config))
+        return _ok(group)
+    except Exception as e:
+        logger.exception("get_default_live_memory_group failed")
+        return _err(f"default live group error: {e}", 500)
+
+@router.get("/api/memory-groups/{group_id}/vault")
+async def get_memory_group_vault(group_id: str):
+    """Full group view: context tails + sliced cards per chain (newest chain first)."""
+    try:
+        from memory_vault_helpers import build_group_vault
+
+        payload = build_group_vault(group_id, config)
+        if not payload:
+            return _err("memory group not found", 404)
+        return _ok(payload)
+    except Exception as e:
+        logger.exception("get_memory_group_vault failed")
+        return _err(f"memory group vault error: {e}", 500)
+
+@router.get("/api/memory-groups/{group_id}/continuation")
+async def get_memory_group_continuation(group_id: str):
+    """Context-tail dialogue rounds for inline expand on group list."""
+    try:
+        from memory_vault_helpers import build_group_continuation
+
+        payload = build_group_continuation(group_id, config)
+        if not payload:
+            return _err("memory group not found", 404)
+        return _ok(payload)
+    except Exception as e:
+        logger.exception("get_memory_group_continuation failed")
+        return _err(f"memory group continuation error: {e}", 500)
+
+@router.post("/api/chains/{chain_id}/slice")
+async def slice_imported_chain(chain_id: str, payload: dict = Body(default={})):
+    """Start or retry background LLM topic slice for an imported chain."""
+    try:
+        import asyncio
+        from import_conversation import ImportConversationPipeline
+
+        cid = str(chain_id or "").strip()
+        if not cid or cid.startswith("live_"):
+            return _err("chain not found", 404)
+        use_cache = bool(payload.get("use_cache", False))
+        sync = bool(payload.get("sync", False))
+        pipeline = ImportConversationPipeline(config)
+        chain = pipeline.chains.get(cid)
+        if not chain:
+            return _err("chain not found", 404)
+        imp = chain.get("import_meta") or {}
+        if imp.get("slice_status") == "running":
+            return _ok({
+                "chain_id": cid,
+                "slice_status": "running",
+                "message": "切片进行中",
+            })
+        if sync:
+            result = await pipeline.run_slice_now(cid, use_slice_cache=use_cache)
+            if result.get("slice_status") == "failed":
+                return _err(result.get("slice_error") or "slice failed", 500)
+            return _ok(result)
+        asyncio.create_task(
+            pipeline._run_slice_job(cid, use_slice_cache=use_cache)
+        )
+        return _ok({
+            "chain_id": cid,
+            "slice_status": "pending",
+            "message": "切片已启动，请稍后刷新",
+        })
+    except Exception as e:
+        logger.exception("slice_imported_chain failed")
+        return _err(f"slice chain error: {e}", 500)
+
+@router.delete("/api/memory-groups/{group_id}/imported-chain")
+async def delete_memory_group_imported_chain(group_id: str):
+    """Delete imported dialogue chain(s) and sliced cards in a group so it can be re-imported."""
+    try:
+        from import_conversation import ImportConversationPipeline
+
+        pipeline = ImportConversationPipeline(config)
+        result = pipeline.clear_group_import(group_id)
+        if not result.get("deleted_chain_ids"):
+            return _ok({
+                **result,
+                "message": "该组没有可删除的导入对话",
+            })
+        return _ok(result)
+    except ValueError as e:
+        return _err(str(e), 422)
+    except Exception as e:
+        logger.exception("delete_memory_group_imported_chain failed")
+        return _err(f"delete imported chain error: {e}", 500)
+
+@router.get("/api/memory-chains")
+async def list_memory_chains(group_id: str = Query("", description="Filter by memory group id")):
+    """Imported / stored dialogue chains for seed picker and import review."""
+    try:
+        from chain_store import ChainStore
+        from memory_group_store import normalize_group_id
+
+        store = ChainStore(config)
+        filter_gid = normalize_group_id(group_id) if group_id.strip() else ""
+        items = []
+        for chain in store.list_all():
+            cid = str(chain.get("id") or "")
+            if not cid or cid.startswith("live_"):
+                continue
+            mg = chain.get("memory_group") or {}
+            chain_gid = normalize_group_id(
+                str(mg.get("id") or chain.get("memory_group_id") or "")
+            )
+            if filter_gid and chain_gid != filter_gid:
+                continue
+            nodes = chain.get("nodes") or []
+            imp = chain.get("import_meta") or {}
+            first_preview = ""
+            if nodes:
+                first_preview = str((nodes[0].get("content") or "")).strip().replace("\n", " ")[:160]
+            items.append({
+                "id": cid,
+                "chain_id": cid,
+                "title": chain.get("title") or cid,
+                "summary": chain.get("summary") or "",
+                "preview": first_preview,
+                "turn_count": len(nodes),
+                "source": chain.get("source"),
+                "memory_group": mg or None,
+                "memory_group_id": chain_gid or None,
+                "storage_mode": imp.get("storage_mode"),
+                "slice_status": imp.get("slice_status"),
+                "slice_error": imp.get("slice_error"),
+                "keep_recent_turns": imp.get("keep_recent_turns"),
+                "context_tail_from_node": imp.get("context_tail_from_node"),
+                "card_count": imp.get("card_count"),
+                "updated": chain.get("updated"),
+            })
+        items.sort(key=lambda x: x.get("updated") or "", reverse=True)
+        return _ok({"chains": items})
+    except Exception as e:
+        logger.exception("list_memory_chains failed")
+        return _err(f"list memory chains error: {e}", 500)
+
+@router.get("/api/memory-segments")
+async def list_memory_segments(group_id: str = Query("", description="Filter by memory group id")):
+    """Imported memory segments (segment_group) for seed conversation picker."""
+    try:
+        from card_store import CardStore
+
+        store = CardStore(config)
+        gid = group_id.strip() or None
+        items = store.list_segments(memory_group_id=gid)
+        return _ok({"segments": items})
+    except Exception as e:
+        logger.exception("list_memory_segments failed")
+        return _err(f"list memory segments error: {e}", 500)
+
+@router.get("/api/cards")
+async def list_cards():
+    """List LLM-sliced memory cards for seed conversation picker."""
+    try:
+        from card_store import CardStore
+
+        store = CardStore(config)
+        items = []
+        for cid in store.list_ids():
+            if cid.startswith("_"):
+                continue
+            card = store.get(cid)
+            if not card:
+                continue
+            items.append({
+                "id": card.get("id") or cid,
+                "title": card.get("title") or "",
+                "summary": card.get("summary") or "",
+                "category": card.get("category") or "未分类",
+                "timeline_order": card.get("timeline_order"),
+                "topic_labels": card.get("topic_labels") or [],
+            })
+        items.sort(
+            key=lambda x: (
+                x.get("timeline_order") is None,
+                x.get("timeline_order") if x.get("timeline_order") is not None else 0,
+                x.get("title") or "",
+            )
+        )
+        return _ok({"cards": items})
+    except Exception as e:
+        logger.exception("list_cards failed")
+        return _err(f"list cards error: {e}", 500)
+
+@router.get("/api/cards/{card_id}")
+async def get_card(card_id: str):
+    """Single v3 memory card for detail panel / surfacing ref drill-down."""
+    try:
+        from card_store import CardStore
+
+        cid = str(card_id or "").strip()
+        if not cid or cid.startswith("_"):
+            return _err("card not found", 404)
+        store = CardStore(config)
+        card = store.get(cid)
+        if not card:
+            return _err("card not found", 404)
+        beats = card.get("beats") or []
+        return _ok({
+            "card": {
+                "id": card.get("id") or cid,
+                "title": card.get("title") or "",
+                "summary": card.get("summary") or "",
+                "excerpt": card.get("excerpt") or "",
+                "category": card.get("category") or "未分类",
+                "timeline_order": card.get("timeline_order"),
+                "topic_labels": card.get("topic_labels") or [],
+                "chain_id": card.get("chain_id"),
+                "node_start": card.get("node_start"),
+                "node_end": card.get("node_end"),
+                "beats": [
+                    {"node_index": b.get("node_index"), "note": b.get("note") or ""}
+                    for b in beats[:12]
+                    if isinstance(b, dict)
+                ],
+                "prev_card_id": card.get("prev_card_id"),
+                "next_card_id": card.get("next_card_id"),
+                "segment_group": card.get("segment_group"),
+                "segment_index": card.get("segment_index"),
+                "segment_total": card.get("segment_total"),
+            }
+        })
+    except Exception as e:
+        logger.exception("get_card failed")
+        return _err(f"get card error: {e}", 500)

@@ -1,0 +1,447 @@
+# ============================================================
+# Reverie Configuration / 配置文件
+# Copy this file to config.yaml and modify as needed
+# 复制此文件为 config.yaml 后按需修改
+#
+# Phase X 改造后新增 weight_formula / chunk 等完整参数定义
+# 详见 SCHEMA.md
+# ============================================================
+
+# --- Transport / 传输方式 ---
+# stdio: local use (Claude Desktop, direct pipe)
+# streamable-http: remote use (HTTP, tunnel/CDN/proxy friendly)
+# stdio: 本地使用（Claude Desktop，直接管道通信）
+# streamable-http: 远程使用（标准 HTTP，对隧道/CDN/代理友好）
+transport: "stdio"
+
+# --- Log level / 日志级别 ---
+log_level: "INFO"
+
+# --- Bucket storage path / 记忆桶存储路径 ---
+# Point this to your Obsidian vault subdirectory, or any local folder
+# 指向你的 Obsidian 仓库子目录，或任意本地文件夹
+# Leave as-is to use the built-in ./buckets/ directory
+# 保持默认则使用内置的 ./buckets/ 目录
+# buckets_dir: "/path/to/your/Obsidian Vault/Reverie"
+
+# --- Merge threshold / 桶合并阈值 ---
+# When storing a new memory, if similarity with an existing bucket exceeds
+# this value (0-100), merge instead of creating a new one
+# 存新记忆时，如果与已有桶的相似度超过此值（0-100），则合并而非新建
+merge_threshold: 75
+
+# --- Dehydration API / 脱水压缩 API 配置 ---
+# Phase 2: dehydration is now optional bypass controlled by dehydrator.enabled (default false).
+# When false, hold/grow/breath skip all LLM calls for analyze/digest/dehydrate/merge (safe defaults used).
+# When true, uses the cheap LLM below for intelligent compression. API is required; if the
+# configured key/endpoint is unavailable, hold/grow will raise an explicit error (see BEHAVIOR_SPEC).
+# Phase 2: 脱水现在是可选旁路，由 dehydrator.enabled 控制（默认 false）。
+# false 时 hold/grow/breath 完全跳过 LLM API 调用（使用安全默认）；true 时才走下方廉价 LLM。
+dehydrator:
+  enabled: true
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai
+
+dehydration:
+  # Supports any OpenAI-compatible API: DeepSeek / Ollama / LM Studio / vLLM / Gemini etc.
+  # 支持所有 OpenAI 兼容 API：DeepSeek / Ollama / LM Studio / vLLM / Gemini 等
+  model: "deepseek-chat"
+  base_url: "https://api.deepseek.com/v1"
+  # Common base_url examples / 常见 base_url 示例：
+  #   DeepSeek:    https://api.deepseek.com/v1
+  #   SiliconFlow: https://api.siliconflow.cn/v1
+  #   Ollama:      http://localhost:11434/v1
+  #   LM Studio:   http://localhost:1234/v1
+  #   vLLM:        http://localhost:8000/v1
+  #   Gemini:      https://generativelanguage.googleapis.com/v1beta/openai
+  # api_key: ""    # ⚠️ Use env var REVERIE_API_KEY instead / 请使用环境变量 REVERIE_API_KEY
+  max_tokens: 1024
+  temperature: 0.1
+
+# --- Embedding / 向量化配置 ---
+# Uses embedding API for semantic similarity search
+# 通过 embedding API 实现语义相似度搜索
+# You can configure embedding independently from dehydration.
+# If api_key is omitted, reuses REVERIE_API_KEY and dehydration base_url
+# 你可以把 embedding 独立配置；若 api_key 留空，复用脱水配置的 API key 和 base_url
+#
+# Cloud / VPS (no local Ollama):
+#   • Use any OpenAI-compatible embeddings API (same pattern as dehydration above), e.g.
+#     base_url: https://api.openai.com/v1  model: text-embedding-3-small
+#     or Gemini / DeepSeek / SiliconFlow — set REVERIE_EMBEDDING_BASE_URL + REVERIE_EMBEDDING_MODEL
+#   • Or disable vectors entirely: embedding.enabled: false (keyword/fuzzy search still works)
+# 云端部署（无本地 Ollama）：
+#   • 指向 OpenAI 兼容向量 API，或通过 REVERIE_EMBEDDING_* 环境变量覆盖
+#   • 不需要向量时可设 embedding.enabled: false
+embedding:
+  enabled: true                   # Enable embedding / 启用向量化
+  model: "gemini-embedding-001"   # Embedding model / 向量化模型
+  base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+  # api_key: ""                  
+
+# --- Scoring weights / 检索权重参数 ---
+# total = topic(×4) + emotion(×2) + time(×1.5) + importance(×1)
+scoring_weights:
+  topic_relevance: 4.0
+  emotion_resonance: 2.0
+  time_proximity: 1.5
+  importance: 1.0
+
+# --- Fuzzy matching / 模糊匹配参数 ---
+matching:
+  fuzzy_threshold: 50             # Minimum match score (0-100) / 最低匹配分数
+  max_results: 5                  # Max results per search / 单次搜索最多返回条数
+
+# --- Obsidian wikilinks / Obsidian 双链自动注入 ---
+wikilink:
+  enabled: true
+  use_tags: false
+  use_domain: true
+  use_auto_keywords: true
+  auto_top_k: 4
+  min_keyword_len: 3
+  exclude_keywords: []
+
+# ============================================================
+# Phase X 新增配置节（Phase 0 定义，Phase 1+ 强制使用）
+# ============================================================
+
+# --- 权重公式参数（单一真相源，所有硬编码常数必须迁移至此）---
+# 详见 SCHEMA.md "weight_formula" 章节
+weight_formula:
+  version: "ebinghaus-v2-x1"
+  decay_lambda: 0.05
+  activation_power: 0.3
+  short_term_cutoff_days: 3.0
+  short_term_time_ratio: 0.7
+  long_term_emotion_ratio: 0.7
+  freshness_half_life_hours: 36.0
+  resolved_penalty: 0.05
+  digested_penalty: 0.02
+  urgency_arousal_threshold: 0.7
+  urgency_multiplier: 1.5
+  pinned_score: 999.0
+  permanent_score: 999.0
+  feel_score: 50.0
+
+  # --- 维度评分权重（custom_scores 五维，非 tags）---
+  custom_tag_base: 0.0
+  custom_tag_weights:
+    interest: 3.0
+    inspiration: 2.5
+    openness: 2.0
+    certainty: 1.0
+    novelty: 1.5
+  domain_tag_bonus: 0.8          # domain 非空时的额外加成
+  source_type_weights:
+    human: 1.2
+    llm: 1.0
+    llm-reflect: 0.9
+    imported: 0.8
+    system: 0.7
+    legacy: 1.0
+
+# --- 衰减引擎增强参数 ---
+decay:
+  lambda: 0.05
+  threshold: 0.3
+  check_interval_hours: 24
+  emotion_weights:
+    base: 1.0
+    arousal_boost: 0.8
+  # Phase X 新增保护性参数
+  max_archive_per_cycle: 50
+  auto_resolve_days: 30
+  auto_resolve_importance_max: 4
+  # Phase 6: 域名专属衰减覆盖（news 作为外部知识衰减更快，避免长期堆积）
+  domain_overrides:
+    news:
+      lambda: 0.15   # 建议 0.10~0.20；高于默认 0.05，相同闲置天数下得分衰减更快
+  # Reverie v2: Adaptive Lambda (自适应遗忘率)
+  # effective_λ = base_λ × domain × engagement × richness
+  adaptive:
+    enabled: true
+    # Domain-based multipliers (lower = slower decay)
+    domain_multipliers:
+      news: 3.0          # Fast forget for external news
+      技术知识: 0.4       # Slow forget for technical knowledge
+      个人记忆: 1.0       # Normal decay
+      观点讨论: 0.8       # Slightly slow
+      未分类: 1.0         # Default
+    # Engagement frequency → decay multiplier mapping
+    engagement_range: [0.3, 1.5]   # [high engagement → slow, low engagement → fast]
+    engagement_window_days: 30
+    # Content richness thresholds (chars)
+    richness_threshold_short: 500
+    richness_threshold_long: 1500
+    richness_short_multiplier: 0.8  # Richer content → slower decay
+    richness_long_multiplier: 0.6
+  # ── Power-law blend (long-term) + exponential (short-term) ──
+  power_law:
+    enabled: true
+    alpha: 0.6
+    theta: 0.65
+  # Spaced-repetition stability boost per review
+  multi_exposure:
+    enabled: true
+    stability_gain: 0.15
+    max_interval_days: 60
+  # Three-state classification: strong / fuzzy / weak
+  three_state:
+    enabled: true
+    review_threshold_strong: 4
+    interval_threshold_strong: 7
+    strong_multiplier: 0.4
+    fuzzy_multiplier: 1.0
+    weak_multiplier: 2.5
+  # Domain-mode decay formulas (from Vestige)
+  domain_mode:
+    enabled: true
+    技术知识_decay: "power_law"
+    技术知识_theta: 1.341
+    个人记忆_decay: "time_weighted"
+    观点讨论_decay: "time_weighted"
+    news_decay: "exponential"
+    news_exp_base: 0.941
+    news_review_reclassify_threshold: 3
+    未分类_decay: "blended"
+
+# --- Chunk 处理参数（Phase X 核心新能力；Phase 2 扩展长记忆分层存储）---
+# 驱动 grow()、import_memory、embedding_engine 的智能分块
+# Phase 2 新增：hold/grow 长内容 (>max_chars) 自动按语义段落切分为 chunk 层级存储
+chunk:
+  enabled: true
+  max_chars: 1500                 # Phase 2: 超过此字符数的单条内容自动分层 chunk（优先 \n\n，其次句号/换行）
+  adjacent_window: 1              # Phase 2: breath(include_adjacent_chunks=true) 时拉取前后各 N 个同父 chunk
+  strategy: "semantic_paragraph"  # Phase 2 默认；兼容旧 llm_semantic | fixed_token | sentence
+  max_tokens_per_chunk: 800
+  overlap_tokens: 80
+  min_tokens_for_digest: 30
+  max_chunks_per_grow: 6
+  # embedding 文本截断长度（字符数）；发送给 embedding API 前截断长文本
+  embedding_chunk_tokens: 512
+  embedding_overlap: 64
+
+# ============================================================
+# Chunk 模式配置 (Chunk Mode / 记忆块模式)
+# ============================================================
+# 控制记忆注入时的 chunk 模式，影响 embedding 的输入文本。
+# mode: baseline | contextual | late_window
+#   - baseline:      直接使用原始 content 做 embedding（原行为）
+#   - contextual:    先收集上下文窗口，调用 contextualizer LLM 生成 context_blurb，
+#                    embedding_text = context_blurb + "\n" + content
+#   - late_window:   拼接前 N 轮对话作为窗口文本，
+#                    embedding_text = window_text + "\n" + content
+# provider: litellm（远程 API） | ollama_local（本地 qwen2:7b）
+chunking:
+  mode: "baseline"
+  contextual:
+    contextualizer_model: "deepseek-chat"
+    provider: "litellm"
+    context_window_turns: 15
+  late_window:
+    context_window_turns: 15
+
+# ============================================================
+# Phase 3: 对话上下文自动唤起 (topic auto-awakening)
+# ============================================================
+# server 在内存维护最近 N 轮对话片段滚动窗口（不写盘）。
+# 每隔 K 轮自动拼接 buffer 内容成 query，触发一次内部 breath 检索（后台、非阻塞、失败静默）。
+# 结果仅存 RAM，供 Claude 可选调用 context_peek() 读取并判断是否自然融入对话。
+# 所有操作不阻塞主流程；Claude 应仅在相关性高时自然引用，切勿强制。
+context_buffer:
+  window_size: 5      # 保留最近多少轮对话内容进入 buffer（默认5）
+  trigger_every: 3    # 每多少轮自动触发一次内部 breath（默认3）
+
+# ============================================================
+# Phase 4: 随机话题混合 / 向量漫游 (Vector Wander / Topic Mixer)
+# ============================================================
+# wander() MCP 工具核心参数。用于“灵感漫游”：从闲置但高兴趣的记忆中随机采样，
+# 按 interest 做 softmax 凸组合（可加高斯噪声扰动），合成一个单位向量，
+# 送 embedding 引擎做余弦检索（min_cosine 阈值过滤），找到语义相关的“切线”记忆。
+# 结果自动标注 [wander:seed_id1,seed_id2,...] 供 Claude 识别来源。
+#
+# 典型场景：对话卡壳、重复循环、需要跳出当前话题框架时调用（Claude 侧判断相关性后自然引用）。
+# 所有筛选条件均可配置；embedding 必须启用且有足够数据。
+wander:
+  min_interest: 0.3      # 仅 interest >= 此值的记忆可被选为漫游种子（0~1）
+  min_idle_days: 3       # last_active 距今超过此天数才算“闲置”（避免刚激活的重复漫游）
+  sample_size: 5         # 每次漫游随机抽取的种子记忆数量（越多越“混”但计算稍重）
+  noise_sigma: 0.01      # softmax 权重上叠加的高斯噪声标准差（>0 才有随机性；0 则纯兴趣加权）
+  min_cosine: 0.55       # 合成向量检索的相似度下限（低于此不返回；0.5~0.7 合理）
+
+# ============================================================
+# Phase 5: 睡眠模式（后台记忆整理 / Sleep Mode）
+# ============================================================
+# sleep() MCP 工具使用。纯向量操作（零 LLM 调用）。
+# 通过阈值近邻聚类把相似记忆自动分组，再找出“跨簇但高度相似”的意外关联，
+# 幂等追加到对应桶的 relations 字段（见 SCHEMA.md §2.5）。
+#
+# 建议在对话空档或用户明确要求时由 Claude 调用；dry_run=true 可先观察不写入。
+# 所有异常静默，永不阻塞主流程。
+sleep:
+  cluster_threshold: 0.75          # 同簇内两记忆的最低余弦相似度（阈值近邻聚类，无需预设 K）
+  cross_cluster_threshold: 0.70    # 跨簇“意外但相关”连接的最低相似度
+  min_cluster_size: 2              # 忽略过小的噪声簇（至少 2 个成员才算有效簇）
+  max_connections_per_run: 20      # 单次 sleep 最多写入的新关联数上限（安全保护）
+
+network:
+  similarity_threshold_offset: -0.05
+  min_similarity_floor: 0.55
+  max_neighbors_per_node: 5
+  use_embedding_layout: true
+  include_sleep_relations: true
+  relation_boost: 0.08
+
+# ============================================================
+# Phase 7: 检索优化 (Retrieval Optimization)
+# ============================================================
+# 混合评分：BM25（关键词精确/逆文档频率）+ 向量余弦 加权融合，替代原来两通道直接合并。
+# 同时加入“时间激活因子”：近期被触达（last_active 近）的记忆在同等相似度下排名更前。
+# 上下文感知：breath(query) 时可自动将 Phase 3 context_buffer 最近几轮内容低权重拼接到 query 末尾。
+#
+# bm25_weight (alpha): 0.3 推荐，偏向量语义可调低至 0.2，偏关键词精确可调高至 0.5。
+# recency_gamma: 0.1 默认，越大越“偏爱”刚激活过的记忆（0=关闭时间加成）。
+# context_weight: 控制追加 buffer 内容的“拉力”比例（0.3=较弱影响，主 query 仍占优）。
+# use_context_by_default: breath 检索默认是否启用上下文增强（Claude 可在单次调用时用 use_context=false 关闭）。
+retrieval:
+  bm25_weight: 0.3
+  recency_gamma: 0.1
+  context_weight: 0.3
+  use_context_by_default: true
+  # ── Vector-only mode: skip all text/fuzzy matching, pure cosine retrieval ──
+  # When true + embedding enabled, active_memory_query and hybrid paths bypass
+  # text_matches_query entirely. For pure vector retrieval baseline measurement.
+  vector_only: false
+  # ── Query expansion: LLM generates synonym queries to boost recall ──
+  # disabled by default (extra LLM cost); enable for fuzzy_0.3 Type A gap mitigation
+  query_expansion:
+    enabled: false
+    max_expansions: 3
+    model: ""        # empty = reuse dehydration model
+    base_url: ""     # empty = reuse dehydration base_url
+    temperature: 0.3
+  # ── LLM rerank: lightweight relevance re-ranking after breath TOP_K ──
+  # Each candidate is judged relevant/irrelevant; re-ranked by confidence
+  llm_rerank:
+    enabled: false
+    min_confidence: 0.6
+    max_items: 15
+    model: ""        # empty = reuse dehydration model
+    base_url: ""     # empty = reuse dehydration base_url
+    temperature: 0.1
+
+# ============================================================
+# Reverie v2: Spreading Activation (扩散激活)
+# ============================================================
+# Replaces score-sorting with graph-traversal surfacing.
+# Seed nodes from BM25+cosine retrieval spread activation along
+# sleep relations + embedding similarity edges via BFS.
+# 用图遍历浮现替代分数排序。BM25+cosine 检索得到的种子节点
+# 沿 sleep relations + embedding 相似度边做 BFS 扩散。
+spreading_activation:
+  enabled: true                 # Enable spreading activation
+  max_hops: 3                   # Max BFS hops from seed
+  decay_factor: 0.6             # Activation decay per hop
+  activation_weight: 0.3       # Weight of activation in merged score
+  min_activation: 0.05          # Minimum activation to include node
+  seed_count: 5                 # Number of top-scoring seeds
+  adaptive_decay: true          # v3: adjust decay per graph density
+  # Edge type weights for multi-edge graph propagation
+  edge_weights:
+    chain_next: 0.6             # prev/next card chain (undirected)
+    segment: 0.8                # same segment_group
+    source_shared: 0.6          # shared source_event_ids (start low, test first)
+    similarity: 0.7             # embedding cosine top-k
+
+# ============================================================
+# Dialogue chains + chain surfacing (v2/v3)
+# ============================================================
+chains:
+  enabled: true
+  extraction_sort: narrative
+  topic_fallback_tail_nodes: 4
+  surfacing:
+    # Extra keywords per topic ref slug (merged with topic index + label names)
+    topic_keywords: {}
+
+# --- Persona / conversation style ---
+# tone_anchor: global default tone injection for chat surfacing.
+# derive_from_import: when true, analyze imported dialogue and bind style to MemoryGroup.
+persona:
+  derive_from_import: true
+  # tone_anchor: "语气：简洁、自然…"  # optional; code has a built-in default
+
+# ============================================================
+# Memory surfacing (cards + chain excerpts)
+# ============================================================
+surfacing:
+  match_mode: fuzzy
+  query_patterns:
+    detail:
+      - 怎么
+      - 如何
+      - 哪一
+      - 哪句
+      - 具体
+      - 细节
+      - 原文
+      - 什么意思
+      - 解释一下
+      - 步骤
+    retrospective:
+      - 之前
+      - 还记得
+      - 有没有
+      - 提到过
+      - 聊过
+      - 回忆
+      - 追溯
+      - 那次
+      - 当时
+      - 回溯
+      - 有没有说过
+      - 你还记得
+    retrospective_followup:
+      - 之前
+      - 上次
+      - 那时
+    retrospective_verbs:
+      - 聊
+      - 说
+      - 提到
+    emotion_intent:
+      - i\s*love\s*u
+      - 表白
+      - 喜欢你
+      - 爱你
+      - 想念
+      - 好可爱
+      - 生气
+      - 难过
+      - 开心
+      - 感动
+    continuation:
+      - 嗯
+      - 好的
+      - 好
+      - ok
+      - 继续
+      - 然后呢
+      - 对了
+      - 还有
+      - 后来
+      - 接下来
+      - 是的
+      - 行
+      - 可以
+      - 明白
+      - 懂了
+    generic_greeting:
+      - 你好
+      - 嗨
+      - 哈喽
+      - hello
+      - hi
+      - 早上好
+      - 晚上好
+      - 在吗
