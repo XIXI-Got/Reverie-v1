@@ -9,7 +9,7 @@
 # 独立于 server.py；复用 BucketManager / IngestEngine 等组件。
 #
 # Startup:
-#   python api.py                 # default port 8080
+#   python api.py                 # default port 1314
 #   API_PORT=9000 python api.py
 #
 # All responses: { "success": bool, "data": ..., "error": str|null }
@@ -123,7 +123,7 @@ app = FastAPI(
 _cors_origins = os.environ.get(
     "REVERIE_CORS_ORIGINS",
     "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,"
-    "http://localhost:8080,https://localhost,capacitor://localhost",
+    "http://localhost:1314,https://localhost,capacitor://localhost",
 ).split(",")
 app.add_middleware(
     CORSMiddleware,
@@ -202,7 +202,7 @@ _mount_frontend_spa()
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("API_PORT", "8080"))
+    port = int(os.environ.get("API_PORT", "1314"))
     logger.info(f"Starting Ripple API on 0.0.0.0:{port}")
     uvicorn.run(
         "api:app",

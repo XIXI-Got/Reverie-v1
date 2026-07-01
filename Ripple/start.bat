@@ -48,11 +48,11 @@ if not exist "frontend\dist\index.html" (
 )
 
 :: ©¤©¤ Start API ©¤©¤
-echo [INFO] Starting Ripple API on http://localhost:8080 ...
+echo [INFO] Starting Ripple API on http://localhost:1314 ...
 echo [INFO] Press Ctrl+C to stop.
 echo.
 
-start "" http://localhost:8080
+start "" http://localhost:1314
 
 python api.py
 
