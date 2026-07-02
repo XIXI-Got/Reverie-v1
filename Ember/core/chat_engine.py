@@ -566,15 +566,19 @@ class ConversationStore:
             conv["seed_injected_index"] = 0
             scope_ids = resolve_group_ids_from_cards(card_store, conv["seeded_card_ids"])
 
-        if memory_group_ids:
+        explicit_no_group = False
+        if memory_group_ids is not None:
             explicit = [
                 normalize_group_id(str(g))
                 for g in memory_group_ids
                 if normalize_group_id(str(g))
             ]
-            scope_ids = explicit or scope_ids
+            if explicit:
+                scope_ids = explicit
+            else:
+                explicit_no_group = True  # explicitly [] = no group
 
-        if not scope_ids:
+        if not scope_ids and not explicit_no_group:
             from memory_group_store import ensure_default_live_group, MemoryGroupStore
 
             default_group = ensure_default_live_group(MemoryGroupStore())

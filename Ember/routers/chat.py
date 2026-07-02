@@ -43,9 +43,10 @@ async def create_conversation(payload: dict = Body(default={})):
         raw_group_ids = payload.get("memory_group_ids")
         if raw_group_ids is None and payload.get("memory_group_id"):
             raw_group_ids = [payload.get("memory_group_id")]
+        # None = not specified (auto-assign), [] = explicitly no group (blank)
         memory_group_ids = None
-        if raw_group_ids and isinstance(raw_group_ids, list):
-            memory_group_ids = [str(x).strip() for x in raw_group_ids if str(x).strip()]
+        if raw_group_ids is not None and isinstance(raw_group_ids, list):
+            memory_group_ids = [str(x).strip() for x in raw_group_ids if str(x).strip()] or []
 
         if raw_segments and isinstance(raw_segments, list):
             segment_groups = [str(x).strip() for x in raw_segments if str(x).strip()]
