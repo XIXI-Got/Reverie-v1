@@ -773,19 +773,16 @@ def _is_narrative_kind(m: dict) -> bool:
 def _mg_in_scope(match: dict, scope_ids: set[str]) -> bool:
     """Check if a surfacing match belongs to any group in the conversation scope."""
     if not scope_ids:
-        return True  # no scope = allow all
-    # Collect all memory_group_id fields from the match
+        return True
+    # Strict: only allow if the match explicitly belongs to one of the scope groups
     meta = match.get("metadata") or {}
     mg_fields = [
         str(meta.get("memory_group_id") or ""),
-        str(meta.get("group_id") or ""),
         str(match.get("memory_group_id") or ""),
-        str((match.get("card_meta") or {}).get("memory_group_id") or ""),
-        str((match.get("chain_meta") or {}).get("memory_group_id") or ""),
     ]
     has_mg = any(f for f in mg_fields)
     if not has_mg:
-        return True  # legacy bucket without group — let through
+        return False  # unowned memory → block in scoped conversation
     return any(f in scope_ids for f in mg_fields if f)
 
 
@@ -1120,23 +1117,20 @@ class ChatEngine:
                 matches = archived
             # ── Memory scope filter: enforce conversation group isolation ──
             scope_ids: set[str] = set()
-            explicit_empty_scope = False
+            has_scope = False
             if conv:
                 scope = conv.get("memory_scope")
                 if scope is not None:
+                    has_scope = True
                     scope_ids = set(
                         str(x) for x in (scope.get("group_ids") or []) if str(x).strip()
                     )
-                    explicit_empty_scope = (scope.get("group_ids") == [] and not scope_ids)
-            # explicit_empty_scope (blank conv) → block all memories
-            # scope_ids present → filter by group (legacy unowned buckets pass through)
-            if explicit_empty_scope:
-                matches = []
-            elif scope_ids:
+            if has_scope:
+                # Strict: empty scope = no memories. Non-empty scope = only matching groups.
                 matches = [
                     m for m in matches
-                    if _mg_in_scope(m, scope_ids)
-                ]
+                    if scope_ids and _mg_in_scope(m, scope_ids)
+                ] if scope_ids else []
             policy = (surf_config.get("surfacing_session") or {}).get("_surface_policy") or {}
             meta["show_popup"] = bool(policy.get("show_popup", True))
             meta["new_surface_state"] = policy.get("new_state")

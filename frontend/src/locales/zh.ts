@@ -117,7 +117,7 @@ export const zh = {
     sendCancelled: '已取消发送',
     newConversation: '新建对话',
     openTools: '打开工具栏',
-    brandNew: '完全全新',
+    brandNew: '绑定本地组',
     blankNew: '空白对话',
     importNew: '导入记忆新建',
     conversationList: '对话列表',
