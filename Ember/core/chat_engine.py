@@ -778,6 +778,8 @@ class ChatEngine:
         dehydrator,
         memory_service: "MemoryService | None" = None,
         embedding_engine=None,
+        impression_store=None,       # v3: for emotional tracking
+        cognitive_store=None,        # v3: for saving perception events
     ):
         self.config = config
         self.store = store
@@ -786,6 +788,8 @@ class ChatEngine:
         self.dehydrator = dehydrator
         self.memory_service = memory_service
         self.embedding_engine = embedding_engine
+        self.impression_store = impression_store
+        self.cognitive_store = cognitive_store
         dehy = config.get("dehydration", {})
         self.api_key = resolve_api_key(config)
         self.model = dehy.get("model", "deepseek-chat")
@@ -1281,6 +1285,90 @@ class ChatEngine:
 
         messages, _ = _collapse_duplicate_user_messages(messages)
         return messages
+
+    # ── v3: Real-time Emotional Perception ──────────────────────
+
+    async def _perceive(self, user_text: str, conv: dict | None = None) -> dict:
+        """轻量 LLM 感知用户情绪。返回 PerceptionOutput-compatible dict。"""
+        if not self.available or len(user_text) < 4:
+            return {}
+        prompt = (
+            "分析用户的情绪状态。只输出 JSON：\n"
+            '{"emotional_state":{"valence":-1~1,"arousal":0~1,"dominance":-1~1,"certainty":0~1,"social_orientation":"self|other|object|none"},"intent":"question|request|statement|emotional_expression|other","urgency":0~1,"implicit_needs":["need1","need2"]}\n\n'
+            f"用户消息：{user_text[:600]}"
+        )
+        try:
+            resp = await self.client.chat.completions.create(
+                model=self.model,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=150,
+                temperature=0.1,
+            )
+            if resp.choices:
+                import json as _json
+                return _json.loads(resp.choices[0].message.content or "{}")
+        except Exception as e:
+            logger.debug(f"_perceive failed: {e}")
+        return {}
+
+    async def _track_emotion(self, perception: dict, conv_id: str, user_id: str = "default") -> None:
+        """存储情绪事件并更新用户画像。"""
+        if not perception or not self.cognitive_store:
+            return
+        try:
+            from ember_types import EmotionalState, EventLogEntry
+            es = EmotionalState(
+                valence=float(perception.get("emotional_state", {}).get("valence", 0)),
+                arousal=float(perception.get("emotional_state", {}).get("arousal", 0.5)),
+                dominance=float(perception.get("emotional_state", {}).get("dominance", 0)),
+                certainty=float(perception.get("emotional_state", {}).get("certainty", 0.5)),
+                social_orientation=perception.get("emotional_state", {}).get("social_orientation", "none"),
+            )
+            # Save event
+            entry = EventLogEntry(
+                user_id=user_id,
+                message=f"perception:{conv_id}",
+                reply=str(perception),
+                category="personal",
+                importance=0.3,
+            )
+            await self.cognitive_store.save_event(entry)
+            # Update impression with running emotional average
+            if self.impression_store:
+                imp = await self.impression_store.get_impression(user_id)
+                if imp:
+                    current_cs = dict(imp.confidence_scores or {})
+                    n = int(current_cs.get("emotion_count", 0))
+                    for key in ("valence_avg", "arousal_avg"):
+                        old = float(current_cs.get(key, 0))
+                        new_val = es.valence if key == "valence_avg" else es.arousal
+                        current_cs[key] = round((old * n + new_val) / (n + 1), 3)
+                    current_cs["emotion_count"] = n + 1
+                    imp.confidence_scores = current_cs
+                    await self.impression_store.save_impression(imp)
+        except Exception as e:
+            logger.debug(f"_track_emotion failed: {e}")
+
+    async def _emotion_adjusted_params(self, query: str, conv_id: str, base_params: dict) -> dict:
+        """根据用户情绪状态调整 retrieval / response 参数。"""
+        try:
+            import json
+            # Quick perception call
+            perception = await self._perceive(query)
+            if perception:
+                emotional = perception.get("emotional_state", {})
+                valence = float(emotional.get("valence", 0))
+                arousal = float(emotional.get("arousal", 0.5))
+                # Adjust distant card count based on emotional state
+                if valence < -0.3:
+                    base_params.setdefault("max_distant_cards", 1)  # fewer when upset
+                elif arousal > 0.7:
+                    base_params.setdefault("max_distant_cards", 5)  # more when excited
+                # Track for long-term learning
+                await self._track_emotion(perception, conv_id)
+        except Exception:
+            pass
+        return base_params
 
     async def _run_tool_loop(
         self,

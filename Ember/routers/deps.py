@@ -211,6 +211,8 @@ memory_service = MemoryService(
 chat_engine = ChatEngine(
     config, conversation_store, bucket_mgr, decay_engine, dehydrator, memory_service,
     embedding_engine=embedding_engine,
+    impression_store=ember_store.impressions,
+    cognitive_store=ember_store,
 )
 
 
