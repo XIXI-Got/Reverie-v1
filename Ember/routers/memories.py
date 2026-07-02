@@ -12,6 +12,7 @@ from routers.deps import (
     dedup_engine,
     embedding_engine,
     subjective_time,
+    ember_store,
     _ok,
     _err,
 )
@@ -474,3 +475,33 @@ async def recall(limit: int = Query(8, ge=1, le=30)):
     except Exception as e:
         logger.exception("recall failed")
         return _err(f"recall error: {e}", 500)
+
+
+@router.get("/api/cards/search")
+async def search_cards(q: str = Query("", description="Search query")):
+    """Search cognitive_store summaries (Ember card pipeline)."""
+    try:
+        if not ember_store:
+            return _ok({"results": [], "source": "legacy"})
+        results = await ember_store.search_summaries(
+            user_id="",  # search all users
+            query=q,
+            limit=20,
+        )
+        cards = []
+        for sr in results:
+            entry = sr.entry
+            cards.append({
+                "id": getattr(entry, "id", ""),
+                "title": getattr(entry, "title", ""),
+                "summary": getattr(entry, "summary", "") or getattr(entry, "excerpt", ""),
+                "category": getattr(entry, "category", "personal"),
+                "keywords": getattr(entry, "keywords", []),
+                "timestamp": str(getattr(entry, "timestamp", "")),
+                "score": round(float(sr.score), 4),
+                "source": sr.source,
+            })
+        return _ok({"results": cards, "count": len(cards), "source": "ember"})
+    except Exception as e:
+        logger.exception("search_cards failed")
+        return _err(f"search cards error: {e}", 500)

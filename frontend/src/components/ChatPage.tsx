@@ -390,8 +390,10 @@ export function ChatPage({
   async function createConversationWithScope() {
     const explicitId =
       draftGroupId && draftGroupId !== defaultLiveGroupId ? draftGroupId : null
+    // If explicitly set to null, create with empty array (no group binding)
+    const groupIds = draftGroupId === null ? [] : (explicitId ? [explicitId] : undefined)
     return api.createConversation(
-      explicitId ? { memoryGroupIds: [explicitId] } : {},
+      groupIds !== undefined ? { memoryGroupIds: groupIds } : {},
     )
   }
 
@@ -409,6 +411,11 @@ export function ChatPage({
 
   function handleNewChatFresh() {
     handleNewChat(defaultLiveGroupId)
+    setNewMenuOpen(false)
+  }
+
+  function handleNewChatBlank() {
+    handleNewChat(null)
     setNewMenuOpen(false)
   }
 
@@ -817,6 +824,9 @@ function IconImport() {
               <div className="chat-more-menu chat-new-menu" role="menu">
                 <button type="button" role="menuitem" onClick={handleNewChatFresh}>
                   {t('chat.brandNew')}
+                </button>
+                <button type="button" role="menuitem" onClick={handleNewChatBlank}>
+                  {t('chat.blankNew')}
                 </button>
                 <button type="button" role="menuitem" onClick={handleNewChatWithImport}>
                   {t('chat.importNew')}
