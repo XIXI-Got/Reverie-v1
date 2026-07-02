@@ -246,3 +246,43 @@ async def spread_wander(payload: dict = Body(default={})):
     except Exception as e:
         logger.exception("spread/wander failed")
         return _err(f"spread/wander error: {e}", 500)
+
+
+@router.post("/api/live-slice")
+async def force_live_slice(payload: dict = Body(default={})):
+    """Manually force-slice live_chain into cards for a conversation."""
+    try:
+        conv_id = str(payload.get("conv_id") or "").strip()
+        if not conv_id:
+            return _err("conv_id is required", 422)
+        from live_chain import chain_id_for_conv
+        from live_card_bridge import LiveCardBridge
+        from chain_store import ChainStore
+
+        chain_id = chain_id_for_conv(conv_id)
+        chain_store = ChainStore(config)
+        chain = chain_store.get(chain_id)
+        if not chain:
+            return _err("no live chain found for this conversation", 404)
+
+        nodes = chain.get("nodes") or []
+        if len(nodes) < 2:
+            return _err("need at least 2 turns to slice", 422)
+
+        bridge = LiveCardBridge(config)
+        # Clear bridge state for this conv to force fresh slice
+        bridge._state.pop(conv_id, None)
+
+        body = chain_store.format_nodes_list(chain_id, nodes, max_chars=4000)
+        cid = await bridge.check_and_slice(
+            conv_id, chain_id,
+            turn_text=body,
+            turn_index=len(nodes),
+            memory_group_id=str(payload.get("memory_group_id", "")),
+        )
+        if cid:
+            return _ok({"card_id": cid, "nodes_sliced": len(nodes)})
+        return _ok({"card_id": None, "message": "no boundary detected yet — chat more first"})
+    except Exception as e:
+        logger.exception("force_live_slice failed")
+        return _err(f"live-slice error: {e}", 500)
