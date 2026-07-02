@@ -1346,6 +1346,9 @@ class ChatEngine:
                     current_cs["emotion_count"] = n + 1
                     imp.confidence_scores = current_cs
                     await self.impression_store.save_impression(imp)
+                    # ── Vectorize emotional state for similarity search ──
+                    if self.cognitive_store:
+                        await self.cognitive_store.store_emotion(conv_id, es)
         except Exception as e:
             logger.debug(f"_track_emotion failed: {e}")
 
