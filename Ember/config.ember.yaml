@@ -372,10 +372,37 @@ persona:
   # tone_anchor: "语气：简洁、自然…"  # optional; code has a built-in default
 
 # ============================================================
-# Memory surfacing (cards + chain excerpts)
+# Memory surfacing (cards + chain excerpts) — v2 distant mode
 # ============================================================
+# 浮现策略：
+#   - 关键词触发（含回溯意图）：立即检索相关记忆，作为"远场"注入
+#   - 普通闲聊：每 N 条消息检索一次（频率 throttle）
+#   - 上下文已有的记忆不重复浮现
+#   - 远场记忆标注为【相关记忆】而非【浮现记忆】，LLM 选择性地自然引用
 surfacing:
   match_mode: fuzzy
+  # ── Frequency throttle ──
+  auto_surface_on_message: false       # 默认不每条消息浮现
+  keyword_surface_enabled: true        # 关键词消息始终触发检索
+  surface_frequency: 3                 # 普通消息每3条查一次
+  min_query_chars: 6                   # 短消息跳过（关键词消息除外）
+
+  # ── Distant mode（远场）──
+  distant_mode_enabled: true
+  distant_header: "【相关记忆】"         # 区别于【浮现记忆】
+  max_distant_cards: 3
+  distant_min_score: 0.55              # 远场分数要求低于主动浮现
+
+  # ── Context-aware dedup ──
+  skip_if_in_context_turns: 3          # 最近 N 轮已出现的卡片不重复
+  context_turns: 3                     # 保留最近 N 轮作为上下文
+  context_max_chars: 2000              # 上下文窗口最大字符数
+
+  # ── Per-hit caps ──
+  max_per_message: 2
+  min_retrieval_score: 0.65            # 远场卡片的最低检索分
+
+  # ── Legacy: query patterns (for intent classification) ──
   query_patterns:
     detail:
       - 怎么

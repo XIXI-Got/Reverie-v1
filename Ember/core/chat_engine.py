@@ -46,7 +46,8 @@ SYSTEM_BASE = (
     "你可以使用 breath（吹亮记忆余烬）、hold（将一条记忆收入余烬）、grow（整理长内容）、"
     "trace（修正/沉底/删除记忆）。"
     "原则：闲聊不必存；已记过的不要重复存；删除仅用于高度重复、明显错误或用户明确要求。"
-    "对话历史中可能出现【浮现记忆】/【当前会话】/【记忆续写】/【种子上下文】段（插在较早上下文与最近一两轮之间）。"
+    "对话历史中可能出现【浮现记忆】/【相关记忆】/【当前会话】/【记忆续写】/【种子上下文】段（插在较早上下文与最近一两轮之间）。"
+    "【相关记忆】是关键词触发的远场回忆——可能相关、可能无关；仅当与当前话题有自然联系时才引用，否则忽略。"
     "连续多段记忆片段（种子上下文）代表与用户的既有对话背景；直接从中建立连接，无需说明来源。"
     "若用户已翻页或展开新话题，以本条及【当前会话】为准，用通识自然聊，勿主动扯入未点名的旧剧情。"
     "话题切换后维持对话中已建立的语气与亲近感，不必重置为陌生人起点。"
@@ -167,7 +168,33 @@ def _auto_surface_enabled(config: dict, conv: dict | None) -> bool:
         if "auto_surface" in cs:
             return bool(cs["auto_surface"])
     surf = _surfacing_cfg(config)
-    return bool(surf.get("auto_surface_on_message", True))
+    return bool(surf.get("auto_surface_on_message", False))
+
+
+# ── Message-level throttle ────────────────────────────────────
+_surface_counter: dict[str, int] = {}
+
+
+def _surface_throttled(config: dict, conv_id: str, query: str) -> bool:
+    """Return True if surfacing should fire on this message."""
+    surf = _surfacing_cfg(config)
+    freq = max(1, int(surf.get("surface_frequency", 3)))
+
+    # Keyword messages always fire
+    if surf.get("keyword_surface_enabled", True):
+        kw_patterns = surf.get("query_patterns", {})
+        retrospective = kw_patterns.get("retrospective", [])
+        retrospective_v = kw_patterns.get("retrospective_verbs", [])
+        all_kw = set(retrospective + retrospective_v)
+        q = query.lower()
+        if any(kw in q for kw in all_kw):
+            _surface_counter[conv_id] = 0
+            return True
+
+    # Normal messages: every N
+    count = _surface_counter.get(conv_id, 0) + 1
+    _surface_counter[conv_id] = count
+    return count % freq == 0
 
 
 def _build_surfacing_ref(m: dict) -> dict:
@@ -723,6 +750,22 @@ class ConversationStore:
             return
 
 
+def _is_retrospective_q(surf: dict, query: str) -> bool:
+    """Check if query contains retrospective intent keywords (always triggers surfacing)."""
+    kw_patterns = surf.get("query_patterns", {})
+    retrospective = kw_patterns.get("retrospective", [])
+    retrospective_v = kw_patterns.get("retrospective_verbs", [])
+    q = query.lower()
+    return any(kw in q for kw in retrospective) or any(kw in q for kw in retrospective_v)
+
+
+def _is_narrative_kind(m: dict) -> bool:
+    """True if this match is a narrative resume / live tail / persisted — bypass distant limits."""
+    return m.get("surface_mode") in (
+        "narrative_resume", "live_tail", "live_resume", "persisted", "group", "timeline_tail",
+    )
+
+
 class ChatEngine:
     """LLM chat with memory retrieval + optional local memory tools."""
 
@@ -857,8 +900,31 @@ class ChatEngine:
         if not _auto_surface_enabled(self.config, conv):
             return "", [], meta
 
+        conv_id = str((conv or {}).get("id") or "")
         surf = _surfacing_cfg(self.config)
         min_chars = max(1, int(surf.get("min_query_chars", 6)))
+
+        # ── Frequency throttle: keyword always, normal every N ──
+        if not _surface_throttled(self.config, conv_id, q):
+            if len(q) >= min_chars and not _is_retrospective_q(surf, q):
+                return "", [], meta
+        # ── Context dedup: skip cards already in recent turns ──
+        ctx_turns = max(1, int(surf.get("skip_if_in_context_turns", 3)))
+        recent_card_ids: set[str] = set()
+        if conv:
+            messages = conv.get("messages") or []
+            for m in messages[-ctx_turns:]:
+                refs_in_msg = m.get("memory_refs") or []
+                for ref in refs_in_msg:
+                    cid = ref.get("card_id") or ref.get("id") or ""
+                    if cid:
+                        recent_card_ids.add(cid)
+
+        # ── Distant mode flag ──
+        distant_mode = bool(surf.get("distant_mode_enabled", True))
+        distant_header = str(surf.get("distant_header", "【相关记忆】"))
+        distant_max = max(1, int(surf.get("max_distant_cards", 3)))
+        distant_min_score = float(surf.get("distant_min_score", 0.55))
         continuity = _active_continuity(conv, self.config)
         if continuity and conv:
             from chain_surfacing import ChainSurfacing, is_continuation_query
@@ -1048,6 +1114,16 @@ class ChatEngine:
                     floor = 0.0
                 if score < floor and m.get("surface_mode") != "timeline_tail":
                     continue
+                # ── Context dedup: skip cards already in recent conversation ──
+                cid = m.get("card_id") or m.get("id") or ""
+                if cid and cid in recent_card_ids:
+                    continue
+                # ── Distant mode: lower score floor, capped by max_distant_cards ──
+                if distant_mode and not _is_narrative_kind(m):
+                    if score < distant_min_score:
+                        continue
+                    if len(lines) >= distant_max:
+                        continue
                 extraction = m.get("extraction_sort")
                 lines.append(_format_surfacing_line(m))
                 el = (m.get("emotion_line") or "").strip()
@@ -1142,13 +1218,15 @@ class ChatEngine:
             extra_emotion = ""
             if emotion_bits:
                 extra_emotion = "\n【情感线索】\n" + "\n".join(f"- {e}" for e in emotion_bits) + "\n"
-            header = "【浮现记忆】\n"
+            header = distant_header + "\n" if distant_mode else "【浮现记忆】\n"
             if topic_mode == "fresh_page":
                 header = "【会话上下文】\n"
             elif injection_kind == "narrative_resume":
                 header = "【记忆续写】\n"
             elif injection_kind in ("live_tail", "live_resume"):
                 header = "【当前会话】\n"
+            elif not distant_mode:
+                header = "【浮现记忆】\n"
 
             ctx = header + chain_note + "\n".join(lines) + extra_emotion
             meta["matches"] = matches
