@@ -62,7 +62,7 @@ class DecayManager:
         await mgr.run_cycle()      # 手动触发一轮衰减周期
     """
 
-    def __init__(self, config: dict, summary_store=None, subjective_time=None):
+    def __init__(self, config: dict, summary_store=None, subjective_time=None, impression_store=None):
         decay_cfg = config.get("decay", {})
 
         # personal — Ebbinghaus
@@ -82,6 +82,52 @@ class DecayManager:
         self.opinion_half_life = float(
             op_cfg.get("half_life_days", DEFAULT_HALF_LIFE_PARAMS["opinion"])
         )
+
+        # ── domain_mode: per-category decay formula override ──
+        dm = decay_cfg.get("domain_mode", {}) or {}
+        self.domain_mode_enabled = bool(dm.get("enabled", True))
+        self.domain_formulas: dict[str, str] = {}
+        self.domain_params: dict[str, dict] = {}
+        for k, v in dm.items():
+            if k == "enabled":
+                continue
+            if k.endswith("_decay"):
+                cat = k.replace("_decay", "")
+                self.domain_formulas[cat] = str(v)
+            elif k.endswith("_theta"):
+                cat = k.replace("_theta", "")
+                self.domain_params.setdefault(cat, {})["theta"] = float(v)
+            elif k.endswith("_base"):
+                cat = k.replace("_exp_base", "")
+                self.domain_params.setdefault(cat, {})["exp_base"] = float(v)
+            elif k.endswith("_threshold"):
+                cat = k.replace("_review_reclassify_threshold", "")
+                self.domain_params.setdefault(cat, {})["reclassify_threshold"] = int(v)
+
+        # ── power_law blend ──
+        pl = decay_cfg.get("power_law", {}) or {}
+        self.pl_enabled = bool(pl.get("enabled", False))
+        self.pl_alpha = float(pl.get("alpha", 0.6))
+        self.pl_theta = float(pl.get("theta", 0.65))
+
+        # ── three_state ──
+        ts = decay_cfg.get("three_state", {}) or {}
+        self.ts_enabled = bool(ts.get("enabled", False))
+        self.ts_review_threshold_strong = int(ts.get("review_threshold_strong", 4))
+        self.ts_interval_threshold_strong = int(ts.get("interval_threshold_strong", 7))
+        self.ts_strong_mult = float(ts.get("strong_multiplier", 0.4))
+        self.ts_fuzzy_mult = float(ts.get("fuzzy_multiplier", 1.0))
+        self.ts_weak_mult = float(ts.get("weak_multiplier", 2.5))
+
+        # ── multi_exposure / SRS ──
+        me = decay_cfg.get("multi_exposure", {}) or {}
+        self.me_enabled = bool(me.get("enabled", False))
+        self.me_stability_gain = float(me.get("stability_gain", 0.15))
+        self.me_max_interval = float(me.get("max_interval_days", 60))
+
+        # ── ImpressionStore for user-personalized decay ──
+        self.impression_store = impression_store
+        self._user_decay_cache: dict[str, dict] = {}
 
         # 全局
         self.check_interval_hours = float(decay_cfg.get("check_interval_hours", 24))
@@ -170,19 +216,130 @@ class DecayManager:
         technical → 半衰期 60 天
         opinion   → 半衰期 15 天
         project   → 1.0（不衰减）
+
+        If domain_mode is enabled, overrides category-level formula selection.
+        power_law blend, three_state classification, and multi_exposure SRS
+        are applied as post-processing steps when enabled.
         """
         category: EventCategory = card.category
 
+        # ── Domain_mode override: pick formula by domain/category ──
+        if self.domain_mode_enabled and self.domain_formulas:
+            formula = self.domain_formulas.get(category, "")
+            if formula:
+                return self._score_by_domain(card, category)
+
+        # ── Fallback: default formula per category ──
         if category == "project":
-            return 1.0
+            raw = 1.0
         elif category == "personal":
-            return self._ebbinghaus_score(card)
+            raw = self._ebbinghaus_score(card)
         elif category == "technical":
-            return self._half_life_score(card, self.technical_half_life)
+            raw = self._half_life_score(card, self.technical_half_life)
         elif category == "opinion":
-            return self._half_life_score(card, self.opinion_half_life)
+            raw = self._half_life_score(card, self.opinion_half_life)
+        else:
+            raw = self._ebbinghaus_score(card)
+
+        # ── Power-law blend (post-processing) ──
+        if self.pl_enabled:
+            ebbinghaus = self._ebbinghaus_score(card)
+            days = self._days_since(card)
+            pl_score = max(0.0, 1.0 - self.pl_alpha * (days ** self.pl_theta))
+            raw = self.pl_alpha * raw + (1 - self.pl_alpha) * pl_score
+
+        # ── Three-state classification (post-processing multiplier) ──
+        if self.ts_enabled:
+            raw = self._apply_three_state(card, raw)
+
+        # ── Multi_exposure / SRS stability boost ──
+        if self.me_enabled:
+            raw = self._apply_srs_boost(card, raw)
+
+        # ── User-personalized decay adjustment from ImpressionStore ──
+        if self.impression_store and card.user_id:
+            raw = self._apply_user_decay_prefs(card.user_id, category, raw)
+
+        return round(max(0.0, raw), 4)
+
+    # ── Domain mode: per-category formula dispatch ─────────────
+
+    def _score_by_domain(self, card: SummaryCard, category: str) -> float:
+        """Route decay calculation through domain_mode formula config."""
+        formula = self.domain_formulas.get(category, "")
+        if formula == "power_law":
+            days = self._days_since(card)
+            theta = self.domain_params.get(category, {}).get("theta", 1.341)
+            return round(max(0.0, card.importance * (1.0 + days) ** (-theta)), 4)
+        elif formula == "time_weighted":
+            return self._ebbinghaus_score(card)
+        elif formula == "exponential":
+            base = self.domain_params.get(category, {}).get("exp_base", 0.941)
+            days = self._days_since(card)
+            return round(max(0.0, card.importance * (base ** days)), 4)
+        elif formula == "blended":
+            ebb = self._ebbinghaus_score(card)
+            days = self._days_since(card)
+            exp = max(0.0, card.importance * (0.941 ** days))
+            return round((ebb + exp) / 2, 4)
         else:
             return self._ebbinghaus_score(card)  # fallback
+
+    # ── Three-state multiplier ─────────────────────────────────
+
+    def _apply_three_state(self, card: SummaryCard, score: float) -> float:
+        """Three-state classification: strong/fuzzy/weak memory multiplier."""
+        days = self._days_since(card)
+        # Use card's custom_scores.review_count as proxy for review frequency
+        review_count = int((card.custom_scores or {}).get("review_count", 0))
+        interval_days = days
+
+        if review_count >= self.ts_review_threshold_strong and interval_days <= self.ts_interval_threshold_strong:
+            mult = self.ts_strong_mult  # 0.4 — well-reviewed, recent → slow decay
+        elif review_count >= 1:
+            mult = self.ts_fuzzy_mult  # 1.0 — some review, normal
+        else:
+            mult = self.ts_weak_mult  # 2.5 — never reviewed → fast forget
+
+        return score * mult
+
+    # ── SRS stability boost ────────────────────────────────────
+
+    def _apply_srs_boost(self, card: SummaryCard, score: float) -> float:
+        """Spaced-repetition stability gain."""
+        review_count = int((card.custom_scores or {}).get("review_count", 0))
+        if review_count <= 0:
+            return score
+        stability = min(1.0, review_count * self.me_stability_gain)
+        interval_penalty = max(0.0, 1.0 - self._days_since(card) / self.me_max_interval)
+        return score * (1.0 + stability * interval_penalty * 0.5)
+
+    # ── User-personalized decay preferences ────────────────────
+
+    async def _load_user_decay_prefs(self, user_id: str) -> dict:
+        """Lazy-load user decay preferences from ImpressionStore."""
+        if user_id in self._user_decay_cache:
+            return self._user_decay_cache[user_id]
+        if not self.impression_store:
+            return {}
+        try:
+            impression = await self.impression_store.get_impression(user_id)
+            if impression and impression.confidence_scores:
+                prefs = impression.confidence_scores.get("decay_preferences", {})
+                self._user_decay_cache[user_id] = prefs or {}
+                return prefs or {}
+        except Exception:
+            pass
+        return {}
+
+    def _apply_user_decay_prefs(self, user_id: str, category: str, score: float) -> float:
+        """Apply per-user decay rate preferences (sync wrapper)."""
+        prefs = self._user_decay_cache.get(user_id, {})
+        if not prefs:
+            return score
+        cat_key = f"{category}_decay_rate"
+        user_rate = float(prefs.get(cat_key, 1.0))
+        return score * user_rate
 
     # ── 衰减周期 ─────────────────────────────────────────────
 
