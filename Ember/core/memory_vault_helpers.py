@@ -122,7 +122,7 @@ def _ordered_group_chains(
         if not cid_s or cid_s in seen:
             continue
         chain = chain_store.get(cid_s)
-        if not chain or cid_s.startswith("live_"):
+        if not chain:
             continue
         if filter_gid and _chain_group_id(chain) != filter_gid:
             continue
