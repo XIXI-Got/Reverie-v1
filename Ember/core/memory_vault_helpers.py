@@ -137,9 +137,14 @@ def _ordered_group_chains(
     fallback: list[dict] = []
     for chain in chain_store.list_all():
         cid = str(chain.get("id") or "")
-        if not cid or cid.startswith("live_"):
+        if not cid:
             continue
-        if _chain_group_id(chain) != gid:
+        # Live chains: only include if their memory_group_id matches
+        if cid.startswith("live_"):
+            live_mg = chain.get("memory_group_id") or ""
+            if normalize_group_id(live_mg) != gid:
+                continue
+        elif _chain_group_id(chain) != gid:
             continue
         fallback.append(chain)
     fallback.sort(key=lambda c: c.get("updated") or c.get("created") or "", reverse=True)
