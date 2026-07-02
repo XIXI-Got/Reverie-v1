@@ -484,10 +484,12 @@ class ConversationStore:
 
     @staticmethod
     def _scope_summary_fields(c: dict) -> dict:
-        scope = c.get("memory_scope") or {}
+        scope = c.get("memory_scope")
+        if scope is None:
+            return {}  # legacy — frontend defaults to "本地对话组"
         gids = list(scope.get("group_ids") or [])
         if not gids:
-            return {}
+            return {"memory_group_id": None}  # explicit blank — frontend shows "未绑定"
         return {"memory_group_id": gids[0]}
 
     async def search(self, query: str, limit: int = 30) -> list[dict]:

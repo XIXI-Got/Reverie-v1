@@ -325,8 +325,10 @@ export function ChatPage({
   }, [activeId, loadConversation])
 
   const seedPhaseActive = isSeedPhaseActive(convMeta)
-  const effectiveGroupId =
-    convMeta?.memory_scope?.group_ids?.[0] ?? draftGroupId ?? defaultLiveGroupId
+  const hasExplicitScope = convMeta?.memory_scope !== undefined
+  const effectiveGroupId = hasExplicitScope
+    ? convMeta?.memory_scope?.group_ids?.[0] ?? null  // explicit [] → null
+    : (draftGroupId ?? defaultLiveGroupId)              // legacy → default
   const scopeLocked = messages.length > 0
   const usingDefaultGroup = Boolean(
     effectiveGroupId && defaultLiveGroupId && effectiveGroupId === defaultLiveGroupId,
