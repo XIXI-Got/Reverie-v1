@@ -1,14 +1,22 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
+const rootDir = path.dirname(fileURLToPath(import.meta.url))
+
 // https://vite.dev/config/
 export default defineConfig({
+  root: rootDir,
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      input: path.resolve(rootDir, 'index.html'),
+    },
+  },
   server: {
     port: 5173,
     proxy: {
-      // Scheme B: Proxy to api.py (new standard REST API on port 1314)
-      // All /api/* now expect { success, data, error } wrapper
       '/api': {
         target: 'http://localhost:1314',
         changeOrigin: true,
@@ -17,12 +25,10 @@ export default defineConfig({
         target: 'http://localhost:1314',
         changeOrigin: true,
       },
-      // Auth on api.py (same port as REST API)
       '/api/auth': {
         target: 'http://localhost:1314',
         changeOrigin: true,
       },
-      // Legacy server.py routes (hooks, dashboard HTML)
       '/auth': {
         target: 'http://localhost:8000',
         changeOrigin: true,

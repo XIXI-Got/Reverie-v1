@@ -30,6 +30,12 @@ log_level: "INFO"
 # 存新记忆时，如果与已有桶的相似度超过此值（0-100），则合并而非新建
 merge_threshold: 75
 
+# --- Memory write semantics / 记忆写入语义 ---
+# merge_at_write: true  → search similar buckets and merge at hold time (MCP default)
+# merge_at_write: false → always create new bucket; dedup engine cleans up later
+memory:
+  merge_at_write: true
+
 # --- Dehydration API / 脱水压缩 API 配置 ---
 # Phase 2: dehydration is now optional bypass controlled by dehydrator.enabled (default false).
 # When false, hold/grow/breath skip all LLM calls for analyze/digest/dehydrate/merge (safe defaults used).

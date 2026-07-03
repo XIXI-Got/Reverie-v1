@@ -1,7 +1,7 @@
 # ============================================================
 # Module: Memory Service (memory_service.py)
 # Shared memory tool implementations for web chat (mirrors MCP semantics).
-# Write path skips merge-at-write; dedup engine handles near-duplicates later.
+# hold_with_merge() unifies merge-at-write vs create+dedup across MCP and REST.
 # ============================================================
 
 from __future__ import annotations
@@ -120,6 +120,125 @@ class MemoryService:
         self.subjective_time = subjective_time
         self.dedup_engine = dedup_engine
 
+    def _merge_at_write_enabled(self) -> bool:
+        mem = self.config.get("memory", {}) or {}
+        return bool(mem.get("merge_at_write", True))
+
+    async def hold_with_merge(
+        self,
+        content: str,
+        tags: list,
+        importance: int,
+        domain: list,
+        valence: float,
+        arousal: float,
+        name: str = "",
+        bucket_type: str | None = None,
+    ) -> tuple[str, bool]:
+        """
+        Merge into a similar bucket or create a new one.
+        When memory.merge_at_write is false, always create and schedule dedup.
+        Returns (bucket_id_or_name, is_merged).
+        """
+        from dedup_engine import _extract_missing_keywords
+        from name_writeback import write_back_name_if_needed
+
+        if self._merge_at_write_enabled():
+            try:
+                existing = await self.bucket_mgr.search(
+                    content, limit=1, domain_filter=domain or None,
+                )
+            except Exception as e:
+                logger.warning(f"Search for merge failed, creating new: {e}")
+                existing = []
+
+            merge_threshold = self.config.get("merge_threshold", 75)
+            if existing and existing[0].get("score", 0) > merge_threshold:
+                bucket = existing[0]
+                if not (bucket["metadata"].get("pinned") or bucket["metadata"].get("protected")):
+                    try:
+                        merged = await self.dehydrator.merge(bucket["content"], content)
+                        embed_text = bucket["metadata"].get("embedding_text") or ""
+                        if embed_text:
+                            missing = _extract_missing_keywords(merged, embed_text)
+                            if missing:
+                                merged = merged.rstrip() + (
+                                    "\n【补充关键词：" + "、".join(missing) + "】"
+                                )
+                        old_v = bucket["metadata"].get("valence", 0.5)
+                        old_a = bucket["metadata"].get("arousal", 0.3)
+                        merged_valence = round((old_v + valence) / 2, 2)
+                        merged_arousal = round((old_a + arousal) / 2, 2)
+                        await self.bucket_mgr.update(
+                            bucket["id"],
+                            content=merged,
+                            tags=list(set(bucket["metadata"].get("tags", []) + tags)),
+                            importance=max(bucket["metadata"].get("importance", 5), importance),
+                            domain=list(set(bucket["metadata"].get("domain", []) + domain)),
+                            valence=merged_valence,
+                            arousal=merged_arousal,
+                        )
+                        try:
+                            bucket_obj = await self.bucket_mgr.get(bucket["id"])
+                            embed_text = (
+                                (bucket_obj.get("metadata") or {}).get("embedding_text")
+                                if bucket_obj else None
+                            )
+                            await self.embedding_engine.generate_and_store(
+                                bucket["id"], embed_text or merged,
+                            )
+                        except Exception:
+                            pass
+                        try:
+                            if bucket_obj:
+                                await write_back_name_if_needed(
+                                    bucket["id"], bucket_obj, self.bucket_mgr,
+                                )
+                        except Exception:
+                            pass
+                        return bucket["metadata"].get("name", bucket["id"]), True
+                    except Exception as e:
+                        logger.warning(f"Merge failed, creating new: {e}")
+
+        create_kwargs: dict = {
+            "content": content,
+            "tags": tags,
+            "importance": importance,
+            "domain": domain,
+            "valence": valence,
+            "arousal": arousal,
+            "name": name or None,
+            "mode": self.subjective_time.mode,
+            "created_tick": self.subjective_time.current_tick_for_memory(),
+        }
+        if bucket_type:
+            create_kwargs["bucket_type"] = bucket_type
+
+        bucket_id = await self.bucket_mgr.create(**create_kwargs)
+        self.subjective_time.advance(1)
+
+        bucket_obj = None
+        try:
+            bucket_obj = await self.bucket_mgr.get(bucket_id)
+            embed_text = (
+                (bucket_obj.get("metadata") or {}).get("embedding_text")
+                if bucket_obj else None
+            )
+            await self.embedding_engine.generate_and_store(bucket_id, embed_text or content)
+        except Exception:
+            pass
+
+        try:
+            if bucket_obj:
+                await write_back_name_if_needed(bucket_id, bucket_obj, self.bucket_mgr)
+        except Exception:
+            pass
+
+        if not self._merge_at_write_enabled() and self.dedup_engine:
+            self.dedup_engine.schedule_after_write(bucket_id)
+
+        return bucket_id, False
+
     async def execute_tool(self, name: str, args: dict[str, Any]) -> str:
         await self.decay_engine.ensure_started()
         handlers = {
@@ -230,36 +349,47 @@ class MemoryService:
         if feel:
             importance = max(importance, 6)
 
-        bucket_id = await self.bucket_mgr.create(
-            content=content,
-            tags=tags,
-            importance=importance,
-            domain=domain,
-            valence=valence,
-            arousal=arousal,
-            name=name,
-            bucket_type=bucket_type,
-            mode=self.subjective_time.mode,
-            created_tick=self.subjective_time.current_tick_for_memory(),
-        )
-        self.subjective_time.advance(1)
+        if feel:
+            bucket_id = await self.bucket_mgr.create(
+                content=content,
+                tags=tags,
+                importance=importance,
+                domain=domain,
+                valence=valence,
+                arousal=arousal,
+                name=name,
+                bucket_type=bucket_type,
+                mode=self.subjective_time.mode,
+                created_tick=self.subjective_time.current_tick_for_memory(),
+            )
+            self.subjective_time.advance(1)
+            try:
+                if self.embedding_engine and self.embedding_engine.enabled:
+                    bucket_obj = await self.bucket_mgr.get(bucket_id)
+                    embed_text = (
+                        (bucket_obj.get("metadata") or {}).get("embedding_text")
+                        if bucket_obj else None
+                    )
+                    await self.embedding_engine.generate_and_store(bucket_id, embed_text or content)
+            except Exception:
+                pass
+        else:
+            bucket_id, _is_merged = await self.hold_with_merge(
+                content=content,
+                tags=tags,
+                importance=importance,
+                domain=domain,
+                valence=valence,
+                arousal=arousal,
+                name=name or "",
+                bucket_type=bucket_type,
+            )
 
         if feel and source_bucket:
             try:
                 await self.bucket_mgr.update(source_bucket, digested=True)
             except Exception:
                 pass
-
-        try:
-            if self.embedding_engine and self.embedding_engine.enabled:
-                bucket_obj = await self.bucket_mgr.get(bucket_id)
-                embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text") if bucket_obj else None
-                await self.embedding_engine.generate_and_store(bucket_id, embed_text or content)
-        except Exception:
-            pass
-
-        if self.dedup_engine:
-            self.dedup_engine.schedule_after_write(bucket_id)
 
         label = "感受" if feel else "记忆"
         return f"已记录{label} → {name or bucket_id} [{','.join(domain)}] id={bucket_id}"
