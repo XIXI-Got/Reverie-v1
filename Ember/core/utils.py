@@ -569,6 +569,19 @@ def now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+class MemoryImmutableError(Exception):
+    """Raised when a write targets an immutable memory bucket or card."""
+
+    def __init__(self, item_id: str, item_type: str = "bucket"):
+        self.item_id = item_id
+        self.item_type = item_type
+        if item_type == "card":
+            msg = f"Memory card {item_id} is immutable and cannot be modified or deleted"
+        else:
+            msg = f"Memory bucket {item_id} is immutable and cannot be modified or deleted"
+        super().__init__(msg)
+
+
 def split_content_by_semantic_boundaries(content: str, max_chars: int) -> list[str]:
     """
     Phase 2: Split long content into chunks at semantic paragraph/sentence boundaries.

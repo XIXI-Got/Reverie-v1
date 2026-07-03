@@ -4,6 +4,8 @@ from network_graph import load_chain_memory_buckets
 from subjective_time import SubjectiveTimeEngine
 from name_writeback import write_back_name_if_needed
 from card_surfacing import search_cards_hybrid
+from dashboard_auth import verify_any_password
+from utils import MemoryImmutableError
 from routers.deps import (
     config,
     logger,
@@ -13,6 +15,7 @@ from routers.deps import (
     dedup_engine,
     embedding_engine,
     subjective_time,
+    ember_store,
     ember_embedding,
     _ok,
     _err,
@@ -64,6 +67,7 @@ def _project_memory_list_item(b: dict, score: float) -> dict:
         "arousal": m.get("arousal"),
         "importance": m.get("importance"),
         "pinned": m.get("pinned", False),
+        "immutable": m.get("immutable", False),
         "resolved": m.get("resolved", False),
         "score": score,
         "last_active": m.get("last_active") or m.get("created"),
@@ -171,6 +175,7 @@ async def get_memory_detail(bucket_id: str):
             "arousal": m.get("arousal"),
             "importance": m.get("importance"),
             "pinned": m.get("pinned", False),
+            "immutable": m.get("immutable", False),
             "resolved": m.get("resolved", False),
             "digested": m.get("digested", False),
             "last_active": m.get("last_active") or m.get("created"),
@@ -210,9 +215,56 @@ async def delete_memory(bucket_id: str):
         if not success:
             return _err("memory not found", 404)
         return _ok({"status": "deleted", "bucket_id": bucket_id})
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
     except Exception as e:
         logger.exception("delete_memory failed")
         return _err(f"delete error: {e}", 500)
+
+@router.post("/api/memories/{bucket_id}/immutable")
+async def set_memory_immutable(bucket_id: str, payload: dict = Body(...)):
+    """Lock or unlock a memory bucket. Requires dashboard password re-verification."""
+    try:
+        bucket_id = str(bucket_id or "").strip()
+        if not bucket_id:
+            return _err("bucket_id is required", 422)
+
+        password = str(payload.get("password") or "")
+        if not verify_any_password(password, config):
+            return _err("invalid password", 401)
+
+        on = bool(payload.get("on", True))
+        bucket = await bucket_mgr.get(bucket_id)
+        if not bucket:
+            return _err("memory not found", 404)
+
+        current = bool((bucket.get("metadata") or {}).get("immutable"))
+        if on == current:
+            return _ok({"bucket_id": bucket_id, "immutable": on, "status": "unchanged"})
+
+        ok = await bucket_mgr.set_immutable(bucket_id, on)
+        if not ok:
+            return _err("failed to update immutable flag", 500)
+
+        if not on:
+            try:
+                from ember_types import EventLogEntry
+
+                entry = EventLogEntry(
+                    user_id="dashboard",
+                    message=f"immutable_unlock:{bucket_id}",
+                    reply=f"Memory bucket {bucket_id} immutable flag cleared",
+                    category="personal",
+                    importance=0.8,
+                )
+                await ember_store.save_event(entry)
+            except Exception as e:
+                logger.warning(f"EventStore log for immutable unlock failed: {e}")
+
+        return _ok({"bucket_id": bucket_id, "immutable": on, "status": "updated"})
+    except Exception as e:
+        logger.exception("set_memory_immutable failed")
+        return _err(f"immutable error: {e}", 500)
 
 @router.post("/api/memories")
 async def create_memory(payload: dict = Body(...)):
@@ -323,7 +375,10 @@ async def trace(payload: dict = Body(...)):
 
         delete = bool(payload.get("delete", False))
         if delete:
-            success = await bucket_mgr.delete(bucket_id)
+            try:
+                success = await bucket_mgr.delete(bucket_id)
+            except MemoryImmutableError as e:
+                return _err(str(e), 403)
             if success:
                 try:
                     embedding_engine.delete_embedding(bucket_id)
@@ -375,7 +430,10 @@ async def trace(payload: dict = Body(...)):
         if updates.get("ref") == "":
             updates["ref"] = ""
 
-        success = await bucket_mgr.update(bucket_id, **updates)
+        try:
+            success = await bucket_mgr.update(bucket_id, **updates)
+        except MemoryImmutableError as e:
+            return _err(str(e), 403)
         if not success:
             return _err("update failed", 500)
 
@@ -390,6 +448,8 @@ async def trace(payload: dict = Body(...)):
             "bucket_id": bucket_id,
             "changed_fields": list(updates.keys()),
         })
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
     except Exception as e:
         logger.exception("trace failed")
         return _err(f"trace error: {e}", 500)

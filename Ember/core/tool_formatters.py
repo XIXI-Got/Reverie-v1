@@ -147,6 +147,8 @@ def format_grow_chat_text(data: dict) -> str:
 
 def format_trace_text(data: dict) -> str:
     mode = data.get("mode", "")
+    if mode == "forbidden":
+        return data.get("message", "记忆已锁定，无法修改或删除。")
     if mode == "error":
         return data.get("message", "修改失败。")
     if mode == "noop":
@@ -179,6 +181,8 @@ def format_trace_text(data: dict) -> str:
 
 def format_trace_chat_text(data: dict) -> str:
     mode = data.get("mode", "")
+    if mode == "forbidden":
+        return data.get("message", "记忆已锁定，无法修改或删除。")
     if mode == "error":
         return data.get("message", "修改失败。")
     if mode == "noop":

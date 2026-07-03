@@ -16,7 +16,7 @@ import uuid
 from typing import Any
 
 from chain_store import ChainStore
-from utils import cross_process_file_lock, load_config, now_iso
+from utils import cross_process_file_lock, load_config, now_iso, MemoryImmutableError
 
 logger = logging.getLogger("ember.cards")
 
@@ -79,6 +79,9 @@ class CardStore:
 
     def save(self, card: dict) -> str:
         cid = card.get("id") or uuid.uuid4().hex[:12]
+        existing = self.get(cid)
+        if existing and existing.get("immutable"):
+            raise MemoryImmutableError(str(cid), item_type="card")
         card["id"] = cid
         card["schema_version"] = CARD_SCHEMA
         card["updated"] = now_iso()
@@ -109,6 +112,9 @@ class CardStore:
 
     def delete(self, card_id: str) -> bool:
         path = self._path(card_id)
+        existing = self.get(card_id)
+        if existing and existing.get("immutable"):
+            raise MemoryImmutableError(str(card_id), item_type="card")
         with _write_lock:
             with cross_process_file_lock(path):
                 if os.path.isfile(path):

@@ -17,6 +17,7 @@ from tool_formatters import (
     format_trace_chat_text,
 )
 from utils import (
+    MemoryImmutableError,
     augment_query_with_context,
     count_tokens_approx,
     is_news_domain,
@@ -185,7 +186,12 @@ class MemoryService:
             merge_threshold = self.config.get("merge_threshold", 75)
             if existing and existing[0].get("score", 0) > merge_threshold:
                 bucket = existing[0]
-                if not (bucket["metadata"].get("pinned") or bucket["metadata"].get("protected")):
+                meta = bucket["metadata"]
+                if not (
+                    meta.get("pinned")
+                    or meta.get("protected")
+                    or meta.get("immutable")
+                ):
                     try:
                         merged = await self.dehydrator.merge(bucket["content"], content)
                         embed_text = bucket["metadata"].get("embedding_text") or ""
@@ -227,6 +233,8 @@ class MemoryService:
                         except Exception:
                             pass
                         return bucket["metadata"].get("name", bucket["id"]), True
+                    except MemoryImmutableError:
+                        pass
                     except Exception as e:
                         logger.warning(f"Merge failed, creating new: {e}")
 
@@ -1104,7 +1112,10 @@ class MemoryService:
             return {"mode": "error", "message": "请提供 bucket_id。" if for_chat else "请提供有效的 bucket_id。"}
 
         if delete:
-            ok = await self.bucket_mgr.delete(bucket_id)
+            try:
+                ok = await self.bucket_mgr.delete(bucket_id)
+            except MemoryImmutableError as e:
+                return {"mode": "forbidden", "message": str(e), "bucket_id": bucket_id}
             if ok and self.embedding_engine:
                 self.embedding_engine.delete_embedding(bucket_id)
             if for_chat:
@@ -1167,7 +1178,10 @@ class MemoryService:
             msg = "没有需要修改的字段。" if for_chat else "没有任何字段需要修改。"
             return {"mode": "noop", "message": msg}
 
-        ok = await self.bucket_mgr.update(bucket_id, **updates)
+        try:
+            ok = await self.bucket_mgr.update(bucket_id, **updates)
+        except MemoryImmutableError as e:
+            return {"mode": "forbidden", "message": str(e), "bucket_id": bucket_id}
         if not ok:
             return {"mode": "error", "message": f"修改失败: {bucket_id}"}
 

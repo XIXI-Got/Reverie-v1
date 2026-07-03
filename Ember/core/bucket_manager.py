@@ -46,6 +46,7 @@ from utils import (
     safe_path,
     now_iso,
     clamp_score,
+    MemoryImmutableError,
     split_content_by_semantic_boundaries,
     cross_process_file_lock,
     # Phase 7 retrieval
@@ -419,6 +420,32 @@ class BucketManager:
     # 更新桶
     # Supports: content, tags, importance, valence, arousal, name, resolved
     # ---------------------------------------------------------
+    @staticmethod
+    def _reject_if_immutable(post, bucket_id: str) -> None:
+        if post.get("immutable"):
+            raise MemoryImmutableError(bucket_id)
+
+    async def set_immutable(self, bucket_id: str, on: bool) -> bool:
+        """Toggle immutable flag via dedicated path (bypasses normal update guard)."""
+        file_path = self._find_bucket_file(bucket_id)
+        if not file_path:
+            return False
+        try:
+            with cross_process_file_lock(file_path):
+                post = self._load_post_safe(file_path)
+                post["immutable"] = bool(on)
+                with open(file_path, "w", encoding="utf-8") as f:
+                    f.write(frontmatter.dumps(post))
+        except Exception as e:
+            logger.error(f"Failed to set immutable / 设置不可变标记失败: {bucket_id}: {e}")
+            return False
+        logger.info(
+            f"Set immutable={bool(on)} / 不可变标记: {bucket_id}"
+            + (" [LOCKED]" if on else " [UNLOCKED]")
+        )
+        self._index_upsert_by_id(bucket_id)
+        return True
+
     async def update(self, bucket_id: str, **kwargs) -> bool:
         """
         Update bucket content or metadata fields.
@@ -431,6 +458,7 @@ class BucketManager:
         try:
             with cross_process_file_lock(file_path):
                 post = self._load_post_safe(file_path)
+                self._reject_if_immutable(post, bucket_id)
 
                 # --- Pinned/protected buckets: lock importance to 10, ignore importance changes ---
                 # --- 钉选/保护桶：importance 不可修改，强制保持 10 ---
@@ -527,6 +555,8 @@ class BucketManager:
                     with open(file_path, "w", encoding="utf-8") as f:
                         f.write(frontmatter.dumps(post))
                     self._move_bucket(file_path, self.permanent_dir, domain)
+        except MemoryImmutableError:
+            raise
         except Exception as e:
             logger.error(f"Failed to update bucket / 更新桶失败: {file_path}: {e}")
             return False
@@ -601,7 +631,11 @@ class BucketManager:
             return False
 
         try:
+            post = self._load_post_safe(file_path)
+            self._reject_if_immutable(post, bucket_id)
             os.remove(file_path)
+        except MemoryImmutableError:
+            raise
         except OSError as e:
             logger.error(f"Failed to delete bucket file / 删除桶文件失败: {file_path}: {e}")
             return False
@@ -1607,6 +1641,8 @@ class BucketManager:
 
         try:
             # Read once, get domain info and update type / 一次性读取
+            post = self._load_post_safe(file_path)
+            self._reject_if_immutable(post, bucket_id)
             domain = post.get("domain", ["未分类"])
             primary_domain = sanitize_name(domain[0]) if domain else "未分类"
             archive_subdir = os.path.join(self.archive_dir, primary_domain)
@@ -1622,6 +1658,8 @@ class BucketManager:
             # Use shutil.move for cross-filesystem safety
             # 使用 shutil.move 保证跨文件系统安全
             shutil.move(file_path, str(dest))
+        except MemoryImmutableError:
+            raise
         except Exception as e:
             logger.error(
                 f"Failed to archive bucket / 归档桶失败: {bucket_id}: {e}"

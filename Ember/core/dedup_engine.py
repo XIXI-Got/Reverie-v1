@@ -286,6 +286,8 @@ class DedupEngine:
 
     def _is_protected(self, meta: dict) -> bool:
         m = meta.get("metadata") or meta
+        if m.get("immutable"):
+            return True
         if self.protect_pinned and (m.get("pinned") or m.get("protected")):
             return True
         if self.protect_feel and m.get("type") == "feel":

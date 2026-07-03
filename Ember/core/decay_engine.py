@@ -473,9 +473,11 @@ class DecayEngine:
         for bucket in buckets:
             meta = bucket.get("metadata", {})
 
-            # Skip permanent / pinned / protected / feel buckets
-            # 跳过固化桶、钉选/保护桶和 feel 桶
+            # Skip permanent / pinned / protected / feel / immutable buckets
+            # 跳过固化桶、钉选/保护桶、feel 桶、不可变桶
             if meta.get("type") in ("permanent", "feel") or meta.get("pinned") or meta.get("protected"):
+                continue
+            if meta.get("immutable"):
                 continue
 
             checked += 1
