@@ -24,6 +24,7 @@ from query_expansion import QueryExpander
 from llm_rerank import LLMReranker
 from subjective_time import SubjectiveTimeEngine
 from snapshot import init_snapshot
+from integrity import init_integrity, bind_stores as bind_integrity_stores
 
 # --- v3 Cognitive pipeline engines ---
 from ember_embedding import EmberEmbeddingStore
@@ -180,6 +181,8 @@ decay_engine = DecayEngine(
     config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
 )
 card_store = CardStore(config)
+init_integrity(config)
+bind_integrity_stores(bucket_mgr, card_store)
 
 # --- v3 Cognitive pipeline engines ---
 ember_embedding = EmberEmbeddingStore(config)

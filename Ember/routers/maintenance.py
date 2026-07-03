@@ -15,6 +15,20 @@ from routers.deps import (
 )
 
 router = APIRouter()
+
+
+@router.get("/api/integrity")
+async def integrity_status():
+    """Hash-chain integrity report (auth required via middleware)."""
+    try:
+        from integrity import verify_all
+        report = verify_all()
+        return _ok(report.to_dict())
+    except Exception as e:
+        logger.exception("integrity verify failed")
+        return _err(f"integrity error: {e}", 500)
+
+
 @router.post("/api/dedup")
 async def dedup(payload: dict = Body(default={})):
     """Run near-duplicate memory cleanup (cosine threshold from config.dedup)."""

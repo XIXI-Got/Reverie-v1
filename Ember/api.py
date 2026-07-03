@@ -82,6 +82,20 @@ async def lifespan(app: FastAPI):
         ensure_repo()
     except Exception as e:
         logger.warning("Snapshot ensure_repo skipped: %s", e)
+    try:
+        from integrity import verify_all
+        report = verify_all()
+        if report.ok:
+            logger.info("Startup integrity verify: ok")
+        else:
+            logger.warning(
+                "Startup integrity verify: broken_chain=%s modified=%d missing=%d",
+                report.broken_chain,
+                len(report.modified),
+                len(report.missing),
+            )
+    except Exception as e:
+        logger.warning("Startup integrity verify skipped: %s", e)
 
     # Ollama + embedding model (optional; fuzzy surfacing works without it)
     try:

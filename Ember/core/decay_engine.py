@@ -548,6 +548,20 @@ class DecayEngine:
             )
         except Exception:
             pass
+        try:
+            from integrity import verify_all
+            report = verify_all()
+            if not report.ok:
+                logger.warning(
+                    "Integrity verify after decay: broken_chain=%s modified=%d missing=%d",
+                    report.broken_chain,
+                    len(report.modified),
+                    len(report.missing),
+                )
+            else:
+                logger.info("Integrity verify after decay: ok")
+        except Exception as e:
+            logger.warning("Integrity verify after decay failed: %s", e)
         return result
 
     # ---------------------------------------------------------
