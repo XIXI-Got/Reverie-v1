@@ -100,7 +100,7 @@ class LiveCardBridge:
         prev = st["last_card"]
 
         card = {
-            "id": cid, "title": title, "content": body,
+            "id": cid, "title": title, "summary": body, "content": body,
             "category": category, "segment_group": sg,
             "segment_index": len(card_store.cards_in_group(sg)) + 1,
             "segment_total": 0, "node_start": si, "node_end": se,
