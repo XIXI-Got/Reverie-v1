@@ -65,47 +65,43 @@ sys.path.insert(0, os.path.join(_root, "wander"))
 sys.path.insert(0, os.path.join(_root, "routers"))
 
 # --- Load .env early (REVERIE_*) ---
-from utils import ensure_dotenv
+from utils import (
+    ensure_dotenv,
+    strip_wikilinks,
+    count_tokens_approx,
+    is_news_domain,
+    augment_query_with_context,
+    within_max_idle_days,
+)
+from subjective_time import VALID_MODES
+from spreading_activation import activate as sa_activate, merge_scores as sa_merge, _sa_cfg, find_cold_spots
+from name_writeback import write_back_name_if_needed, suggest_name_from_embedding_text
+
 ensure_dotenv()
 
 from mcp.server.fastmcp import FastMCP
 
-from bucket_manager import BucketManager
-from dehydrator import Dehydrator
-from decay_engine import DecayEngine
-from dedup_engine import DedupEngine
-from embedding_engine import EmbeddingEngine
-from import_memory import ImportEngine
-from topic_mixer import TopicMixer
-from sleep import SleepEngine, discover_sleep_bridges
-from ingest_engine import IngestEngine
-from subjective_time import SubjectiveTimeEngine, VALID_MODES
-from spreading_activation import activate as sa_activate, merge_scores as sa_merge, _sa_cfg, find_cold_spots
-from query_expansion import QueryExpander
-from llm_rerank import LLMReranker
-from memory_service import MemoryService
-from name_writeback import write_back_name_if_needed, suggest_name_from_embedding_text
+# --- Shared engine singletons (same wiring as api.py REST) ---
+from routers import deps as _deps
 
-# --- v3 Cognitive pipeline ---
-from card_store import CardStore
-from ember_embedding import EmberEmbeddingStore
-from ember_store import EmberStore
-from utils import (
-    load_config,
-    setup_logging,
-    strip_wikilinks,
-    count_tokens_approx,
-    is_news_domain,
-    # Phase 7
-    augment_query_with_context,
-    within_max_idle_days,
-)
+config = _deps.config
+bucket_mgr = _deps.bucket_mgr
+dehydrator = _deps.dehydrator
+embedding_engine = _deps.embedding_engine
+decay_engine = _deps.decay_engine
+dedup_engine = _deps.dedup_engine
+subjective_time = _deps.subjective_time
+memory_service = _deps.memory_service
+ember_embedding = _deps.ember_embedding
+ember_store = _deps.ember_store
+card_store = _deps.card_store
+topic_mixer = _deps.topic_mixer
+sleep_engine = _deps.sleep_engine
+ingest_engine = _deps.ingest_engine
+query_expander = _deps.query_expander
+llm_reranker = _deps.llm_reranker
 
-# --- Load config & init logging / 加载配置 & 初始化日志 ---
-config = load_config()
-setup_logging(config.get("log_level", "INFO"))
 logger = logging.getLogger("vestige")
-
 # --- Runtime env vars (port + webhook) / REVERIE_* ---
 from env_config import get_env
 
@@ -135,49 +131,6 @@ async def _fire_webhook(event: str, payload: dict) -> None:
             await client.post(REVERIE_HOOK_URL, json=body)
     except Exception as e:
         logger.warning(f"Webhook push failed ({event} → {REVERIE_HOOK_URL}): {e}")
-
-# --- Initialize core components / 初始化核心组件 ---
-embedding_engine = EmbeddingEngine(config)            # Embedding engine first (BucketManager depends on it)
-bucket_mgr = BucketManager(config, embedding_engine=embedding_engine)  # Bucket manager / 记忆桶管理器
-dehydrator = Dehydrator(config)                      # Dehydrator / 脱水器
-subjective_time = SubjectiveTimeEngine(config)       # Phase 8: subjective tick + session mode
-dedup_engine = DedupEngine(config, bucket_mgr, embedding_engine, dehydrator)
-decay_engine = DecayEngine(
-    config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
-)  # Decay engine / 衰减引擎
-memory_service = MemoryService(
-    config, bucket_mgr, dehydrator, embedding_engine, decay_engine, subjective_time, dedup_engine,
-)
-import_engine = ImportEngine(config, bucket_mgr, dehydrator, embedding_engine)  # Import engine / 导入引擎
-# --- v3 Cognitive pipeline engines ---
-ember_embedding = EmberEmbeddingStore(config)
-ember_store = EmberStore(config)
-card_store = CardStore(config)
-try:
-    ember_store.set_embedding_engine(ember_embedding)
-except Exception as e:
-    logger.warning("EmberStore embedding engine injection failed: %s", e)
-
-topic_mixer = TopicMixer(
-    config, bucket_mgr, embedding_engine,
-    card_store=card_store,
-    ember_embedding=ember_embedding,
-)
-try:
-    sleep_engine = SleepEngine(
-        config, bucket_mgr, embedding_engine,
-        card_store=card_store,
-        ember_embedding=ember_embedding,
-    )
-except Exception as e:
-    logger.warning(f"Failed to initialize SleepEngine (sleep() tool will be unavailable): {e}")
-    sleep_engine = None
-
-ingest_engine = IngestEngine(config, bucket_mgr, embedding_engine)  # Phase 6: external news/knowledge ingestion (HTTP /ingest)
-
-# ── Query expansion + LLM rerank (optional, config-gated) ──
-query_expander = QueryExpander(config)
-llm_reranker = LLMReranker(config)
 
 # =============================================================
 # Phase 3: Conversation Context Buffer (in-RAM only, for auto topic awakening)
@@ -1021,139 +974,26 @@ async def hold(
     importance: int = 5,
     pinned: bool = False,
     feel: bool = False,
-    source_bucket: str = "",    valence: float = -1,
+    source_bucket: str = "",
+    valence: float = -1,
     arousal: float = -1,
 ) -> str:
     """存储单条记忆,自动打标+合并。tags逗号分隔,importance 1-10。pinned=True创建永久钉选桶。feel=True存储你的第一人称感受(不参与普通浮现)。source_bucket=被消化的记忆桶ID(feel模式下,标记源记忆为已消化)。"""
     await decay_engine.ensure_started()
-
-    # --- Input validation / 输入校验 ---
     if not content or not content.strip():
         return "内容为空，无法存储。"
-
-    # Phase 3: feed user-provided content into context buffer (for auto-awakening)
     await _append_and_maybe_trigger(content)
-
-    importance = max(1, min(10, importance))
-    extra_tags = [t.strip() for t in tags.split(",") if t.strip()]
-
-    # --- Feel mode: store as feel type, minimal metadata ---
-    # --- Feel 模式：存为 feel 类型，最少元数据 ---
-    if feel:
-        # Feel valence/arousal = model's own perspective
-        feel_valence = valence if 0 <= valence <= 1 else 0.5
-        feel_arousal = arousal if 0 <= arousal <= 1 else 0.3
-        bucket_id = await bucket_mgr.create(
-            content=content,
-            tags=[],
-            importance=5,
-            domain=[],
-            valence=feel_valence,
-            arousal=feel_arousal,
-            name=None,
-            bucket_type="feel",
-            mode=subjective_time.mode,
-            created_tick=subjective_time.current_tick_for_memory(),
-        )
-        subjective_time.advance(1)
-        try:
-            bucket_obj = await bucket_mgr.get(bucket_id)
-            embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text") if bucket_obj else None
-            await embedding_engine.generate_and_store(bucket_id, embed_text or content)
-        except Exception:
-            pass
-
-        # ── Name write-back for feel buckets ──
-        try:
-            if bucket_obj:
-                await write_back_name_if_needed(bucket_id, bucket_obj, bucket_mgr)
-        except Exception:
-            pass
-
-        # --- Mark source memory as digested + store model's valence perspective ---
-        # --- 标记源记忆为已消化 + 存储模型视角的 valence ---
-        if source_bucket and source_bucket.strip():
-            try:
-                update_kwargs = {"digested": True}
-                if 0 <= valence <= 1:
-                    update_kwargs["model_valence"] = feel_valence
-                await bucket_mgr.update(source_bucket.strip(), **update_kwargs)
-            except Exception as e:
-                logger.warning(f"Failed to mark source as digested / 标记已消化失败: {e}")
-        return f"🫧feel→{bucket_id}"
-
-    # --- Step 1: auto-tagging / 自动打标 ---
-    try:
-        analysis = await dehydrator.analyze(content)
-    except Exception as e:
-        logger.warning(f"Auto-tagging failed, using defaults / 自动打标失败: {e}")
-        analysis = {
-            "domain": ["未分类"], "valence": 0.5, "arousal": 0.3,
-            "tags": [], "suggested_name": "",
-        }
-
-    domain = analysis["domain"]
-    auto_valence = analysis["valence"]
-    auto_arousal = analysis["arousal"]
-    auto_tags = analysis["tags"]
-    suggested_name = analysis.get("suggested_name", "")
-
-    # --- User-supplied valence/arousal takes priority over analyze() result ---
-    # --- 用户显式传入的 valence/arousal 优先，analyze() 结果作为 fallback ---
-    final_valence = valence if 0 <= valence <= 1 else auto_valence
-    final_arousal = arousal if 0 <= arousal <= 1 else auto_arousal
-
-    all_tags = list(dict.fromkeys(auto_tags + extra_tags))
-
-    # Phase 2: long content (>chunk.max_chars) is auto-split by bucket_mgr.create into semantic chunks
-    # (parent_id + chunk_index hierarchy); first chunk keeps full custom_scores.
-
-    # --- Pinned buckets bypass merge and are created directly in permanent dir ---
-    # --- 钉选桶跳过合并，直接新建到 permanent 目录 ---
-    if pinned:
-        bucket_id = await bucket_mgr.create(
-            content=content,
-            tags=all_tags,
-            importance=10,
-            domain=domain,
-            valence=final_valence,
-            arousal=final_arousal,
-            name=suggested_name or None,
-            bucket_type="permanent",
-            pinned=True,
-            mode=subjective_time.mode,
-            created_tick=subjective_time.current_tick_for_memory(),
-        )
-        subjective_time.advance(1)
-        try:
-            bucket_obj = await bucket_mgr.get(bucket_id)
-            embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text") if bucket_obj else None
-            await embedding_engine.generate_and_store(bucket_id, embed_text or content)
-        except Exception:
-            pass
-
-        # ── Name write-back for pinned buckets ──
-        try:
-            if bucket_obj:
-                await write_back_name_if_needed(bucket_id, bucket_obj, bucket_mgr)
-        except Exception:
-            pass
-
-        return f"📌钉选→{bucket_id} {','.join(domain)}"
-
-    # --- Step 2: merge or create / 合并或新建 ---
-    result_name, is_merged = await memory_service.hold_with_merge(
-        content=content,
-        tags=all_tags,
+    data = await memory_service.hold_data(
+        content=content.strip(),
+        tags=tags,
         importance=importance,
-        domain=domain,
-        valence=final_valence,
-        arousal=final_arousal,
-        name=suggested_name,
+        pinned=pinned,
+        feel=feel,
+        source_bucket=source_bucket,
+        valence=valence,
+        arousal=arousal,
     )
-
-    action = "合并→" if is_merged else "新建→"
-    return f"{action}{result_name} {','.join(domain)}"
+    return format_hold_text(data)
 
 
 # =============================================================
@@ -1164,85 +1004,11 @@ async def hold(
 async def grow(content: str) -> str:
     """日记归档,自动拆分为多桶。短内容(<30字)走快速路径。"""
     await decay_engine.ensure_started()
-
     if not content or not content.strip():
         return "内容为空，无法整理。"
-
-    # Phase 3: feed diary/journal content into context buffer for auto topic awakening
     await _append_and_maybe_trigger(content)
-
-    # Phase 2: long content (>chunk.max_chars) auto-split on create path into chunk files (hold/grow write logic)
-    # dehydrator.enabled=false bypasses digest/analyze LLM entirely.
-
-    # --- Short content fast path: skip digest, use hold logic directly ---
-    # --- 短内容快速路径：跳过 digest 拆分，直接走 hold 逻辑省一次 API ---
-    # For very short inputs (like "1"), calling digest is wasteful:
-    # it sends the full DIGEST_PROMPT (~800 tokens) to DeepSeek for nothing.
-    # Instead, run analyze + create directly.
-    if len(content.strip()) < 30:
-        logger.info(f"grow short-content fast path: {len(content.strip())} chars")
-        try:
-            analysis = await dehydrator.analyze(content)
-        except Exception as e:
-            logger.warning(f"Fast-path analyze failed / 快速路径打标失败: {e}")
-            analysis = {
-                "domain": ["未分类"], "valence": 0.5, "arousal": 0.3,
-                "tags": [], "suggested_name": "",
-            }
-        result_name, is_merged = await memory_service.hold_with_merge(
-            content=content.strip(),
-            tags=analysis.get("tags", []),
-            importance=analysis.get("importance", 5) if isinstance(analysis.get("importance"), int) else 5,
-            domain=analysis.get("domain", ["未分类"]),
-            valence=analysis.get("valence", 0.5),
-            arousal=analysis.get("arousal", 0.3),
-            name=analysis.get("suggested_name", ""),
-        )
-        action = "合并" if is_merged else "新建"
-        return f"{action} → {result_name} | {','.join(analysis.get('domain', []))} V{analysis.get('valence', 0.5):.1f}/A{analysis.get('arousal', 0.3):.1f}"
-
-    # --- Step 1: let API split and organize / 让 API 拆分整理 ---
-    try:
-        items = await dehydrator.digest(content)
-    except Exception as e:
-        logger.error(f"Diary digest failed / 日记整理失败: {e}")
-        return f"日记整理失败: {e}"
-
-    if not items:
-        return "内容为空或整理失败。"
-
-    results = []
-    created = 0
-    merged = 0
-
-    # --- Step 2: merge or create each item (with per-item error handling) ---
-    # --- 逐条合并或新建（单条失败不影响其他）---
-    for item in items:
-        try:
-            result_name, is_merged = await memory_service.hold_with_merge(
-                content=item["content"],
-                tags=item.get("tags", []),
-                importance=item.get("importance", 5),
-                domain=item.get("domain", ["未分类"]),
-                valence=item.get("valence", 0.5),
-                arousal=item.get("arousal", 0.3),
-                name=item.get("name", ""),
-            )
-
-            if is_merged:
-                results.append(f"📎{result_name}")
-                merged += 1
-            else:
-                results.append(f"📝{item.get('name', result_name)}")
-                created += 1
-        except Exception as e:
-            logger.warning(
-                f"Failed to process diary item / 日记条目处理失败: "
-                f"{item.get('name', '?')}: {e}"
-            )
-            results.append(f"⚠️{item.get('name', '?')}")
-
-    return f"{len(items)}条|新{created}合{merged}\n" + "\n".join(results)
+    data = await memory_service.grow_data(content.strip())
+    return format_grow_text(data)
 
 
 # =============================================================
@@ -1268,78 +1034,24 @@ async def trace(
     delete: bool = False,
 ) -> str:
     """修改记忆元数据或内容。resolved=1沉底/0激活,pinned=1钉选/0取消,digested=1隐藏(保留但不浮现)/0取消隐藏,content=替换桶正文,ref=可引用标识(如love-letter),delete=True删除。只传需改的,-1或空=不改。"""
-
     if not bucket_id or not bucket_id.strip():
         return "请提供有效的 bucket_id。"
-
-    # --- Delete mode / 删除模式 ---
-    if delete:
-        success = await bucket_mgr.delete(bucket_id)
-        if success:
-            embedding_engine.delete_embedding(bucket_id)
-        return f"已遗忘记忆桶: {bucket_id}" if success else f"未找到记忆桶: {bucket_id}"
-
-    bucket = await bucket_mgr.get(bucket_id)
-    if not bucket:
-        return f"未找到记忆桶: {bucket_id}"
-
-    # --- Collect only fields actually passed / 只收集用户实际传入的字段 ---
-    updates = {}
-    if name:
-        updates["name"] = name
-    if domain:
-        updates["domain"] = [d.strip() for d in domain.split(",") if d.strip()]
-    if 0 <= valence <= 1:
-        updates["valence"] = valence
-    if 0 <= arousal <= 1:
-        updates["arousal"] = arousal
-    if 1 <= importance <= 10:
-        updates["importance"] = importance
-    if tags:
-        updates["tags"] = [t.strip() for t in tags.split(",") if t.strip()]
-    if resolved in (0, 1):
-        updates["resolved"] = bool(resolved)
-    if pinned in (0, 1):
-        updates["pinned"] = bool(pinned)
-        if pinned == 1:
-            updates["importance"] = 10  # pinned → lock importance
-    if digested in (0, 1):
-        updates["digested"] = bool(digested)
-    if content:
-        updates["content"] = content
-    if ref and str(ref).strip():
-        updates["ref"] = str(ref).strip()
-
-    if not updates:
-        return "没有任何字段需要修改。"
-
-    success = await bucket_mgr.update(bucket_id, **updates)
-    if not success:
-        return f"修改失败: {bucket_id}"
-
-    # Re-generate embedding if content changed
-    if "content" in updates:
-        try:
-            await embedding_engine.generate_and_store(bucket_id, updates["content"])
-        except Exception:
-            pass
-
-    changed = ", ".join(f"{k}={v}" for k, v in updates.items() if k != "content")
-    if "content" in updates:
-        changed += (", content=已替换" if changed else "content=已替换")
-    # Explicit hint about resolved state change semantics
-    # 特别提示 resolved 状态变化的语义
-    if "resolved" in updates:
-        if updates["resolved"]:
-            changed += " → 已沉底，只在关键词触发时重新浮现"
-        else:
-            changed += " → 已重新激活，将参与浮现排序"
-    if "digested" in updates:
-        if updates["digested"]:
-            changed += " → 已隐藏，保留但不再浮现"
-        else:
-            changed += " → 已取消隐藏，重新参与浮现"
-    return f"已修改记忆桶 {bucket_id}: {changed}"
+    data = await memory_service.trace_data(
+        bucket_id.strip(),
+        name=name,
+        domain=domain,
+        valence=valence,
+        arousal=arousal,
+        importance=importance,
+        tags=tags,
+        resolved=resolved,
+        pinned=pinned,
+        digested=digested,
+        content=content,
+        ref=ref,
+        delete=delete,
+    )
+    return format_trace_text(data)
 
 
 # =============================================================
@@ -1349,63 +1061,10 @@ async def trace(
 @mcp.tool()
 async def pulse(include_archive: bool = False) -> str:
     """系统状态+记忆桶列表。include_archive=True含归档。"""
-    try:
-        stats = await bucket_mgr.get_stats()
-    except Exception as e:
-        return f"获取系统状态失败: {e}"
-
-    status = (
-        f"=== Reverie 记忆系统 ===\n"
-        f"固化记忆桶: {stats['permanent_count']} 个\n"
-        f"动态记忆桶: {stats['dynamic_count']} 个\n"
-        f"归档记忆桶: {stats['archive_count']} 个\n"
-        f"总存储大小: {stats['total_size_kb']:.1f} KB\n"
-        f"衰减引擎: {'运行中' if decay_engine.is_running else '已停止'}\n"
+    data = await memory_service.pulse_data(
+        include_archive, decay_running=decay_engine.is_running,
     )
-
-    # --- List all bucket summaries / 列出所有桶摘要 ---
-    try:
-        buckets = await bucket_mgr.list_all(include_archive=include_archive)
-    except Exception as e:
-        return status + f"\n列出记忆桶失败: {e}"
-
-    if not buckets:
-        return status + "\n记忆库为空。"
-
-    lines = []
-    for b in buckets:
-        meta = b.get("metadata", {})
-        if meta.get("pinned") or meta.get("protected"):
-            icon = "📌"
-        elif meta.get("type") == "permanent":
-            icon = "📦"
-        elif meta.get("type") == "feel":
-            icon = "🫧"
-        elif meta.get("type") == "archived":
-            icon = "🗄️"
-        elif meta.get("resolved", False):
-            icon = "✅"
-        else:
-            icon = "💭"
-        try:
-            score = decay_engine.calculate_score(meta)
-        except Exception:
-            score = 0.0
-        domains = ",".join(meta.get("domain", []))
-        val = meta.get("valence", 0.5)
-        aro = meta.get("arousal", 0.3)
-        resolved_tag = " [已解决]" if meta.get("resolved", False) else ""
-        lines.append(
-            f"{icon} [{meta.get('name', b['id'])}]{resolved_tag} "
-            f"bucket_id:{b['id']} "
-            f"主题:{domains} "
-            f"情感:V{val:.1f}/A{aro:.1f} "
-            f"重要:{meta.get('importance', '?')} "
-            f"权重:{score:.2f} "
-            f"标签:{','.join(meta.get('tags', []))}"
-        )
-
-    return status + "\n=== 记忆列表 ===\n" + "\n".join(lines)
+    return format_pulse_text(data)
 
 
 # =============================================================
