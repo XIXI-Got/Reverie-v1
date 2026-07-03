@@ -30,7 +30,7 @@ from wander_types import EdgeTypeWeights, ActivationNode, ActivationResult
 if TYPE_CHECKING:
     from bucket_manager import BucketManager
     from embedding_engine import EmbeddingEngine
-    from ember_store import EmberStore
+    from card_store import CardStore
     from ember_embedding import EmberEmbeddingStore
 
 logger = logging.getLogger("ember.spreading_activation")
@@ -68,11 +68,11 @@ def _edge_graph_by_id(buckets: list[dict]) -> dict[str, set[str]]:
 
 
 async def _build_multi_edge_graph(
-    ember_store: "EmberStore",
+    card_store: "CardStore",
     ember_embedding: "EmberEmbeddingStore | None",
     config: dict,
 ) -> dict[str, dict[str, list[tuple[str, float]]]]:
-    """Build multi-type edge graph from EmberStore summaries.
+    """Build multi-type edge graph from CardStore cards.
 
     Returns {kind: {node_id: [(neighbor_id, edge_weight), ...]}} where kind is
     one of chain_next, segment, source_shared, similarity.
@@ -88,51 +88,36 @@ async def _build_multi_edge_graph(
     }
 
     try:
-        import sqlite3 as _sq
-        conn = _sq.connect(ember_store.summaries.db_path)
-        rows = conn.execute(
-            "SELECT summary_id, chain_id, segment_group, prev_card_id, next_card_id, "
-            "source_event_ids_json, title FROM summaries"
-        ).fetchall()
-        conn.close()
+        cards = card_store.list_all()
     except Exception as e:
-        logger.warning("Failed to load summaries for edge graph: %s", e)
+        logger.warning("Failed to load cards for edge graph: %s", e)
         return adj
 
-    import json
-    cards: list[dict] = []
-    for r in rows:
-        src = []
-        try:
-            src = json.loads(r[5] or "[]") if r[5] else []
-        except Exception:
-            pass
-        cards.append({
-            "id": r[0], "chain_id": r[1], "segment_group": r[2] or "",
-            "prev_card_id": r[3], "next_card_id": r[4],
-            "source_event_ids": src, "title": r[6] or "",
-        })
-
-    card_ids = {c["id"] for c in cards}
+    card_ids = {c.get("id") for c in cards if c.get("id")}
 
     # 1. chain_next edges (prev/next merged to undirected)
     for card in cards:
-        nid = card["id"]
+        nid = card.get("id")
+        if not nid:
+            continue
         neighbors: set[str] = set()
-        if card["prev_card_id"] and card["prev_card_id"] in card_ids:
-            neighbors.add(card["prev_card_id"])
-        if card["next_card_id"] and card["next_card_id"] in card_ids:
-            neighbors.add(card["next_card_id"])
+        prev_id = card.get("prev_card_id")
+        next_id = card.get("next_card_id")
+        if prev_id and prev_id in card_ids:
+            neighbors.add(prev_id)
+        if next_id and next_id in card_ids:
+            neighbors.add(next_id)
         for nb in neighbors:
             adj["chain_next"].setdefault(nid, []).append((nb, edge_weights.chain_next))
 
-    # 2. segment edges (same segment_group)
-    by_segment: dict[str, list[str]] = {}
+    # 2. segment edges (same chain_id)
+    by_chain: dict[str, list[str]] = {}
     for card in cards:
-        sg = card["segment_group"]
-        if sg:
-            by_segment.setdefault(sg, []).append(card["id"])
-    for sg, members in by_segment.items():
+        cid = card.get("id")
+        chain_id = card.get("chain_id") or ""
+        if cid and chain_id:
+            by_chain.setdefault(chain_id, []).append(cid)
+    for chain_id, members in by_chain.items():
         if len(members) <= 1:
             continue
         for i, a in enumerate(members):
@@ -140,12 +125,17 @@ async def _build_multi_edge_graph(
                 adj["segment"].setdefault(a, []).append((b, edge_weights.segment))
                 adj["segment"].setdefault(b, []).append((a, edge_weights.segment))
 
-    # 3. source_shared edges
-    by_source: dict[str, set[str]] = {}
+    # 3. source_shared edges (shared topic_labels)
+    by_label: dict[str, set[str]] = {}
     for card in cards:
-        for evt_id in card["source_event_ids"]:
-            by_source.setdefault(evt_id, set()).add(card["id"])
-    for evt_id, member_set in by_source.items():
+        cid = card.get("id")
+        if not cid:
+            continue
+        for label in card.get("topic_labels") or []:
+            label_s = str(label).strip()
+            if label_s:
+                by_label.setdefault(label_s, set()).add(cid)
+    for label, member_set in by_label.items():
         members = list(member_set)
         if len(members) <= 1:
             continue
@@ -158,7 +148,7 @@ async def _build_multi_edge_graph(
 
     # 4. similarity edges (embedding cosine top-k)
     if ember_embedding and ember_embedding.enabled:
-        all_ids = await ember_embedding.list_all_ids(item_type="summary")
+        all_ids = await ember_embedding.list_all_ids(item_type="card")
         emb_id_list = [eid for eid, _ in all_ids if eid in card_ids]
         if len(emb_id_list) >= 2:
             batch_embs = await ember_embedding.get_embeddings_batch(emb_id_list)
@@ -303,12 +293,12 @@ async def activate(
     bucket_mgr: "BucketManager",
     embedding_engine: "EmbeddingEngine | None" = None,
     *,
-    ember_store: "EmberStore | None" = None,
+    card_store: "CardStore | None" = None,
     ember_embedding: "EmberEmbeddingStore | None" = None,
 ) -> ActivationResult:
     """Build edge graph then propagate activation from seed nodes.
 
-    v3 dual-path: EmberStore (new primary) or BucketManager (old fallback).
+    v3 dual-path: CardStore (new primary) or BucketManager (old fallback).
     Returns ActivationResult dataclass.
     """
     sa = _sa_cfg(config)
@@ -328,12 +318,12 @@ async def activate(
         logger.debug("No seed ids provided, skipping propagation")
         return result
 
-    use_new = bool(ember_store and ember_embedding and ember_embedding.enabled)
+    use_new = bool(card_store and ember_embedding and ember_embedding.enabled)
 
     if use_new:
         try:
             multi_adj = await _build_multi_edge_graph(
-                ember_store, ember_embedding, config)
+                card_store, ember_embedding, config)
         except Exception as e:
             logger.warning("Failed to build multi-edge graph: %s", e)
             return result
@@ -356,18 +346,18 @@ async def activate(
         result.total_nodes = len(prop_result)
         node_titles: dict[str, str] = {}
         active_ids = list(prop_result.keys())
-        if active_ids and ember_store:
+        if active_ids and card_store:
             for nid in active_ids:
                 try:
-                    card = await ember_store.get_summary(nid)
+                    card = card_store.get(nid)
                     if card:
-                        node_titles[nid] = card.title
+                        node_titles[nid] = card.get("title") or nid
                 except Exception:
                     pass
 
         result.activated = [
             ActivationNode(
-                item_id=nid, item_type="summary",
+                item_id=nid, item_type="card",
                 title=node_titles.get(nid, nid),
                 activation=data["activation"], hops=data.get("hops", 0),
                 source_paths=data.get("source_paths", []),

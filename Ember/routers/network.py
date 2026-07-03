@@ -9,7 +9,7 @@ from routers.deps import (
     config,
     logger,
     bucket_mgr,
-    ember_store,
+    card_store,
     ember_embedding,
     decay_engine,
     embedding_engine,
@@ -25,12 +25,12 @@ router = APIRouter()
 async def network():
     """
     Hybrid graph: embedding similarity + relations edges.
-    v3: prefers EmberStore backend when available, falls back to legacy.
+    v3: prefers CardStore backend when available, falls back to legacy.
     """
     try:
         if ember_embedding and ember_embedding.enabled:
             graph = await build_cognitive_network_graph(
-                ember_store, ember_embedding, config,
+                card_store, ember_embedding, config,
             )
             return _ok(graph)
 
@@ -61,7 +61,10 @@ async def wander(payload: dict = Body(default={})):
     v3 params: strategy, context_query, multi_hop.
     """
     try:
-        if not embedding_engine or not getattr(embedding_engine, "enabled", False):
+        if not (
+            (ember_embedding and ember_embedding.enabled)
+            or (embedding_engine and getattr(embedding_engine, "enabled", False))
+        ):
             return _ok({
                 "seedIds": [], "seeds": [], "hits": [],
                 "strategy": "random", "multiHop": False,
@@ -109,7 +112,7 @@ async def spread(payload: dict = Body(default={})):
 
         res = await sa.activate(
             seed_ids, config, bucket_mgr, embedding_engine,
-            ember_store=ember_store,
+            card_store=card_store,
             ember_embedding=ember_embedding,
         )
         return _ok(res.to_dict())
@@ -141,7 +144,7 @@ async def wander_spread(payload: dict = Body(default={})):
         seed_ids = [h.item_id for h in wander_res.hits[:10]]
         act_res = await sa.activate(
             seed_ids, config, bucket_mgr, embedding_engine,
-            ember_store=ember_store,
+            card_store=card_store,
             ember_embedding=ember_embedding,
         )
 
@@ -204,7 +207,7 @@ async def spread_wander(payload: dict = Body(default={})):
         # Step 1: spreading activation
         act_res = await sa.activate(
             seed_ids, config, bucket_mgr, embedding_engine,
-            ember_store=ember_store,
+            card_store=card_store,
             ember_embedding=ember_embedding,
         )
 
@@ -215,7 +218,7 @@ async def spread_wander(payload: dict = Body(default={})):
         cold_ids: list[str] = []
         if ember_embedding and ember_embedding.enabled:
             multi_adj = await sa._build_multi_edge_graph(
-                ember_store, ember_embedding, config,
+                card_store, ember_embedding, config,
             )
             cold_ids = sa.find_cold_spots(
                 act_res, multi_adj,
@@ -292,6 +295,15 @@ async def force_live_slice(payload: dict = Body(default={})):
             "timeline_order": 1,
         }
         saved = card_store.save(card)
+        if ember_embedding:
+            try:
+                labels = ", ".join(str(l) for l in (card.get("topic_labels") or []))
+                text = f"{title}\n{body}\n{labels}"
+                ok = await ember_embedding.generate_and_store(saved, "card", text)
+                if not ok:
+                    logger.warning("card embedding failed for %s", saved)
+            except Exception as e:
+                logger.warning("card embedding failed for %s: %s", saved, e)
         logger.info(f"live-slice manual: conv={conv_id[:12]} card={saved} nodes={len(nodes)}")
         return _ok({"card_id": saved, "nodes_sliced": len(nodes)})
     except Exception as e:

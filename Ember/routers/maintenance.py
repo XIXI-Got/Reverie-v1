@@ -8,7 +8,7 @@ from routers.deps import (
     logger,
     dedup_engine,
     sleep_engine,
-    ember_store,
+    card_store,
     ember_embedding,
     _ok,
     _err,
@@ -89,7 +89,7 @@ async def sleep_bridges(payload: dict = Body(default={})):
         max_bridges = max(1, min(int(payload.get("max_bridges", 20)), 100))
 
         result = await discover_sleep_bridges(
-            ember_store, ember_embedding, config,
+            card_store, ember_embedding, config,
             min_cosine=min_cosine, top_k=top_k, max_bridges=max_bridges,
         )
         return _ok(result.to_dict())

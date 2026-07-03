@@ -25,7 +25,7 @@ from embedding_engine import EmbeddingEngine
 from wander_types import WanderResult, WanderSeed, WanderHit
 
 if TYPE_CHECKING:
-    from ember_store import EmberStore
+    from card_store import CardStore
     from ember_embedding import EmberEmbeddingStore
 
 logger = logging.getLogger("ember.topic_mixer")
@@ -54,7 +54,7 @@ class TopicMixer:
     Phase 4: Vector-based random topic mixing / wandering.
 
     v2: supports dual data source path.
-      - ember_store + ember_embedding (new, primary)
+      - card_store + ember_embedding (new, primary)
       - bucket_mgr + embedding_engine (old, deprecated fallback)
     """
 
@@ -64,13 +64,13 @@ class TopicMixer:
         bucket_mgr: BucketManager,
         embedding_engine: EmbeddingEngine,
         *,
-        ember_store: "EmberStore | None" = None,
+        card_store: "CardStore | None" = None,
         ember_embedding: "EmberEmbeddingStore | None" = None,
     ):
         self.config = config or {}
         self.bucket_mgr = bucket_mgr
         self.embedding_engine = embedding_engine
-        self.ember_store = ember_store
+        self.card_store = card_store
         self.ember_embedding = ember_embedding
         self.w_cfg: dict[str, Any] = self.config.get("wander", {}) or {}
 
@@ -109,7 +109,7 @@ class TopicMixer:
         Select eligible candidates for wander mixing.
 
         v2 dual-path:
-          Primary: EmberStore.summaries (new storage)
+          Primary: CardStore (new storage)
           Fallback: BucketManager.list_all (old storage)
 
         Candidates must have:
@@ -125,8 +125,8 @@ class TopicMixer:
         min_idle_days = float(self.w_cfg.get("min_idle_days", 3))
         sample_size = int(self.w_cfg.get("sample_size", 5))
 
-        # --- New path: use EmberStore + EmberEmbedding ---
-        if self.ember_store and self.ember_embedding and self.ember_embedding.enabled:
+        # --- New path: use CardStore + EmberEmbedding ---
+        if self.card_store and self.ember_embedding and self.ember_embedding.enabled:
             return await self._get_candidates_new(
                 min_interest, min_idle_days, sample_size,
                 strategy=strategy,
@@ -147,9 +147,9 @@ class TopicMixer:
         context_query: str | None = None,
         context_keywords: list[str] | None = None,
     ) -> list[dict]:
-        """New path: EmberStore summaries with ember_embeddings."""
+        """New path: CardStore cards with ember_embeddings."""
         try:
-            embed_ids = await self.ember_embedding.list_all_ids(item_type="summary")
+            embed_ids = await self.ember_embedding.list_all_ids(item_type="card")
             embed_id_set = {eid for eid, etype in embed_ids}
         except Exception as e:
             logger.warning(f"Failed to read ember_embeddings for wander: {e}")
@@ -158,49 +158,20 @@ class TopicMixer:
         if not embed_id_set:
             return []
 
-        # Load all summaries via a broad query. In production this should be
-        # paginated; for typical memory counts (<10k) a full scan is acceptable.
         try:
-            all_cards = await self.ember_store.summaries.list_by_category(
-                user_id="",    # empty = all users, filter in-code
-                category=None,  # will skip this filter
-                limit=5000,
-            )
-            # Re-query without category filter workaround: direct SQL
-            import sqlite3 as _sq
-            conn = _sq.connect(self.ember_store.summaries.db_path)
-            rows = conn.execute(
-                "SELECT summary_id, title, category, timestamp, importance, "
-                "keywords_json, custom_scores_json, score "
-                "FROM summaries ORDER BY score DESC LIMIT 5000"
-            ).fetchall()
-            conn.close()
-
-            from types import SummaryCard
-            cards = []
-            for r in rows:
-                card = SummaryCard(
-                    id=r[0], title=r[1], category=r[2],
-                    timestamp=_parse_iso_stamp(r[3]) or datetime.now(),
-                    importance=float(r[4]),
-                    keywords=_safe_json_list(r[5]),
-                    custom_scores=_safe_json_dict(r[6]),
-                    score=float(r[7]),
-                )
-                cards.append(card)
+            cards = self.card_store.list_all()
         except Exception as e:
-            logger.warning(f"Failed to list summaries for wander: {e}")
+            logger.warning(f"Failed to list cards for wander: {e}")
             return []
 
         candidates: list[dict] = []
-        now = datetime.now()
 
         for card in cards:
-            if card.id not in embed_id_set:
+            cid = card.get("id")
+            if not cid or cid not in embed_id_set:
                 continue
 
-            # Interest filter (v2: custom_scores.interest restored as annotation slot)
-            cs = card.custom_scores or {}
+            cs = card.get("custom_scores") or {}
             try:
                 interest = float(cs.get("interest", 0.5))
             except (TypeError, ValueError):
@@ -208,21 +179,21 @@ class TopicMixer:
             if interest < min_interest:
                 continue
 
-            # Idle filter: last_active > timestamp fallback
-            days_idle = _days_since(card.timestamp)
+            ts_str = card.get("updated") or card.get("created") or ""
+            days_idle = _days_since(_parse_iso_stamp(str(ts_str)))
             if days_idle < min_idle_days:
                 continue
 
-            # Score threshold: skip near-expired cards
-            if card.score < 0.05:
+            score = float(card.get("score", 1.0) or 1.0)
+            if score < 0.05:
                 continue
 
             candidates.append({
-                "id": card.id,
-                "item_type": "summary",
+                "id": cid,
+                "item_type": "card",
                 "interest": interest,
-                "title": card.title,
-                "category": card.category,
+                "title": card.get("title") or cid,
+                "category": card.get("category") or "",
                 "days_idle": days_idle,
             })
 
@@ -509,7 +480,7 @@ class TopicMixer:
         result.seeds = [
             WanderSeed(
                 item_id=c["id"],
-                item_type=c.get("item_type", "summary"),
+                item_type=c.get("item_type", "card"),
                 title=c.get("title", ""),
                 category=c.get("category", ""),
                 interest=c.get("interest", 0.5),
@@ -536,7 +507,7 @@ class TopicMixer:
             if use_new:
                 raw_hits = await self.ember_embedding.search_by_vector(
                     synth, top_k=max(top_k, 1), min_cosine=min_cos,
-                    item_type="summary",
+                    item_type="card",
                 )
                 # (item_id, item_type, sim)
             else:
@@ -563,14 +534,14 @@ class TopicMixer:
         for hid, itype, sim in raw_hits:
             hit = {"item_id": hid, "item_type": itype, "similarity": sim}
             # Try to resolve title/category from ember_store
-            if self.ember_store and itype == "summary":
+            if self.card_store and itype == "card":
                 try:
-                    card = await self.ember_store.get_summary(hid)
+                    card = self.card_store.get(hid)
                     if card:
-                        hit["title"] = card.title
-                        hit["category"] = card.category
-                        hit["excerpt"] = (card.excerpt or card.summary or "")[:200]
-                        hit["keywords"] = card.keywords or []
+                        hit["title"] = card.get("title") or hid
+                        hit["category"] = card.get("category") or ""
+                        hit["excerpt"] = (card.get("excerpt") or card.get("summary") or "")[:200]
+                        hit["keywords"] = card.get("topic_labels") or []
                 except Exception:
                     pass
             hits.append(hit)
@@ -578,7 +549,7 @@ class TopicMixer:
         result.hits = [
             WanderHit(
                 item_id=h.get("item_id", ""),
-                item_type=h.get("item_type", "summary"),
+                item_type=h.get("item_type", "card"),
                 title=h.get("title", h.get("item_id", "")),
                 similarity=h.get("similarity", 0.0),
                 category=h.get("category", ""),
@@ -659,7 +630,7 @@ class TopicMixer:
                 if use_new:
                     new_hits = await self.ember_embedding.search_by_vector(
                         current_synth, top_k=top_k, min_cosine=min_cos,
-                        item_type="summary",
+                        item_type="card",
                     )
                 else:
                     raw = await self.embedding_engine.search_by_vector(

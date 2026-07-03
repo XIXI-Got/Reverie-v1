@@ -34,7 +34,7 @@ logger = logging.getLogger("ember.sleep")
 # ============================================================
 
 async def discover_sleep_bridges(
-    ember_store,
+    card_store,
     ember_embedding,
     config: dict,
     *,
@@ -67,38 +67,35 @@ async def discover_sleep_bridges(
         result.message = "Embedding engine not enabled"
         return result
 
-    # --- Load all summary cards with chain metadata ---
+    # --- Load all cards with chain metadata ---
     try:
-        conn = sqlite3.connect(ember_store.summaries.db_path)
-        rows = conn.execute(
-            "SELECT summary_id, title, timestamp, category, keywords_json, "
-            "chain_id, segment_group, prev_card_id, next_card_id, score "
-            "FROM summaries ORDER BY timestamp ASC"
-        ).fetchall()
-        conn.close()
+        raw_cards = card_store.list_all()
     except Exception as e:
-        logger.warning("discover_sleep_bridges: failed to load summaries: %s", e)
-        result.message = f"Failed to load summaries: {e}"
+        logger.warning("discover_sleep_bridges: failed to load cards: %s", e)
+        result.message = f"Failed to load cards: {e}"
         return result
 
-    if len(rows) < 2:
-        result.message = f"Need at least 2 cards, found {len(rows)}"
+    if len(raw_cards) < 2:
+        result.message = f"Need at least 2 cards, found {len(raw_cards)}"
         return result
-
-    import json
 
     cards: list[dict] = []
-    for r in rows:
+    for card in raw_cards:
+        cid = card.get("id")
+        if not cid:
+            continue
+        ts_str = card.get("updated") or card.get("created") or ""
         cards.append({
-            "id": r[0], "title": r[1] or "",
-            "timestamp": _parse_iso(r[2]),
-            "category": r[3] or "",
-            "keywords": _safe_json(r[4]),
-            "chain_id": r[5] or "",
-            "segment_group": r[6] or "",
-            "prev_card_id": r[7],
-            "next_card_id": r[8],
-            "score": float(r[9] or 1.0),
+            "id": cid,
+            "title": card.get("title") or "",
+            "timestamp": _parse_iso(ts_str),
+            "category": card.get("category") or "",
+            "keywords": card.get("topic_labels") or [],
+            "chain_id": card.get("chain_id") or "",
+            "segment_group": card.get("segment_group") or "",
+            "prev_card_id": card.get("prev_card_id"),
+            "next_card_id": card.get("next_card_id"),
+            "score": float(card.get("score", 1.0) or 1.0),
         })
 
     result.cards_scanned = len(cards)
@@ -106,7 +103,7 @@ async def discover_sleep_bridges(
     id_to_card = {c["id"]: c for c in cards}
 
     # --- Get embeddings ---
-    embed_ids = await ember_embedding.list_all_ids(item_type="summary")
+    embed_ids = await ember_embedding.list_all_ids(item_type="card")
     embed_id_set = {eid for eid, _ in embed_ids}
     emb_card_ids = [cid for cid in card_ids if cid in embed_id_set]
     result.cards_with_embedding = len(emb_card_ids)
@@ -126,7 +123,7 @@ async def discover_sleep_bridges(
         k = max(50, int(len(active_cards) * sample_rate))
         active_cards = random.sample(active_cards, k)
 
-    # --- For each card, find top-k similar via embedding ---
+    # --- For each card, find top-k similar via embedding search ---
     bridge_candidates: list[dict] = []
 
     for card in active_cards:
@@ -135,39 +132,36 @@ async def discover_sleep_bridges(
         if not vec:
             continue
 
-        # Build exclusion set for this card
-        excluded: set[str] = {cid}  # self
+        excluded: set[str] = {cid}
 
-        # Exclude prev/next chain neighbors
         if card["prev_card_id"] and card["prev_card_id"] in card_ids:
             excluded.add(card["prev_card_id"])
         if card["next_card_id"] and card["next_card_id"] in card_ids:
             excluded.add(card["next_card_id"])
 
-        # Exclude same segment_group
         sg = card["segment_group"]
 
-        # Find similar cards
-        sim_candidates: list[tuple[str, float]] = []
-        for other in active_cards:
-            oid = other["id"]
+        try:
+            hits = await ember_embedding.search_by_vector(
+                vec,
+                top_k=max(top_k * 3, top_k),
+                min_cosine=min_cosine,
+                item_type="card",
+            )
+        except Exception as e:
+            logger.debug("sleep bridge search failed for %s: %s", cid, e)
+            continue
+
+        kept = 0
+        for oid, _itype, sim in hits:
             if oid in excluded:
                 continue
-            # Exclude same segment_group
-            if sg and other["segment_group"] == sg:
-                continue
-            ovec = batch_embs.get(oid)
-            if not ovec:
-                continue
-            sim = ember_embedding.cosine_similarity(vec, ovec)
-            if sim >= min_cosine:
-                sim_candidates.append((oid, sim))
-
-        # Keep top-k per card
-        sim_candidates.sort(key=lambda x: x[1], reverse=True)
-        for oid, sim in sim_candidates[:top_k]:
             other_card = id_to_card.get(oid)
             if not other_card:
+                continue
+            if sg and other_card["segment_group"] == sg:
+                continue
+            if oid not in batch_embs:
                 continue
 
             time_gap = 0.0
@@ -189,6 +183,9 @@ async def discover_sleep_bridges(
                 "time_gap_days": time_gap,
                 "shared_keywords": shared_kw,
             })
+            kept += 1
+            if kept >= top_k:
+                break
 
     # Deduplicate: keep max similarity per (a,b) pair
     bridge_map: dict[tuple[str, str], dict] = {}
@@ -235,11 +232,11 @@ class SleepEngine:
     """
 
     def __init__(self, config: dict, bucket_mgr=None, embedding_engine=None,
-                 *, ember_store=None, ember_embedding=None):
+                 *, card_store=None, ember_embedding=None):
         self.config = config or {}
         self.bucket_mgr = bucket_mgr
         self.embedding_engine = embedding_engine
-        self.ember_store = ember_store
+        self.card_store = card_store
         self.ember_embedding = ember_embedding
         self.s_cfg: dict[str, Any] = self.config.get("sleep", {}) or {}
 
@@ -384,10 +381,10 @@ class SleepEngine:
         Falls back to legacy clustering + cross-cluster for old storage.
         """
         # v3 new path
-        if self.ember_store and self.ember_embedding and self.ember_embedding.enabled:
+        if self.card_store and self.ember_embedding and self.ember_embedding.enabled:
             try:
                 result = await discover_sleep_bridges(
-                    self.ember_store, self.ember_embedding, self.config,
+                    self.card_store, self.ember_embedding, self.config,
                 )
                 return result.message
             except Exception as e:

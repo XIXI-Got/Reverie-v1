@@ -74,7 +74,7 @@ from mcp.server.fastmcp import FastMCP
 from bucket_manager import BucketManager
 from dehydrator import Dehydrator
 from decay_engine import DecayEngine
-from dedup_engine import _extract_missing_keywords
+from dedup_engine import DedupEngine
 from embedding_engine import EmbeddingEngine
 from import_memory import ImportEngine
 from topic_mixer import TopicMixer
@@ -84,11 +84,13 @@ from subjective_time import SubjectiveTimeEngine, VALID_MODES
 from spreading_activation import activate as sa_activate, merge_scores as sa_merge, _sa_cfg, find_cold_spots
 from query_expansion import QueryExpander
 from llm_rerank import LLMReranker
+from memory_service import MemoryService
 from name_writeback import write_back_name_if_needed, suggest_name_from_embedding_text
 
 # --- v3 Cognitive pipeline ---
+from card_store import CardStore
 from ember_embedding import EmberEmbeddingStore
-from ember_store import EmberStore, load_cognitive_config
+from ember_store import EmberStore
 from utils import (
     load_config,
     setup_logging,
@@ -140,11 +142,18 @@ embedding_engine = EmbeddingEngine(config)            # Embedding engine first (
 bucket_mgr = BucketManager(config, embedding_engine=embedding_engine)  # Bucket manager / 记忆桶管理器
 dehydrator = Dehydrator(config)                      # Dehydrator / 脱水器
 subjective_time = SubjectiveTimeEngine(config)       # Phase 8: subjective tick + session mode
-decay_engine = DecayEngine(config, bucket_mgr, subjective_time=subjective_time)  # Decay engine / 衰减引擎
+dedup_engine = DedupEngine(config, bucket_mgr, embedding_engine, dehydrator)
+decay_engine = DecayEngine(
+    config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
+)  # Decay engine / 衰减引擎
+memory_service = MemoryService(
+    config, bucket_mgr, dehydrator, embedding_engine, decay_engine, subjective_time, dedup_engine,
+)
 import_engine = ImportEngine(config, bucket_mgr, dehydrator, embedding_engine)  # Import engine / 导入引擎
 # --- v3 Cognitive pipeline engines ---
 ember_embedding = EmberEmbeddingStore(config)
-ember_store = EmberStore(load_cognitive_config())
+ember_store = EmberStore(config)
+card_store = CardStore(config)
 try:
     ember_store.set_embedding_engine(ember_embedding)
 except Exception as e:
@@ -152,13 +161,13 @@ except Exception as e:
 
 topic_mixer = TopicMixer(
     config, bucket_mgr, embedding_engine,
-    ember_store=ember_store,
+    card_store=card_store,
     ember_embedding=ember_embedding,
 )
 try:
     sleep_engine = SleepEngine(
         config, bucket_mgr, embedding_engine,
-        ember_store=ember_store,
+        card_store=card_store,
         ember_embedding=ember_embedding,
     )
 except Exception as e:
@@ -526,117 +535,6 @@ async def ingest_endpoint(request):
     except Exception as e:
         logger.warning(f"/ingest handler unexpected error: {e}")
         return JSONResponse({"status": "error", "error": "internal error"}, status_code=500)
-
-
-# =============================================================
-# Internal helper: merge-or-create
-# 内部辅助：检查是否可合并，可以则合并，否则新建
-# Shared by hold and grow to avoid duplicate logic
-# hold 和 grow 共用，避免重复逻辑
-# =============================================================
-async def _merge_or_create(
-    content: str,
-    tags: list,
-    importance: int,
-    domain: list,
-    valence: float,
-    arousal: float,
-    name: str = "",
-) -> tuple[str, bool]:
-    """
-    Check if a similar bucket exists for merging; merge if so, create if not.
-    Returns (bucket_id_or_name, is_merged).
-    检查是否有相似桶可合并，有则合并，无则新建。
-    返回 (桶ID或名称, 是否合并)。
-    """
-    try:
-        existing = await bucket_mgr.search(content, limit=1, domain_filter=domain or None)
-    except Exception as e:
-        logger.warning(f"Search for merge failed, creating new / 合并搜索失败，新建: {e}")
-        existing = []
-
-    if existing and existing[0].get("score", 0) > config.get("merge_threshold", 75):
-        bucket = existing[0]
-        # --- Never merge into pinned/protected buckets ---
-        # --- 不合并到钉选/保护桶 ---
-        if not (bucket["metadata"].get("pinned") or bucket["metadata"].get("protected")):
-            try:
-                merged = await dehydrator.merge(bucket["content"], content)
-                # --- Enrich merged content with missing entities from embedding_text ---
-                embed_text = bucket["metadata"].get("embedding_text") or ""
-                if embed_text:
-                    missing = _extract_missing_keywords(merged, embed_text)
-                    if missing:
-                        merged = merged.rstrip() + (
-                            "\n【补充关键词：" + "、".join(missing) + "】"
-                        )
-                old_v = bucket["metadata"].get("valence", 0.5)
-                old_a = bucket["metadata"].get("arousal", 0.3)
-                merged_valence = round((old_v + valence) / 2, 2)
-                merged_arousal = round((old_a + arousal) / 2, 2)
-                await bucket_mgr.update(
-                    bucket["id"],
-                    content=merged,
-                    tags=list(set(bucket["metadata"].get("tags", []) + tags)),
-                    importance=max(bucket["metadata"].get("importance", 5), importance),
-                    domain=list(set(bucket["metadata"].get("domain", []) + domain)),
-                    valence=merged_valence,
-                    arousal=merged_arousal,
-                )
-                # --- Update embedding after merge (T3: use embedding_text if stored on target) ---
-                try:
-                    bucket_obj = await bucket_mgr.get(bucket["id"])
-                    embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text") if bucket_obj else None
-                    await embedding_engine.generate_and_store(bucket["id"], embed_text or merged)
-                except Exception:
-                    pass
-
-                # ── Name write-back: extract entities from embedding_text ──
-                try:
-                    if bucket_obj:
-                        await write_back_name_if_needed(
-                            bucket["id"], bucket_obj, bucket_mgr,
-                        )
-                except Exception:
-                    pass
-
-                return bucket["metadata"].get("name", bucket["id"]), True
-            except Exception as e:
-                logger.warning(f"Merge failed, creating new / 合并失败，新建: {e}")
-
-    bucket_id = await bucket_mgr.create(
-        content=content,
-        tags=tags,
-        importance=importance,
-        domain=domain,
-        valence=valence,
-        arousal=arousal,
-        name=name or None,
-        mode=subjective_time.mode,
-        created_tick=subjective_time.current_tick_for_memory(),
-    )
-    subjective_time.advance(1)
-    # --- Generate embedding for new bucket (T3: use embedding_text if stored) ---
-    try:
-        bucket_obj = await bucket_mgr.get(bucket_id)
-        embed_text = None
-        if bucket_obj:
-            embed_text = (bucket_obj.get("metadata") or {}).get("embedding_text")
-        embed_for_emb = embed_text if embed_text else content
-        await embedding_engine.generate_and_store(bucket_id, embed_for_emb)
-    except Exception:
-        pass
-
-    # ── Name write-back: extract entities from embedding_text ──
-    try:
-        if bucket_obj:
-            await write_back_name_if_needed(
-                bucket_id, bucket_obj, bucket_mgr,
-            )
-    except Exception:
-        pass
-
-    return bucket_id, False
 
 
 # =============================================================
@@ -1245,7 +1143,7 @@ async def hold(
         return f"📌钉选→{bucket_id} {','.join(domain)}"
 
     # --- Step 2: merge or create / 合并或新建 ---
-    result_name, is_merged = await _merge_or_create(
+    result_name, is_merged = await memory_service.hold_with_merge(
         content=content,
         tags=all_tags,
         importance=importance,
@@ -1292,7 +1190,7 @@ async def grow(content: str) -> str:
                 "domain": ["未分类"], "valence": 0.5, "arousal": 0.3,
                 "tags": [], "suggested_name": "",
             }
-        result_name, is_merged = await _merge_or_create(
+        result_name, is_merged = await memory_service.hold_with_merge(
             content=content.strip(),
             tags=analysis.get("tags", []),
             importance=analysis.get("importance", 5) if isinstance(analysis.get("importance"), int) else 5,
@@ -1322,7 +1220,7 @@ async def grow(content: str) -> str:
     # --- 逐条合并或新建（单条失败不影响其他）---
     for item in items:
         try:
-            result_name, is_merged = await _merge_or_create(
+            result_name, is_merged = await memory_service.hold_with_merge(
                 content=item["content"],
                 tags=item.get("tags", []),
                 importance=item.get("importance", 5),
@@ -1846,7 +1744,7 @@ async def spread(seed_ids_str: str = "") -> str:
 
         result = await sa_activate(
             ids, config, bucket_mgr, embedding_engine,
-            ember_store=ember_store,
+            card_store=card_store,
             ember_embedding=ember_embedding,
         )
         if not result.activated:

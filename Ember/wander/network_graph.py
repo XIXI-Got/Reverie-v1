@@ -21,7 +21,7 @@ from utils import load_config
 from wander_types import EdgeTypeWeights, NetworkNode, NetworkEdge
 
 if TYPE_CHECKING:
-    from ember_store import EmberStore
+    from card_store import CardStore
     from ember_embedding import EmberEmbeddingStore
 
 logger = logging.getLogger("ember.network")
@@ -390,13 +390,14 @@ async def build_network_graph(
 # ============================================================
 
 async def build_cognitive_network_graph(
-    ember_store: "EmberStore",
+    card_store: "CardStore",
     ember_embedding: "EmberEmbeddingStore | None",
     config: dict,
 ) -> dict[str, Any]:
-    """Build nodes + edges from EmberStore SummaryCards.
+    """Build nodes + edges from CardStore cards.
 
-    Edge kinds: chain_next, segment, source_shared, similarity.
+    Edge kinds: chain_next, segment (same chain_id), source_shared (topic_labels),
+    similarity.
     Returns same {nodes, edges, layout, meta} dict as legacy build_network_graph()
     for API backward compatibility.
     """
@@ -407,25 +408,20 @@ async def build_cognitive_network_graph(
     sim_th = thresholds["similarity_threshold"]
     edge_weights = EdgeTypeWeights.from_config(config.get("spreading_activation", {}))
 
-    # --- Load all summaries ---
     try:
-        conn = sqlite3.connect(ember_store.summaries.db_path)
-        rows = conn.execute(
-            "SELECT summary_id, title, category, score, chain_id, segment_group, "
-            "prev_card_id, next_card_id, source_event_ids_json, keywords_json "
-            "FROM summaries"
-        ).fetchall()
-        conn.close()
+        cards = card_store.list_all()
     except Exception as e:
-        logger.warning("build_cognitive_network_graph: failed to load summaries: %s", e)
+        logger.warning("build_cognitive_network_graph: failed to load cards: %s", e)
         return {"nodes": [], "edges": [], "layout": {}, "meta": {"error": str(e)}}
 
     nodes: list[dict] = []
     embeddings: dict[str, list[float]] = {}
     card_ids: set[str] = set()
 
-    for r in rows:
-        sid = r[0]
+    for card in cards:
+        sid = card.get("id")
+        if not sid:
+            continue
         card_ids.add(sid)
         has_emb = False
         if ember_embedding and ember_embedding.enabled:
@@ -437,12 +433,10 @@ async def build_cognitive_network_graph(
             except Exception:
                 pass
 
-        src_ids = _safe_json_list(r[8])
-        keywords = _safe_json_list(r[9])
-
         nodes.append(NetworkNode(
-            id=sid, name=r[1] or sid, type="summary",
-            category=r[2] or "", score=float(r[3] or 1.0),
+            id=sid, name=card.get("title") or sid, type="card",
+            category=card.get("category") or "",
+            score=float(card.get("score", 1.0) or 1.0),
             has_embedding=has_emb,
         ).to_dict())
 
@@ -450,9 +444,11 @@ async def build_cognitive_network_graph(
     edge_map: dict[tuple[str, str], dict] = {}
 
     # chain_next edges
-    for r in rows:
-        sid = r[0]
-        for nb in (r[6], r[7]):  # prev_card_id, next_card_id
+    for card in cards:
+        sid = card.get("id")
+        if not sid:
+            continue
+        for nb in (card.get("prev_card_id"), card.get("next_card_id")):
             if nb and nb in card_ids and nb != sid:
                 key = _canonical_pair(sid, nb)
                 if key not in edge_map:
@@ -462,13 +458,14 @@ async def build_cognitive_network_graph(
                         kind="chain_next",
                     ).to_dict()
 
-    # segment edges
-    by_segment: dict[str, list[str]] = {}
-    for r in rows:
-        sg = r[5] or ""
-        if sg:
-            by_segment.setdefault(sg, []).append(r[0])
-    for sg, members in by_segment.items():
+    # segment edges (same chain_id)
+    by_chain: dict[str, list[str]] = {}
+    for card in cards:
+        cid = card.get("id")
+        chain_id = card.get("chain_id") or ""
+        if cid and chain_id:
+            by_chain.setdefault(chain_id, []).append(cid)
+    for chain_id, members in by_chain.items():
         for i, a in enumerate(members):
             for b in members[i + 1:]:
                 key = _canonical_pair(a, b)
@@ -479,13 +476,17 @@ async def build_cognitive_network_graph(
                         kind="segment",
                     ).to_dict()
 
-    # source_shared edges
-    by_source: dict[str, set[str]] = {}
-    for r in rows:
-        src_ids = _safe_json_list(r[8])
-        for evt_id in src_ids:
-            by_source.setdefault(evt_id, set()).add(r[0])
-    for evt_id, member_set in by_source.items():
+    # source_shared edges (shared topic_labels)
+    by_label: dict[str, set[str]] = {}
+    for card in cards:
+        cid = card.get("id")
+        if not cid:
+            continue
+        for label in card.get("topic_labels") or []:
+            label_s = str(label).strip()
+            if label_s:
+                by_label.setdefault(label_s, set()).add(cid)
+    for label, member_set in by_label.items():
         members = list(member_set)
         for i, a in enumerate(members):
             for b in members[i + 1:]:
