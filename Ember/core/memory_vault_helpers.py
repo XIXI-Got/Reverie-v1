@@ -166,6 +166,10 @@ def enrich_group_list_item(
             cid = str(chain.get("id") or "")
             cards = _cards_for_chain(card_store, cid)
             memory_count += _chain_memory_count(chain, cards)
+            # Prefer first card title as group preview over raw dialogue text
+            if not preview or preview == _opening_snippet(chains[0]):
+                if cards and cards[0].get("title"):
+                    preview = cards[0].get("title") or preview
 
     item: dict[str, Any] = {
         "id": group.get("id"),
