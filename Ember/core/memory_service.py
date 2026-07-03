@@ -1020,3 +1020,183 @@ class MemoryService:
             })
             results.append(res)
         return f"整理 {len(results)} 条:\n" + "\n".join(results) if results else "未能拆分出有效记忆。"
+
+    async def pulse_data(
+        self, include_archive: bool = False, *, decay_running: bool = False,
+    ) -> dict:
+        try:
+            stats = await self.bucket_mgr.get_stats()
+        except Exception as e:
+            return {"mode": "error", "message": f"获取系统状态失败: {e}"}
+
+        status = {
+            "permanent_count": stats["permanent_count"],
+            "dynamic_count": stats["dynamic_count"],
+            "archive_count": stats["archive_count"],
+            "total_size_kb": stats["total_size_kb"],
+            "decay_running": decay_running,
+        }
+
+        try:
+            buckets = await self.bucket_mgr.list_all(include_archive=include_archive)
+        except Exception as e:
+            return {"mode": "partial", "status": status, "list_error": str(e)}
+
+        lines = []
+        for b in buckets:
+            meta = b.get("metadata", {})
+            if meta.get("pinned") or meta.get("protected"):
+                icon = "📌"
+            elif meta.get("type") == "permanent":
+                icon = "📦"
+            elif meta.get("type") == "feel":
+                icon = "🫧"
+            elif meta.get("type") == "archived":
+                icon = "🗄️"
+            elif meta.get("resolved", False):
+                icon = "✅"
+            else:
+                icon = "💭"
+            try:
+                score = self.decay_engine.calculate_score(meta)
+            except Exception:
+                score = 0.0
+            lines.append({
+                "icon": icon,
+                "name": meta.get("name", b["id"]),
+                "bucket_id": b["id"],
+                "resolved": bool(meta.get("resolved", False)),
+                "domains": meta.get("domain", []),
+                "valence": meta.get("valence", 0.5),
+                "arousal": meta.get("arousal", 0.3),
+                "importance": meta.get("importance", "?"),
+                "score": score,
+                "tags": meta.get("tags", []),
+            })
+
+        return {"mode": "ok", "status": status, "lines": lines, "empty": not buckets}
+
+    async def recall_data(self) -> dict:
+        await self.decay_engine.ensure_started()
+        try:
+            all_buckets = await self.bucket_mgr.list_all(include_archive=False)
+        except Exception as e:
+            logger.error(f"recall list buckets failed: {e}")
+            return {"mode": "error", "message": "记忆系统暂时无法访问。"}
+
+        candidates = [
+            b for b in all_buckets
+            if b["metadata"].get("type") not in ("permanent", "feel")
+            and not b["metadata"].get("pinned", False)
+            and not b["metadata"].get("protected", False)
+            and not is_news_domain(b["metadata"])
+        ]
+        candidates.sort(key=lambda b: b["metadata"].get("created", ""), reverse=True)
+        recent = candidates[:10]
+
+        if not recent:
+            return {"mode": "empty", "message": "没有需要消化的新记忆。"}
+
+        parts = []
+        for b in recent:
+            meta = b["metadata"]
+            parts.append({
+                "name": meta.get("name", b["id"]),
+                "bucket_id": b["id"],
+                "resolved": bool(meta.get("resolved", False)),
+                "domains": meta.get("domain", []),
+                "valence": meta.get("valence", 0.5),
+                "arousal": meta.get("arousal", 0.3),
+                "created": meta.get("created", ""),
+                "content_preview": strip_wikilinks(b["content"][:500]),
+            })
+
+        connection_hint = ""
+        if self.embedding_engine and self.embedding_engine.enabled and len(recent) >= 2:
+            try:
+                best_pair = None
+                best_sim = 0.0
+                ids = [b["id"] for b in recent]
+                names = {b["id"]: b["metadata"].get("name", b["id"]) for b in recent}
+                embeddings = {}
+                for bid in ids:
+                    emb = await self.embedding_engine.get_embedding(bid)
+                    if emb is not None:
+                        embeddings[bid] = emb
+                for i, id_a in enumerate(ids):
+                    for id_b in ids[i + 1:]:
+                        if id_a in embeddings and id_b in embeddings:
+                            sim = self.embedding_engine._cosine_similarity(
+                                embeddings[id_a], embeddings[id_b],
+                            )
+                            if sim > best_sim:
+                                best_sim = sim
+                                best_pair = (id_a, id_b)
+                if best_pair and best_sim > 0.5:
+                    connection_hint = (
+                        f"\n💭 [{names[best_pair[0]]}] 和 [{names[best_pair[1]]}] "
+                        f"似乎有关联 (相似度:{best_sim:.2f})——不替你下结论，你自己想。\n"
+                    )
+            except Exception as e:
+                logger.warning(f"recall connection hint failed: {e}")
+
+        crystal_hint = ""
+        if self.embedding_engine and self.embedding_engine.enabled:
+            try:
+                feels = [b for b in all_buckets if b["metadata"].get("type") == "feel"]
+                if len(feels) >= 3:
+                    feel_embeddings = {}
+                    for f in feels:
+                        emb = await self.embedding_engine.get_embedding(f["id"])
+                        if emb is not None:
+                            feel_embeddings[f["id"]] = emb
+                    for fid, femb in feel_embeddings.items():
+                        similar_feels = []
+                        for oid, oemb in feel_embeddings.items():
+                            if oid != fid:
+                                sim = self.embedding_engine._cosine_similarity(femb, oemb)
+                                if sim > 0.7:
+                                    similar_feels.append(oid)
+                        if len(similar_feels) >= 2:
+                            feel_bucket = next((f for f in feels if f["id"] == fid), None)
+                            if feel_bucket and not feel_bucket["metadata"].get("pinned"):
+                                preview = strip_wikilinks(feel_bucket["content"][:80])
+                                crystal_hint = (
+                                    f"\n🔮 你已经写过 {len(similar_feels)+1} 条相似的 feel "
+                                    f"（围绕「{preview}…」）。"
+                                    f"如果这已经是确信而不只是感受了，"
+                                    f"你可以用 hold(content=\"...\", pinned=True) 升级它。"
+                                    f"不急，你自己决定。\n"
+                                )
+                                break
+            except Exception as e:
+                logger.warning(f"recall crystallization hint failed: {e}")
+
+        return {
+            "mode": "ok",
+            "parts": parts,
+            "connection_hint": connection_hint,
+            "crystal_hint": crystal_hint,
+            "webhook": {"recent": len(recent)},
+        }
+
+    @staticmethod
+    def context_peek_data(
+        conv_buffer: list[str],
+        last_auto_retrieval: dict | None,
+        config: dict,
+    ) -> dict:
+        cb_cfg = config.get("context_buffer", {}) or {}
+        ws = cb_cfg.get("window_size", 5)
+        turns = conv_buffer[-ws:] if conv_buffer else []
+        buf_lines = []
+        for i, t in enumerate(turns, 1):
+            short = t if len(t) <= 220 else t[:220] + "…"
+            buf_lines.append(f"[{i}] {short}")
+        return {
+            "mode": "ok",
+            "window_size": ws,
+            "turn_count": len(turns),
+            "buffer_lines": buf_lines,
+            "last_auto_retrieval": last_auto_retrieval,
+        }

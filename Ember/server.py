@@ -76,7 +76,7 @@ from utils import (
 from subjective_time import VALID_MODES
 from spreading_activation import activate as sa_activate, merge_scores as sa_merge, _sa_cfg, find_cold_spots
 from name_writeback import write_back_name_if_needed, suggest_name_from_embedding_text
-from tool_formatters import format_breath_text
+from tool_formatters import format_breath_text, format_pulse_text, format_recall_text, format_context_peek_text
 
 ensure_dotenv()
 
@@ -671,123 +671,15 @@ async def pulse(include_archive: bool = False) -> str:
 async def recall() -> str:
     """回忆——读取最近新增的记忆桶,供你自省。读完后可以trace(resolved=1)放下,或hold(feel=True)写感受。
     （dream() 已更名为 recall()，旧调用会自动转发并提示更新。）"""
-    await decay_engine.ensure_started()
+    data = await memory_service.recall_data()
+    text = format_recall_text(data)
+    webhook = data.get("webhook")
+    if webhook:
+        await _fire_webhook("dream", {**webhook, "chars": len(text)})
+    return text
 
-    try:
-        all_buckets = await bucket_mgr.list_all(include_archive=False)
-    except Exception as e:
-        logger.error(f"Dream failed to list buckets: {e}")
-        return "记忆系统暂时无法访问。"
 
-    # --- Filter: recent surface-level dynamic buckets (not permanent/pinned/feel) ---
-    candidates = [
-        b for b in all_buckets
-        if b["metadata"].get("type") not in ("permanent", "feel")
-        and not b["metadata"].get("pinned", False)
-        and not b["metadata"].get("protected", False)
-        and not is_news_domain(b["metadata"])  # Phase 6: news excluded from recall/dream self-reflection
-    ]
-
-    # --- Sort by creation time desc, take top 10 ---
-    candidates.sort(key=lambda b: b["metadata"].get("created", ""), reverse=True)
-    recent = candidates[:10]
-
-    if not recent:
-        return "没有需要消化的新记忆。"
-
-    parts = []
-    for b in recent:
-        meta = b["metadata"]
-        resolved_tag = " [已解决]" if meta.get("resolved", False) else " [未解决]"
-        domains = ",".join(meta.get("domain", []))
-        val = meta.get("valence", 0.5)
-        aro = meta.get("arousal", 0.3)
-        created = meta.get("created", "")
-        parts.append(
-            f"[{meta.get('name', b['id'])}]{resolved_tag} "
-            f"主题:{domains} V{val:.1f}/A{aro:.1f} "
-            f"创建:{created}\n"
-            f"ID: {b['id']}\n"
-            f"{strip_wikilinks(b['content'][:500])}"
-        )
-
-    header = (
-        "=== Dreaming ===\n"
-        "以下是你最近的记忆。用第一人称想：\n"
-        "- 这些东西里有什么在你这里留下了重量？\n"
-        "- 有什么还没想清楚？\n"
-        "- 有什么可以放下了？\n"
-        "想完之后：值得放下的用 trace(bucket_id, resolved=1)；\n"
-        "有沉淀的用 hold(content=\"...\", feel=True, source_bucket=\"bucket_id\", valence=你的感受) 写下来。\n"
-        "valence 是你对这段记忆的感受，不是事件本身的情绪。\n"
-        "没有沉淀就不写，不强迫产出。\n"
-    )
-
-    # --- Connection hint: find most similar pair via embeddings ---
-    connection_hint = ""
-    if embedding_engine and embedding_engine.enabled and len(recent) >= 2:
-        try:
-            best_pair = None
-            best_sim = 0.0
-            ids = [b["id"] for b in recent]
-            names = {b["id"]: b["metadata"].get("name", b["id"]) for b in recent}
-            embeddings = {}
-            for bid in ids:
-                emb = await embedding_engine.get_embedding(bid)
-                if emb is not None:
-                    embeddings[bid] = emb
-            for i, id_a in enumerate(ids):
-                for id_b in ids[i+1:]:
-                    if id_a in embeddings and id_b in embeddings:
-                        sim = embedding_engine._cosine_similarity(embeddings[id_a], embeddings[id_b])
-                        if sim > best_sim:
-                            best_sim = sim
-                            best_pair = (id_a, id_b)
-            if best_pair and best_sim > 0.5:
-                connection_hint = (
-                    f"\n💭 [{names[best_pair[0]]}] 和 [{names[best_pair[1]]}] "
-                    f"似乎有关联 (相似度:{best_sim:.2f})——不替你下结论，你自己想。\n"
-                )
-        except Exception as e:
-            logger.warning(f"Dream connection hint failed: {e}")
-
-    # --- Feel crystallization hint: detect repeated feel themes ---
-    crystal_hint = ""
-    if embedding_engine and embedding_engine.enabled:
-        try:
-            feels = [b for b in all_buckets if b["metadata"].get("type") == "feel"]
-            if len(feels) >= 3:
-                feel_embeddings = {}
-                for f in feels:
-                    emb = await embedding_engine.get_embedding(f["id"])
-                    if emb is not None:
-                        feel_embeddings[f["id"]] = emb
-                # Find clusters: feels with similarity > 0.7 to at least 2 others
-                for fid, femb in feel_embeddings.items():
-                    similar_feels = []
-                    for oid, oemb in feel_embeddings.items():
-                        if oid != fid:
-                            sim = embedding_engine._cosine_similarity(femb, oemb)
-                            if sim > 0.7:
-                                similar_feels.append(oid)
-                    if len(similar_feels) >= 2:
-                        feel_bucket = next((f for f in feels if f["id"] == fid), None)
-                        if feel_bucket and not feel_bucket["metadata"].get("pinned"):
-                            content_preview = strip_wikilinks(feel_bucket["content"][:80])
-                            crystal_hint = (
-                                f"\n🔮 你已经写过 {len(similar_feels)+1} 条相似的 feel "
-                                f"（围绕「{content_preview}…」）。"
-                                f"如果这已经是确信而不只是感受了，"
-                                f"你可以用 hold(content=\"...\", pinned=True) 升级它。"
-                                f"不急，你自己决定。\n"
-                            )
-                            break
-        except Exception as e:
-            logger.warning(f"Dream crystallization hint failed: {e}")
-
-    final_text = header + "\n---\n".join(parts) + connection_hint + crystal_hint
-    await _fire_webhook("dream", {"recent": len(recent), "chars": len(final_text)})
-    return final_text
+# =============================================================
 
 
 # =============================================================
@@ -823,34 +715,13 @@ async def context_peek() -> str:
     仅当你判断相关性高时，才自然地像“忽然想起”一样融入你的回复或后续 hold/feel 里；若不相关或不确定，直接忽略本结果即可，切勿生硬引用或强制提及。
     设计目的是悄无声息地帮助长对话中自动连通几轮前的话题（例如 AI、哲学相关记忆），而非强制上下文注入。"""
     try:
-        cb_cfg = config.get("context_buffer", {}) or {}
-        ws = cb_cfg.get("window_size", 5)
-        turns = _conv_buffer[-ws:] if _conv_buffer else []
-        buf_lines = []
-        for i, t in enumerate(turns, 1):
-            short = t if len(t) <= 220 else t[:220] + "…"
-            buf_lines.append(f"[{i}] {short}")
-        buf_part = "\n".join(buf_lines) if buf_lines else "(缓冲区为空，尚未积累足够对话轮次)"
-
-        if _last_auto_retrieval:
-            la = _last_auto_retrieval
-            auto_part = (
-                f"触发轮次: 第 {la.get('turn')} 轮\n"
-                f"触发时 query 片段: {la.get('query_snippet', '')}\n"
-                f"内部 breath 检索摘要:\n{la.get('result', '(无结果)')}"
-            )
-        else:
-            auto_part = "尚无自动唤起记录（需积累至少 trigger_every 轮对话内容后首次触发）"
-
-        return (
-            f"=== Phase 3 对话上下文 Buffer (window={ws}, 当前积累 {len(turns)} 轮) ===\n"
-            f"{buf_part}\n\n"
-            f"=== 最近一次自动唤起 (in-RAM) ===\n{auto_part}\n\n"
-            f"提示: 本结果仅供参考。若高度相关，可自然融入对话；否则请忽略。"
-        )
+        data = memory_service.context_peek_data(_conv_buffer, _last_auto_retrieval, config)
+        return format_context_peek_text(data)
     except Exception:
-        # silent fail as required
         return ""
+
+
+# =============================================================
 
 
 # =============================================================

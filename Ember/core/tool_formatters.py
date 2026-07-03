@@ -63,3 +63,101 @@ def format_breath_text(data: dict) -> str:
 def format_breath_chat_text(data: dict) -> str:
     """Alias for chat modes; same output as format_breath_text for chat_* modes."""
     return format_breath_text(data)
+
+def format_pulse_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "获取系统状态失败。")
+    status = data.get("status") or {}
+    header = (
+        f"=== Reverie 记忆系统 ===\n"
+        f"固化记忆桶: {status.get('permanent_count', 0)} 个\n"
+        f"动态记忆桶: {status.get('dynamic_count', 0)} 个\n"
+        f"归档记忆桶: {status.get('archive_count', 0)} 个\n"
+        f"总存储大小: {status.get('total_size_kb', 0):.1f} KB\n"
+        f"衰减引擎: {'运行中' if status.get('decay_running') else '已停止'}\n"
+    )
+    if mode == "partial":
+        return header + f"\n列出记忆桶失败: {data.get('list_error', '')}"
+    if data.get("empty"):
+        return header + "\n记忆库为空。"
+    lines = []
+    for row in data.get("lines") or []:
+        resolved_tag = " [已解决]" if row.get("resolved") else ""
+        domains = ",".join(row.get("domains") or [])
+        val = row.get("valence", 0.5)
+        aro = row.get("arousal", 0.3)
+        tags = ",".join(row.get("tags") or [])
+        lines.append(
+            f"{row.get('icon', '💭')} [{row.get('name', '')}]{resolved_tag} "
+            f"bucket_id:{row.get('bucket_id', '')} "
+            f"主题:{domains} "
+            f"情感:V{val:.1f}/A{aro:.1f} "
+            f"重要:{row.get('importance', '?')} "
+            f"权重:{row.get('score', 0):.2f} "
+            f"标签:{tags}"
+        )
+    return header + "\n=== 记忆列表 ===\n" + "\n".join(lines)
+
+
+def format_recall_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "记忆系统暂时无法访问。")
+    if mode == "empty":
+        return data.get("message", "没有需要消化的新记忆。")
+    header = (
+        "=== Dreaming ===\n"
+        "以下是你最近的记忆。用第一人称想：\n"
+        "- 这些东西里有什么在你这里留下了重量？\n"
+        "- 有什么还没想清楚？\n"
+        "- 有什么可以放下了？\n"
+        "想完之后：值得放下的用 trace(bucket_id, resolved=1)；\n"
+        "有沉淀的用 hold(content=\"...\", feel=True, source_bucket=\"bucket_id\", valence=你的感受) 写下来。\n"
+        "valence 是你对这段记忆的感受，不是事件本身的情绪。\n"
+        "没有沉淀就不写，不强迫产出。\n"
+    )
+    parts = []
+    for p in data.get("parts") or []:
+        resolved_tag = " [已解决]" if p.get("resolved") else " [未解决]"
+        domains = ",".join(p.get("domains") or [])
+        parts.append(
+            f"[{p.get('name', '')}]{resolved_tag} "
+            f"主题:{domains} V{p.get('valence', 0.5):.1f}/A{p.get('arousal', 0.3):.1f} "
+            f"创建:{p.get('created', '')}\n"
+            f"ID: {p.get('bucket_id', '')}\n"
+            f"{p.get('content_preview', '')}"
+        )
+    return (
+        header + "\n---\n".join(parts)
+        + (data.get("connection_hint") or "")
+        + (data.get("crystal_hint") or "")
+    )
+
+
+def format_context_peek_text(data: dict) -> str:
+    if data.get("mode") != "ok":
+        return ""
+    ws = data.get("window_size", 5)
+    turns = data.get("turn_count", 0)
+    buf_lines = data.get("buffer_lines") or []
+    buf_part = (
+        "\n".join(buf_lines)
+        if buf_lines
+        else "(缓冲区为空，尚未积累足够对话轮次)"
+    )
+    la = data.get("last_auto_retrieval")
+    if la:
+        auto_part = (
+            f"触发轮次: 第 {la.get('turn')} 轮\n"
+            f"触发时 query 片段: {la.get('query_snippet', '')}\n"
+            f"内部 breath 检索摘要:\n{la.get('result', '(无结果)')}"
+        )
+    else:
+        auto_part = "尚无自动唤起记录（需积累至少 trigger_every 轮对话内容后首次触发）"
+    return (
+        f"=== Phase 3 对话上下文 Buffer (window={ws}, 当前积累 {turns} 轮) ===\n"
+        f"{buf_part}\n\n"
+        f"=== 最近一次自动唤起 (in-RAM) ===\n{auto_part}\n\n"
+        f"提示: 本结果仅供参考。若高度相关，可自然融入对话；否则请忽略。"
+    )
