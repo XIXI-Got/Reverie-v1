@@ -1,41 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
-import { api, type ImportConversationResult } from '../lib/api'
+import { useEffect, useState } from 'react'
 import { useT } from '../contexts/LanguageContext'
+import { api, type ImportConversationResult } from '../lib/api'
+import { useMemoryChainsQuery } from '../lib/queries'
 
 type Props = {
   onClose: () => void
   batchGroupId?: string | null
   onImported?: (result: ImportConversationResult) => void
   onViewGroup?: (groupId: string) => void
-}
-
-async function pollSliceStatus(
-  chainId: string,
-  groupId: string,
-  signal: AbortSignal,
-  t: (key: string) => string,
-): Promise<ImportConversationResult> {
-  for (let i = 0; i < 120; i++) {
-    if (signal.aborted) throw new Error(t('import.cancelled'))
-    const data = await api.listMemoryChains(groupId)
-    const chain = (data.chains || []).find(c => c.id === chainId)
-    const status = chain?.slice_status
-    if (status === 'done') {
-      return {
-        chain_id: chainId,
-        memory_group_id: groupId,
-        turn_count: chain?.turn_count,
-        storage_mode: chain?.storage_mode,
-        slice_status: 'done',
-        card_count: chain?.card_count,
-      }
-    }
-    if (status === 'failed') {
-      throw new Error(chain?.slice_error || t('import.sliceFailed'))
-    }
-    await new Promise(r => setTimeout(r, 3000))
-  }
-  throw new Error(t('import.slicePending'))
 }
 
 function sliceStatusLabel(status: string | undefined, t: (key: string) => string): string {
@@ -68,16 +40,49 @@ export function ImportMemoryPanel({
   const [toneAnchorEdit, setToneAnchorEdit] = useState('')
   const [savingStyle, setSavingStyle] = useState(false)
   const [styleSaveMsg, setStyleSaveMsg] = useState('')
-  const pollRef = useRef<AbortController | null>(null)
+  const [pollChainId, setPollChainId] = useState<string | null>(null)
+  const [pollGroupId, setPollGroupId] = useState<string | null>(null)
 
-  useEffect(() => () => pollRef.current?.abort(), [])
+  const chainsQuery = useMemoryChainsQuery(pollGroupId, pollChainId, slicing)
+
+  useEffect(() => {
+    if (!slicing || !pollChainId || !pollGroupId || !chainsQuery.data) return
+    const chain = (chainsQuery.data.chains || []).find(c => c.id === pollChainId)
+    const status = chain?.slice_status
+    if (status === 'done') {
+      setResult(prev => ({
+        ...(prev || {
+          chain_id: pollChainId,
+          memory_group_id: pollGroupId,
+        }),
+        chain_id: pollChainId,
+        memory_group_id: pollGroupId,
+        turn_count: chain?.turn_count,
+        storage_mode: chain?.storage_mode,
+        slice_status: 'done',
+        card_count: chain?.card_count,
+      }))
+      setSlicing(false)
+      setPollChainId(null)
+      setPollGroupId(null)
+    } else if (status === 'failed') {
+      setResult(prev => prev ? {
+        ...prev,
+        slice_error: chain?.slice_error || t('import.sliceFailed'),
+      } : prev)
+      setSlicing(false)
+      setPollChainId(null)
+      setPollGroupId(null)
+    }
+  }, [chainsQuery.data, pollChainId, pollGroupId, slicing, t])
 
   async function handleSubmit() {
     const body = text.trim()
     if (!body || importing) return
     setImporting(true)
     setError('')
-    pollRef.current?.abort()
+    setPollChainId(null)
+    setPollGroupId(null)
     try {
       const res = await api.importConversation({
         text: body,
@@ -99,17 +104,8 @@ export function ImportMemoryPanel({
         && !['done', 'skipped', 'failed'].includes(res.slice_status)
       ) {
         setSlicing(true)
-        const ac = new AbortController()
-        pollRef.current = ac
-        try {
-          const done = await pollSliceStatus(res.chain_id, res.memory_group_id, ac.signal, t)
-          setResult(prev => ({ ...prev, ...done }))
-        } catch (e: unknown) {
-          const msg = e instanceof Error ? e.message : t('import.statusUnknown')
-          setResult(prev => prev ? { ...prev, slice_error: msg } : prev)
-        } finally {
-          setSlicing(false)
-        }
+        setPollChainId(res.chain_id)
+        setPollGroupId(res.memory_group_id)
       }
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : t('import.importFailed'))

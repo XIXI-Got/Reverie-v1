@@ -1,32 +1,14 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
+import { useState, useLayoutEffect, useRef, useCallback, useEffect } from 'react'
 import { useT } from '../contexts/LanguageContext'
-import { api } from '../lib/api'
+import { modeToMascotState, useSessionQuery } from '../lib/queries'
 
 export type MascotState = 'idle' | 'sleeping' | 'wandering'
 
-export function modeToMascotState(mode?: string): MascotState {
-  const m = (mode || 'companion').toLowerCase()
-  if (m === 'sleep' || m === 'transient') return 'sleeping'
-  if (m === 'wander' || m === 'playful') return 'wandering'
-  return 'idle'
-}
+export { modeToMascotState } from '../lib/queries'
 
-export function useMascotState(pollMs = 30_000): MascotState {
-  const [state, setState] = useState<MascotState>('idle')
-
-  useEffect(() => {
-    let cancelled = false
-    const refresh = () => {
-      api.getSession()
-        .then(s => { if (!cancelled) setState(modeToMascotState(s?.mode)) })
-        .catch(() => {})
-    }
-    refresh()
-    const id = setInterval(refresh, pollMs)
-    return () => { cancelled = true; clearInterval(id) }
-  }, [pollMs])
-
-  return state
+export function useMascotState(): MascotState {
+  const { data } = useSessionQuery()
+  return modeToMascotState(data?.mode)
 }
 
 type EyeOffset = { x: number; y: number }

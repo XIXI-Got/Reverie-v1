@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
 import { useT } from '../contexts/LanguageContext'
-import { api, type MemoryGroupSummary } from '../lib/api'
+import { type MemoryGroupSummary } from '../lib/api'
+import { useMemoryGroupsQuery } from '../lib/queries'
 import { setLastMemoryGroupId } from '../lib/memoryGroupPrefs'
 
 type Props = {
@@ -32,27 +32,15 @@ export function MemoryGroupPicker({
   const { t } = useT()
   const resolvedDisabledHint = disabledHint ?? t('memories.unavailable')
   const resolvedEmptyHint = emptyHint ?? t('memories.noGroups')
-  const [groups, setGroups] = useState<MemoryGroupSummary[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const data = await api.listMemoryGroups()
-      setGroups(data.groups || [])
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : t('memories.loadGroupsFailed'))
-      setGroups([])
-    } finally {
-      setLoading(false)
-    }
-  }, [t])
-
-  useEffect(() => {
-    load()
-  }, [load])
+  const {
+    data: groups = [],
+    isLoading: loading,
+    isError,
+    error: queryError,
+  } = useMemoryGroupsQuery()
+  const error = isError
+    ? (queryError instanceof Error ? queryError.message : t('memories.loadGroupsFailed'))
+    : ''
 
   function handleSelect(id: string) {
     const g = groups.find(x => x.id === id)

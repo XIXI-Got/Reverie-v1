@@ -3,11 +3,34 @@ import { auth } from '../lib/api'
 import { useT } from '../contexts/LanguageContext'
 import { LanguageToggle } from './LanguageToggle'
 
-export function DashboardAuthGate({ setupNeeded, onAuth }: { setupNeeded: boolean; onAuth: () => void }) {
+type DashboardAuthGateProps =
+  | { connectFailed: true; onRetry: () => void; setupNeeded?: never; onAuth?: never }
+  | { connectFailed?: false; setupNeeded: boolean; onAuth: () => void; onRetry?: never }
+
+export function DashboardAuthGate(props: DashboardAuthGateProps) {
   const { t } = useT()
   const [pwd,  setPwd]  = useState('')
   const [pwd2, setPwd2] = useState('')
   const [err,  setErr]  = useState('')
+
+  if (props.connectFailed) {
+    return (
+      <div className="auth-overlay">
+        <div className="auth-card">
+          <div className="auth-lang-toggle">
+            <LanguageToggle />
+          </div>
+          <div className="auth-brand">{t('auth.brand')}</div>
+          <div className="auth-sub">{t('auth.connectFailed')}</div>
+          <button className="auth-btn" onClick={props.onRetry}>
+            {t('auth.retry')}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  const { setupNeeded, onAuth } = props
 
   async function handleSubmit() {
     setErr('')

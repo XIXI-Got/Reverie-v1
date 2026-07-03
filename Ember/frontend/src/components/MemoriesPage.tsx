@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import type { BucketMeta } from '../lib/api'
 import { MemoryVaultPage } from './MemoryVaultPage'
 import { MemoryCard, MemoryCardSkeleton } from './MemoryCard'
@@ -12,23 +12,15 @@ export function MemoriesPage({
   buckets,
   loading,
   onSelect,
-  vaultGroupId,
-  onClearVaultGroup,
 }: {
   buckets: BucketMeta[]
   loading: boolean
   onSelect: (b: BucketMeta) => void
-  vaultGroupId?: string | null
-  onClearVaultGroup?: () => void
 }) {
   const { t } = useT()
   const [tab, setTab] = useState<'vault' | 'legacy'>('vault')
   const [filter, setFilter] = useState<MemoryFilter>('all')
   const [domainsExpanded, setDomainsExpanded] = useState(false)
-
-  useEffect(() => {
-    if (vaultGroupId) setTab('vault')
-  }, [vaultGroupId])
 
   const domains = useMemo(() => {
     const set = new Set<string>()
@@ -98,7 +90,7 @@ export function MemoriesPage({
         <button
           type="button"
           className={`filter-btn${tab === 'legacy' ? ' active' : ''}`}
-          onClick={() => { setTab('legacy'); onClearVaultGroup?.() }}
+          onClick={() => setTab('legacy')}
         >
           {t('memories.tabLegacy')}
         </button>
@@ -107,7 +99,7 @@ export function MemoriesPage({
       {statsRow}
 
       {tab === 'vault' ? (
-        <MemoryVaultPage initialGroupId={vaultGroupId} />
+        <MemoryVaultPage />
       ) : (
         <>
       <div className="filter-bar">

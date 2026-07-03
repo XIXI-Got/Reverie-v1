@@ -93,6 +93,8 @@ export const en: Messages = {
     passwordMismatchShort: 'Passwords do not match',
     setupFailed: 'Setup failed',
     passwordError: 'Wrong password',
+    connectFailed: 'Cannot connect to server',
+    retry: 'Retry',
   },
   home: {
     taglineSleeping: 'Resting, memories settling…',
@@ -120,6 +122,7 @@ export const en: Messages = {
     newConversation: 'New conversation',
     openTools: 'Open toolbar',
     brandNew: 'Brand new',
+    blankNew: 'Blank chat',
     importNew: 'New from import',
     conversationList: 'Conversations',
     importMemory: 'Import memory',

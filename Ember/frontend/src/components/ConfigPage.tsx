@@ -1,5 +1,13 @@
 import { useState, useEffect } from 'react'
-import { api, auth, type SystemStatus, type RuntimeConfig } from '../lib/api'
+import { useQueryClient } from '@tanstack/react-query'
+import { api, auth } from '../lib/api'
+import {
+  queryKeys,
+  useChainsSettingsQuery,
+  useConfigQuery,
+  useStatusQuery,
+  useSurfacingSettingsQuery,
+} from '../lib/queries'
 import { useT } from '../contexts/LanguageContext'
 
 const LLM_PRESET_MODELS = [
@@ -11,9 +19,12 @@ const LLM_PRESET_MODELS = [
 
 export function ConfigPage() {
   const { t } = useT()
-  const [status, setStatus]       = useState<SystemStatus | null>(null)
-  const [_runtimeConfig, setRuntimeConfig] = useState<RuntimeConfig | null>(null)
-  const [loading, setLoading]     = useState(true)
+  const queryClient = useQueryClient()
+  const { data: status = null, isLoading: statusLoading } = useStatusQuery()
+  const { data: runtimeConfig = null } = useConfigQuery()
+  const { data: chainsSettings = null } = useChainsSettingsQuery()
+  const { data: surfacingSettings = null } = useSurfacingSettingsQuery()
+  const loading = statusLoading
 
   // --- LLM config state ---
   const [llmModel, setLlmModel] = useState('deepseek-chat')
@@ -45,40 +56,28 @@ export function ConfigPage() {
   const [surfaceMsg, setSurfaceMsg] = useState('')
 
   useEffect(() => {
-    setLoading(true)
-    Promise.all([
-      api.status(),
-      api.chainsSettings().catch(() => null),
-      api.surfacingSettings().catch(() => null),
-      api.getConfig().catch(() => null),
-    ])
-      .then(([s, chains, surf, cfg]) => {
-        setStatus(s)
-        if (chains?.extraction_sort) setExtractionSort(chains.extraction_sort)
-        if (surf) setAutoSurface(!!surf.auto_surface_on_message)
-        setEmbeddingEnabled(!!s?.embedding_enabled)
+    if (!status && !chainsSettings && !surfacingSettings && !runtimeConfig) return
+    if (chainsSettings?.extraction_sort) setExtractionSort(chainsSettings.extraction_sort)
+    if (surfacingSettings) setAutoSurface(!!surfacingSettings.auto_surface_on_message)
+    if (status) setEmbeddingEnabled(!!status.embedding_enabled)
 
-        // Determine LLM config from /api/config (preferred) or /api/status (fallback)
-        const llmInfo = cfg?.dehydration ?? s?.config_summary?.llm
-        if (llmInfo?.model) {
-          const modelLower = llmInfo.model.toLowerCase()
-          if (LLM_PRESET_MODELS.includes(modelLower)) {
-            setLlmModel(modelLower)
-            setLlmCustomMode(false)
-          } else {
-            setLlmCustomModel(llmInfo.model)
-            setLlmCustomMode(true)
-          }
-        }
-        if (llmInfo?.base_url) setLlmBaseUrl(llmInfo.base_url)
-        // cfg uses api_key_configured, status uses configured
-        const configured = cfg?.dehydration?.api_key_configured ?? s?.config_summary?.llm?.configured ?? false
-        setLlmConfigured(!!configured)
-        if (cfg) setRuntimeConfig(cfg)
-      })
-      .catch(() => setStatus(null))
-      .finally(() => setLoading(false))
-  }, [])
+    const llmInfo = runtimeConfig?.dehydration ?? status?.config_summary?.llm
+    if (llmInfo?.model) {
+      const modelLower = llmInfo.model.toLowerCase()
+      if (LLM_PRESET_MODELS.includes(modelLower)) {
+        setLlmModel(modelLower)
+        setLlmCustomMode(false)
+      } else {
+        setLlmCustomModel(llmInfo.model)
+        setLlmCustomMode(true)
+      }
+    }
+    if (llmInfo?.base_url) setLlmBaseUrl(llmInfo.base_url)
+    const configured = runtimeConfig?.dehydration?.api_key_configured
+      ?? status?.config_summary?.llm?.configured
+      ?? false
+    setLlmConfigured(!!configured)
+  }, [status, chainsSettings, surfacingSettings, runtimeConfig])
 
   async function saveLlmConfig() {
     setConfigSaving(true)
@@ -105,12 +104,8 @@ export function ConfigPage() {
       setConfigMsgOk(true)
       setLlmConfigured(true)
 
-      // Re-fetch config to update masked key display
-      const newCfg = await api.getConfig().catch(() => null)
-      if (newCfg) {
-        setRuntimeConfig(newCfg)
-        setLlmApiKey('') // clear the input after save
-      }
+      await queryClient.invalidateQueries({ queryKey: queryKeys.config })
+      setLlmApiKey('')
     } catch (e: unknown) {
       setConfigMsg(e instanceof Error ? e.message : t('config.configSaveFailed'))
     } finally {
@@ -124,10 +119,7 @@ export function ConfigPage() {
     try {
       await api.updateEmbeddingEnabled(newVal)
       setEmbeddingEnabled(newVal)
-      // Also update local status for immediate feedback
-      if (status) {
-        setStatus({ ...status, embedding_enabled: newVal })
-      }
+      await queryClient.invalidateQueries({ queryKey: queryKeys.status })
     } catch (e: unknown) {
       // revert on error
       setEmbeddingEnabled(!newVal)
@@ -143,6 +135,7 @@ export function ConfigPage() {
     setAutoSurface(enabled)
     try {
       await api.updateSurfacingSettings({ auto_surface_on_message: enabled })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.surfacingSettings })
       setSurfaceMsg(enabled ? t('config.autoSurfaceOn') : t('config.autoSurfaceOff'))
     } catch (e: unknown) {
       setSurfaceMsg(e instanceof Error ? e.message : t('common.saveFailed'))
@@ -157,6 +150,7 @@ export function ConfigPage() {
     setExtractionSort(mode)
     try {
       await api.updateChainsSettings({ extraction_sort: mode })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.chainsSettings })
       setSortMsg(
         mode === 'narrative'
           ? t('config.sortNarrative')
