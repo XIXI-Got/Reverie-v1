@@ -156,11 +156,12 @@ def _build_summary(nodes: list[dict], max_len: int = 400) -> str:
 class ImportConversationPipeline:
     """Import raw chat text into a memory chain (+ optional card slicing)."""
 
-    def __init__(self, config: dict | None = None):
+    def __init__(self, config: dict | None = None, *, ember_embedding=None):
         self.config = config or load_config()
         self.chains = ChainStore(self.config)
         self.groups = MemoryGroupStore(self.config)
-        self.slicer = TopicSlicer(self.config)
+        self.slicer = TopicSlicer(self.config, ember_embedding=ember_embedding)
+        self.ember_embedding = ember_embedding
         imp = _import_cfg(self.config)
         self.keep_recent_turns = max(1, int(imp.get("keep_recent_turns", 5)))
         self.slice_if_turns_gt = max(
@@ -386,7 +387,7 @@ class ImportConversationPipeline:
         """Await slice completion (for retry API or tests)."""
         return await self._run_slice_job(chain_id, use_slice_cache=use_slice_cache)
 
-    def clear_group_import(self, group_id: str) -> dict[str, Any]:
+    async def clear_group_import(self, group_id: str) -> dict[str, Any]:
         """Remove imported chain(s) and sliced cards for a memory group (allows re-import)."""
         from card_store import CardStore
 
@@ -426,6 +427,11 @@ class ImportConversationPipeline:
                 card_id = str(card.get("id") or "").strip()
                 if card_id and card_store.delete(card_id):
                     deleted_card_ids.append(card_id)
+                    if self.ember_embedding:
+                        try:
+                            await self.ember_embedding.delete(card_id, "card")
+                        except Exception as e:
+                            logger.warning("card embedding delete failed for %s: %s", card_id, e)
             if self.chains.delete(cid):
                 deleted_chain_ids.append(cid)
             self.groups.unregister_chain(gid, cid)

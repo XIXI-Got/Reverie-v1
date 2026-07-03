@@ -484,9 +484,15 @@ async def clear_demo(config: dict | None = None) -> dict[str, Any]:
             pass
 
     card_store = CardStore(config)
+    from ember_embedding import EmberEmbeddingStore
+    ember_emb = EmberEmbeddingStore(config)
     for cid in meta.get("card_ids") or []:
         try:
-            card_store.delete(cid)
+            if card_store.delete(cid):
+                try:
+                    await ember_emb.delete(cid, "card")
+                except Exception:
+                    pass
         except Exception:
             pass
 

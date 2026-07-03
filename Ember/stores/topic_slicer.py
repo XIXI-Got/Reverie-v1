@@ -11,7 +11,10 @@ import os
 import re
 import sys
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ember_embedding import EmberEmbeddingStore
 
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
 
@@ -296,8 +299,14 @@ def _apply_node_topics(chain: dict, records: list[dict]) -> dict:
 
 
 class TopicSlicer:
-    def __init__(self, config: dict | None = None):
+    def __init__(
+        self,
+        config: dict | None = None,
+        *,
+        ember_embedding: "EmberEmbeddingStore | None" = None,
+    ):
         self.config = config or load_config()
+        self.ember_embedding = ember_embedding
         ts = self.config.get("topic_slicing") or {}
         self.model = ts.get("model", "deepseek-v4-pro")
         self.base_url = ts.get("base_url") or (self.config.get("dehydration") or {}).get(
@@ -319,6 +328,20 @@ class TopicSlicer:
         self.chains = ChainStore(self.config)
         self.cards = CardStore(self.config)
         self.labels = LabelIndexStore(self.config)
+
+    async def _embed_card(self, card_id: str, rec: dict) -> None:
+        if not self.ember_embedding:
+            return
+        try:
+            title = str(rec.get("title") or "")
+            summary = str(rec.get("summary") or "")
+            labels = ", ".join(str(l) for l in (rec.get("topic_labels") or []))
+            text = f"{title}\n{summary}\n{labels}"
+            ok = await self.ember_embedding.generate_and_store(card_id, "card", text)
+            if not ok:
+                logger.warning("card embedding failed for %s", card_id)
+        except Exception as e:
+            logger.warning("card embedding failed for %s: %s", card_id, e)
 
     async def _call_slicer_llm(self, system: str, user_payload: str) -> str:
         extra_body: dict[str, Any] = {
@@ -514,6 +537,7 @@ class TopicSlicer:
             cid = id_by_key[(rec["segment_group"], int(rec["segment_index"]))]
             rec["id"] = cid
             self.cards.save(rec)
+            await self._embed_card(cid, rec)
 
         updated_chain = _apply_node_topics(chain, records)
         imp_meta = dict(updated_chain.get("import_meta") or {})

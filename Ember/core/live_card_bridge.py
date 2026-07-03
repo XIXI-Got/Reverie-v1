@@ -2,10 +2,13 @@
 # Detects semantic boundaries (topic shift + char length), not fixed-interval slicing.
 import logging, re, uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from card_store import CardStore, LabelIndexStore, VALID_CATEGORIES
 from chain_store import ChainStore
 from memory_match import extract_keywords
+
+if TYPE_CHECKING:
+    from ember_embedding import EmberEmbeddingStore
 
 logger = logging.getLogger("ember.live_bridge")
 
@@ -42,8 +45,9 @@ def _classify_category(keywords):
 class LiveCardBridge:
     """Call check_and_slice() after each chat turn to auto-slice live_chain -> cards."""
 
-    def __init__(self, config=None):
+    def __init__(self, config=None, *, ember_embedding: "EmberEmbeddingStore | None" = None):
         self.config = config or {}
+        self.ember_embedding = ember_embedding
         surf = self.config.get("surfacing", {}) or {}
         self.max_chars = int(surf.get("live_slice_max_chars", 3000))
         self.keep_recent = int(surf.get("live_slice_keep_recent", 2))
@@ -109,6 +113,18 @@ class LiveCardBridge:
             "prev_card_id": prev, "next_card_id": None,
         }
         saved = card_store.save(card)
+
+        if self.ember_embedding:
+            try:
+                title = str(card.get("title") or "")
+                summary = str(card.get("summary") or "")
+                labels = ", ".join(str(l) for l in (card.get("topic_labels") or []))
+                text = f"{title}\n{summary}\n{labels}"
+                ok = await self.ember_embedding.generate_and_store(saved, "card", text)
+                if not ok:
+                    logger.warning("card embedding failed for %s", saved)
+            except Exception as e:
+                logger.warning("card embedding failed for %s: %s", saved, e)
 
         if prev:
             pc = card_store.get(prev)
