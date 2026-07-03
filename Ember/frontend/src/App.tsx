@@ -1,9 +1,12 @@
 import { useState, useEffect, useCallback } from 'react'
-import { auth, api } from './lib/api'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
+import { auth, api, mapMemoryToBucketMeta } from './lib/api'
 import type { BucketMeta } from './lib/api'
+import { memoryDetailToBucketMeta, queryKeys, useBucketsQuery } from './lib/queries'
 import { DashboardAuthGate } from './components/DashboardAuthGate'
 import { HomePage } from './components/HomePage'
-import { ChatPage, type ChatBoot } from './components/ChatPage'
+import { ChatPage } from './components/ChatPage'
 import { MemoriesPage } from './components/MemoriesPage'
 import { SearchPage } from './components/SearchPage'
 import { NetworkPage } from './components/NetworkPage'
@@ -94,33 +97,39 @@ function NavBottomIcon({ tab }: { tab: (typeof BOTTOM_TAB_KEYS)[number] }) {
 export default function App() {
   const { t } = useT()
   const isMobile = useIsMobile()
-  const [authed,      setAuthed]      = useState<boolean | null>(null)
-  const [setupNeeded, setSetupNeeded] = useState(false)
+  const queryClient = useQueryClient()
+  const [authed,        setAuthed]        = useState<boolean | null>(null)
+  const [connectFailed, setConnectFailed] = useState(false)
+  const [setupNeeded,   setSetupNeeded]   = useState(false)
   const [page,        setPage]        = useState<Page>('home')
-  const [buckets,     setBuckets]     = useState<BucketMeta[]>([])
-  const [loading,     setLoading]     = useState(false)
   const [selected,    setSelected]    = useState<BucketMeta | null>(null)
   const [navOpen,     setNavOpen]     = useState(false)
-  const [chatBoot,    setChatBoot]    = useState<ChatBoot | null>(null)
-  const [vaultGroupId, setVaultGroupId] = useState<string | null>(null)
   const [uiStyle,     setUiStyle]     = useState<UiStyleId>(getInitialUiStyle)
 
-  useEffect(() => {
+  const { data: buckets = [], isLoading: loading } = useBucketsQuery(authed === true)
+
+  const checkAuth = useCallback(() => {
+    setConnectFailed(false)
+    setAuthed(null)
     auth.status()
-      .then(s => { setAuthed(s.authenticated); setSetupNeeded(s.setup_needed) })
-      .catch(() => setAuthed(true))
+      .then(s => {
+        setAuthed(s.authenticated)
+        setSetupNeeded(s.setup_needed)
+        setConnectFailed(false)
+      })
+      .catch(() => {
+        setAuthed(false)
+        setConnectFailed(true)
+      })
   }, [])
 
   useEffect(() => {
-    if (authed && page === 'memories' && buckets.length === 0) loadMemories()
-  }, [authed, page])
+    checkAuth()
+  }, [checkAuth])
 
-  const loadMemories = useCallback(async () => {
-    setLoading(true)
-    const data = await api.buckets()
-    setBuckets(data)
-    setLoading(false)
-  }, [])
+  const loadMemories = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.buckets })
+  }, [queryClient])
 
   const showDetail = useCallback((item: Partial<BucketMeta> & { id: string }) => {
     const existing = buckets.find(b => b.id === item.id)
@@ -166,6 +175,9 @@ export default function App() {
   if (authed === null) return null
 
   if (!authed) {
+    if (connectFailed) {
+      return <DashboardAuthGate connectFailed onRetry={checkAuth} />
+    }
     return <DashboardAuthGate setupNeeded={setupNeeded} onAuth={() => setAuthed(true)} />
   }
 
@@ -274,21 +286,9 @@ export default function App() {
       )}
 
       {page === 'home'     && <HomePage onEnterChat={() => setPage('chat')} />}
-      {page === 'chat'     && (
-        <ChatPage
-          onSelectMemory={showDetail}
-          boot={chatBoot}
-          onBootConsumed={() => setChatBoot(null)}
-        />
-      )}
+      {page === 'chat'     && <ChatPage onSelectMemory={showDetail} />}
       {page === 'memories' && (
-        <MemoriesPage
-          buckets={buckets}
-          loading={loading}
-          onSelect={showDetail}
-          vaultGroupId={vaultGroupId}
-          onClearVaultGroup={() => setVaultGroupId(null)}
-        />
+        <MemoriesPage buckets={buckets} loading={loading} onSelect={showDetail} />
       )}
       {page === 'search'  && <SearchPage onSelect={showDetail} />}
       {page === 'network' && <NetworkPage onSelect={showDetail} buckets={buckets} />}
@@ -303,7 +303,15 @@ export default function App() {
           onNavigate={id => {
             const b = buckets.find(x => x.id === id)
             if (b) setSelected(b)
-            else api.getMemory(id).then(d => showDetail({ ...d })).catch(() => {})
+            else {
+              queryClient
+                .fetchQuery({
+                  queryKey: queryKeys.memory(id),
+                  queryFn: () => api.getMemory(id),
+                })
+                .then(d => showDetail(mapMemoryToBucketMeta(memoryDetailToBucketMeta(d))))
+                .catch(e => toast.error(e instanceof Error ? e.message : t('common.loadFailed')))
+            }
           }}
           onUpdated={loadMemories}
         />
