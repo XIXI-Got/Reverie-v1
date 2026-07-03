@@ -320,6 +320,11 @@ class BucketManager:
             + (" [PINNED]" if pinned else "") + (" [PROTECTED]" if protected else "")
         )
         self._index_upsert_file(file_path)
+        try:
+            from audit_hooks import after_bucket_write
+            await after_bucket_write(self, bucket_id, "create")
+        except Exception:
+            pass
         return bucket_id
 
     # ---------------------------------------------------------
@@ -528,6 +533,11 @@ class BucketManager:
 
         logger.info(f"Updated bucket / 更新记忆桶: {bucket_id}")
         self._index_upsert_by_id(bucket_id)
+        try:
+            from audit_hooks import after_bucket_write
+            await after_bucket_write(self, bucket_id, "update")
+        except Exception:
+            pass
         return True
 
     # ---------------------------------------------------------
@@ -598,6 +608,11 @@ class BucketManager:
 
         logger.info(f"Deleted bucket / 删除记忆桶: {bucket_id}")
         self._index_delete(bucket_id)
+        try:
+            from audit_hooks import after_bucket_delete
+            await after_bucket_delete(bucket_id)
+        except Exception:
+            pass
         return True
 
     # ---------------------------------------------------------
@@ -1592,7 +1607,6 @@ class BucketManager:
 
         try:
             # Read once, get domain info and update type / 一次性读取
-            post = self._load_post_safe(file_path)
             domain = post.get("domain", ["未分类"])
             primary_domain = sanitize_name(domain[0]) if domain else "未分类"
             archive_subdir = os.path.join(self.archive_dir, primary_domain)
@@ -1616,6 +1630,11 @@ class BucketManager:
 
         logger.info(f"Archived bucket / 归档记忆桶: {bucket_id} → archive/{primary_domain}/")
         self._index_upsert_by_id(bucket_id)
+        try:
+            from audit_hooks import after_bucket_write
+            await after_bucket_write(self, bucket_id, "archive")
+        except Exception:
+            pass
         return True
 
     # ---------------------------------------------------------

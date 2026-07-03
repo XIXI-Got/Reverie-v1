@@ -100,6 +100,11 @@ class CardStore:
                     except OSError:
                         pass
                     raise
+        try:
+            from audit_hooks import after_card_save
+            after_card_save(dict(card))
+        except Exception:
+            pass
         return cid
 
     def delete(self, card_id: str) -> bool:
@@ -108,6 +113,11 @@ class CardStore:
             with cross_process_file_lock(path):
                 if os.path.isfile(path):
                     os.remove(path)
+                    try:
+                        from audit_hooks import after_card_delete
+                        after_card_delete(card_id)
+                    except Exception:
+                        pass
                     return True
         return False
 

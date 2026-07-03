@@ -77,6 +77,12 @@ from routers.deps import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    try:
+        from snapshot import ensure_repo
+        ensure_repo()
+    except Exception as e:
+        logger.warning("Snapshot ensure_repo skipped: %s", e)
+
     # Ollama + embedding model (optional; fuzzy surfacing works without it)
     try:
         from ollama_bootstrap import ensure_ollama_ready

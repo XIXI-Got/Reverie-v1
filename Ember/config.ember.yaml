@@ -478,3 +478,11 @@ surfacing:
       - 早上好
       - 晚上好
       - 在吗
+
+# ============================================================
+# M1: Git snapshots of buckets_dir memory content
+# ============================================================
+snapshot:
+  enabled: true
+  debounce_seconds: 30
+  # remote: "origin"   # optional: git remote name/URL for async push after commit

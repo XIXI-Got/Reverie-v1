@@ -63,7 +63,7 @@ def _extract_missing_keywords(
         if not src:
             continue
         # Split on whitespace and common Chinese punctuation
-        tokens = re.split(r"[\s,，。！？、；：""''（）()【】\[\]《》/\\|]+", src)
+        tokens = re.split(r"[\s,，。！？、；：""''（）()【】\\[\\]《》/\\|]+", src)
         for tok in tokens:
             tok = tok.strip()
             if len(tok) < 2:
@@ -466,4 +466,11 @@ class DedupEngine:
 
         kind = "exact" if exact else "cosine"
         logger.info(f"Dedup ({kind}) merged {len(loser_ids)} into {survivor_id}")
+        try:
+            from audit_hooks import after_batch_mutation
+            await after_batch_mutation(
+                f"dedup {kind} merge: {len(loser_ids)} into {survivor_id}",
+            )
+        except Exception:
+            pass
         return True

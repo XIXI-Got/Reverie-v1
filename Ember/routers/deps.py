@@ -23,6 +23,7 @@ from sleep import SleepEngine, SleepScheduler
 from query_expansion import QueryExpander
 from llm_rerank import LLMReranker
 from subjective_time import SubjectiveTimeEngine
+from snapshot import init_snapshot
 
 # --- v3 Cognitive pipeline engines ---
 from ember_embedding import EmberEmbeddingStore
@@ -39,6 +40,7 @@ _CONFIG_PATH = config_path()
 config = load_config()
 setup_logging(config.get("log_level", "INFO"))
 logger = logging.getLogger("ember.api")
+init_snapshot(config)
 
 
 def _chains_settings_snapshot() -> dict:

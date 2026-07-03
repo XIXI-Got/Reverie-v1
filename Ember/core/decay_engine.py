@@ -539,6 +539,13 @@ class DecayEngine:
             "lowest_score": lowest_score if checked > 0 else 0,
         }
         logger.info(f"Decay cycle complete / 衰减周期完成: {result}")
+        try:
+            from audit_hooks import after_batch_mutation
+            await after_batch_mutation(
+                f"decay cycle: checked={checked} archived={archived}",
+            )
+        except Exception:
+            pass
         return result
 
     # ---------------------------------------------------------
