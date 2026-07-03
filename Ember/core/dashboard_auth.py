@@ -15,6 +15,13 @@ from typing import Any
 
 SESSION_COOKIE = "reverie_session"
 SESSION_TTL = 86400 * 7  # 7 days
+_SESSIONS_CACHE_TTL = 5.0
+_sessions_cache: dict[str, tuple[float, dict[str, float]]] = {}
+
+_SCRYPT_N = 2**14
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+_SCRYPT_DKLEN = 32
 
 
 def _buckets_dir(config: dict | None = None) -> str:
@@ -32,17 +39,27 @@ def _sessions_file(config: dict | None = None) -> str:
     return os.path.join(_buckets_dir(config), ".dashboard_sessions.json")
 
 
+def _invalidate_sessions_cache(config: dict | None = None) -> None:
+    _sessions_cache.pop(_sessions_file(config), None)
+
+
 def _load_sessions(config: dict | None = None) -> dict[str, float]:
     path = _sessions_file(config)
+    now = time.time()
+    cached = _sessions_cache.get(path)
+    if cached and now - cached[0] < _SESSIONS_CACHE_TTL:
+        return dict(cached[1])
     try:
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f) or {}
             raw = data.get("sessions") or {}
-            now = time.time()
-            return {k: float(v) for k, v in raw.items() if float(v) > now}
+            sessions = {k: float(v) for k, v in raw.items() if float(v) > now}
+            _sessions_cache[path] = (now, sessions)
+            return dict(sessions)
     except Exception:
         pass
+    _sessions_cache[path] = (now, {})
     return {}
 
 
@@ -51,35 +68,84 @@ def _save_sessions(sessions: dict[str, float], config: dict | None = None) -> No
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump({"sessions": sessions}, f)
+    _invalidate_sessions_cache(config)
 
 
-def load_password_hash(config: dict | None = None) -> str | None:
+def _load_auth_record(config: dict | None = None) -> dict | None:
     try:
         auth_file = _auth_file(config)
         if os.path.exists(auth_file):
             with open(auth_file, "r", encoding="utf-8") as f:
-                return json.load(f).get("password_hash")
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
     except Exception:
         pass
     return None
 
 
+def load_password_hash(config: dict | None = None) -> str | None:
+    record = _load_auth_record(config)
+    if not record:
+        return None
+    if record.get("algo") == "scrypt":
+        salt = record.get("salt")
+        h = record.get("password_hash")
+        if salt and h:
+            return f"{salt}:{h}"
+        return None
+    return record.get("password_hash")
+
+
+def _hash_scrypt(password: str, salt_hex: str) -> str:
+    return hashlib.scrypt(
+        password.encode("utf-8"),
+        salt=bytes.fromhex(salt_hex),
+        n=_SCRYPT_N,
+        r=_SCRYPT_R,
+        p=_SCRYPT_P,
+        dklen=_SCRYPT_DKLEN,
+    ).hex()
+
+
 def save_password_hash(password: str, config: dict | None = None) -> None:
     salt = secrets.token_hex(16)
-    h = hashlib.sha256(f"{salt}:{password}".encode()).hexdigest()
+    h = _hash_scrypt(password, salt)
     auth_file = _auth_file(config)
     os.makedirs(os.path.dirname(auth_file) or ".", exist_ok=True)
     with open(auth_file, "w", encoding="utf-8") as f:
-        json.dump({"password_hash": f"{salt}:{h}"}, f)
+        json.dump({"password_hash": h, "salt": salt, "algo": "scrypt"}, f)
 
 
-def verify_password_hash(password: str, stored: str) -> bool:
+def _verify_sha256_legacy(password: str, stored: str) -> bool:
     if ":" not in stored:
         return False
     salt, h = stored.split(":", 1)
     return hmac.compare_digest(
         h, hashlib.sha256(f"{salt}:{password}".encode()).hexdigest()
     )
+
+
+def _verify_scrypt(password: str, record: dict) -> bool:
+    salt = record.get("salt")
+    h = record.get("password_hash")
+    if not salt or not h:
+        return False
+    try:
+        computed = _hash_scrypt(password, salt)
+        return hmac.compare_digest(computed, h)
+    except Exception:
+        return False
+
+
+def verify_password_hash(password: str, stored: str, config: dict | None = None) -> bool:
+    record = _load_auth_record(config)
+    if record and record.get("algo") == "scrypt":
+        return _verify_scrypt(password, record)
+    if _verify_sha256_legacy(password, stored):
+        if config is not None:
+            save_password_hash(password, config)
+        return True
+    return False
 
 
 def is_setup_needed(config: dict | None = None) -> bool:
@@ -97,7 +163,7 @@ def verify_any_password(password: str, config: dict | None = None) -> bool:
     stored = load_password_hash(config)
     if not stored:
         return False
-    return verify_password_hash(password, stored)
+    return verify_password_hash(password, stored, config)
 
 
 def create_session(config: dict | None = None) -> str:
@@ -155,10 +221,35 @@ def is_authenticated(request: Any, config: dict | None = None) -> bool:
     return True
 
 
-def session_cookie_kwargs() -> dict:
-    return {
+def _is_https_request(request: Any) -> bool:
+    try:
+        if getattr(request.url, "scheme", "") == "https":
+            return True
+    except Exception:
+        pass
+    try:
+        proto = request.headers.get("x-forwarded-proto") or request.headers.get("X-Forwarded-Proto")
+        if proto and proto.split(",")[0].strip().lower() == "https":
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def session_cookie_kwargs(config: dict | None = None, request: Any = None) -> dict:
+    kwargs: dict[str, Any] = {
         "key": SESSION_COOKIE,
         "httponly": True,
         "samesite": "lax",
         "max_age": SESSION_TTL,
     }
+    secure = False
+    if config:
+        dash = config.get("dashboard") or {}
+        if dash.get("secure_cookie"):
+            secure = True
+    if request is not None and not secure:
+        secure = _is_https_request(request)
+    if secure:
+        kwargs["secure"] = True
+    return kwargs

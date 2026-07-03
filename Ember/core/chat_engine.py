@@ -549,24 +549,34 @@ class ConversationStore:
             resolve_group_ids_from_segments,
         )
 
-        card_store = CardStore()
         scope_ids: list[str] = []
 
-        if seeded_segment_groups:
-            groups = [
-                str(g).strip() for g in seeded_segment_groups if str(g).strip()
-            ]
-            expanded = card_store.resolve_segments_to_card_ids(groups)
-            conv["seeded_segment_groups"] = groups
-            conv["seeded_card_ids"] = expanded
-            conv["seed_injected_index"] = 0
-            scope_ids = resolve_group_ids_from_segments(card_store, groups)
-        elif seeded_card_ids:
-            conv["seeded_card_ids"] = [
-                str(cid).strip() for cid in seeded_card_ids if str(cid).strip()
-            ]
-            conv["seed_injected_index"] = 0
-            scope_ids = resolve_group_ids_from_cards(card_store, conv["seeded_card_ids"])
+        if seeded_segment_groups or seeded_card_ids:
+            def _resolve_seed() -> tuple[dict[str, Any], list[str]]:
+                card_store = CardStore()
+                updates: dict[str, Any] = {}
+                resolved_scope: list[str] = []
+                if seeded_segment_groups:
+                    groups = [
+                        str(g).strip() for g in seeded_segment_groups if str(g).strip()
+                    ]
+                    expanded = card_store.resolve_segments_to_card_ids(groups)
+                    updates["seeded_segment_groups"] = groups
+                    updates["seeded_card_ids"] = expanded
+                    updates["seed_injected_index"] = 0
+                    resolved_scope = resolve_group_ids_from_segments(card_store, groups)
+                elif seeded_card_ids:
+                    updates["seeded_card_ids"] = [
+                        str(cid).strip() for cid in seeded_card_ids if str(cid).strip()
+                    ]
+                    updates["seed_injected_index"] = 0
+                    resolved_scope = resolve_group_ids_from_cards(
+                        card_store, updates["seeded_card_ids"],
+                    )
+                return updates, resolved_scope
+
+            seed_updates, scope_ids = await asyncio.to_thread(_resolve_seed)
+            conv.update(seed_updates)
 
         explicit_no_group = False
         if memory_group_ids is not None:
@@ -802,6 +812,7 @@ class ChatEngine:
         embedding_engine=None,
         impression_store=None,       # v3: for emotional tracking
         cognitive_store=None,        # v3: for saving perception events
+        ember_embedding=None,        # v3: card vector store
     ):
         self.config = config
         self.store = store
@@ -812,6 +823,7 @@ class ChatEngine:
         self.embedding_engine = embedding_engine
         self.impression_store = impression_store
         self.cognitive_store = cognitive_store
+        self.ember_embedding = ember_embedding
         dehy = config.get("dehydration", {})
         self.api_key = resolve_api_key(config)
         self.model = dehy.get("model", "deepseek-chat")
@@ -851,12 +863,6 @@ class ChatEngine:
         from card_store import CardStore
         from card_surfacing import CardSurfacing
 
-        card_store = CardStore(self.config)
-        card_sf = CardSurfacing(self.config)
-        blocks: list[str] = []
-        refs: list[dict] = []
-        matches: list[dict] = []
-
         segments: list[str] = list(conv.get("seeded_segment_groups") or [])
         idx = int(conv.get("seed_injected_index") or 0)
 
@@ -866,18 +872,6 @@ class ChatEngine:
             surf = _surfacing_cfg(self.config)
             seg_batch = max(1, int(surf.get("seed_segment_batch_per_turn", 1)))
             batch_groups = segments[idx : idx + seg_batch]
-            for sg in batch_groups:
-                for card in card_store.cards_in_group(str(sg)):
-                    hit = card_sf.pack_narrative_resume(card)
-                    if not hit:
-                        continue
-                    blocks.append(hit["content"])
-                    refs.append(_build_surfacing_ref(hit))
-                    matches.append(hit)
-            await self.store.update_seed_injected_index(
-                str(conv.get("id") or ""),
-                idx + len(batch_groups),
-            )
         else:
             seeded: list[str] = list(conv.get("seeded_card_ids") or [])
             if not seeded or idx >= len(seeded):
@@ -885,20 +879,46 @@ class ChatEngine:
             surf = _surfacing_cfg(self.config)
             batch_size = max(1, int(surf.get("seed_batch_per_turn", 2)))
             batch_ids = seeded[idx : idx + batch_size]
-            for cid in batch_ids:
-                card = card_store.get(str(cid))
-                if not card:
-                    continue
-                hit = card_sf.pack_narrative_resume(card)
-                if not hit:
-                    continue
-                blocks.append(hit["content"])
-                refs.append(_build_surfacing_ref(hit))
-                matches.append(hit)
-            await self.store.update_seed_injected_index(
-                str(conv.get("id") or ""),
-                idx + len(batch_ids),
-            )
+            batch_groups = None
+
+        def _load_seed_batch() -> tuple[list[str], list[dict], list[dict], int]:
+            card_store = CardStore(self.config)
+            card_sf = CardSurfacing(self.config)
+            blocks: list[str] = []
+            refs: list[dict] = []
+            matches: list[dict] = []
+            new_index = idx
+
+            if batch_groups is not None:
+                for sg in batch_groups:
+                    for card in card_store.cards_in_group(str(sg)):
+                        hit = card_sf.pack_narrative_resume(card)
+                        if not hit:
+                            continue
+                        blocks.append(hit["content"])
+                        refs.append(_build_surfacing_ref(hit))
+                        matches.append(hit)
+                new_index = idx + len(batch_groups)
+            else:
+                for cid in batch_ids:
+                    card = card_store.get(str(cid))
+                    if not card:
+                        continue
+                    hit = card_sf.pack_narrative_resume(card)
+                    if not hit:
+                        continue
+                    blocks.append(hit["content"])
+                    refs.append(_build_surfacing_ref(hit))
+                    matches.append(hit)
+                new_index = idx + len(batch_ids)
+
+            return blocks, refs, matches, new_index
+
+        blocks, refs, matches, new_index = await asyncio.to_thread(_load_seed_batch)
+        await self.store.update_seed_injected_index(
+            str(conv.get("id") or ""),
+            new_index,
+        )
 
         if not blocks:
             return None
@@ -1673,19 +1693,36 @@ class ChatEngine:
                     memory_group_id=live_gid,
                 )
                 await self.store.update_live_chain_id(conv_id, chain_id)
-                lc.append_turn(
+                turn_index = lc.append_turn(
                     conv_id,
                     content,
                     saved,
                     user_msg_id=(user_msg or {}).get("id"),
                     assistant_msg_id=(msg or {}).get("id"),
                 )
+                # ── Live card bridge: auto-slice to card_store on semantic boundaries ──
+                new_card_id = None
+                try:
+                    from live_card_bridge import LiveCardBridge
+                    bridge = LiveCardBridge(
+                        self.config,
+                        ember_embedding=self.ember_embedding,
+                    )
+                    new_card_id = await bridge.check_and_slice(
+                        conv_id, chain_id,
+                        turn_text=f"[user] {content}\n[assistant] {saved}",
+                        turn_index=turn_index,
+                        memory_group_id=live_gid,
+                    )
+                except Exception as e:
+                    logger.debug(f"live_card_bridge check failed: {e}")
             yield _sse({
                 "type": "done",
                 "message_id": msg.get("id") if msg else None,
                 "thinking": thinking or None,
                 "content": saved,
                 "tool_actions": tool_actions or None,
+                "live_card_id": new_card_id or None,
             })
         except Exception as e:
             logger.exception("chat stream failed")

@@ -1,6 +1,8 @@
+import asyncio
+
 from fastapi import APIRouter, Query, Body
 
-from routers.deps import config, logger, _ok, _err
+from routers.deps import config, logger, _ok, _err, ember_embedding
 
 router = APIRouter()
 @router.post("/api/import/conversation")
@@ -21,7 +23,7 @@ async def import_conversation(payload: dict = Body(default={})):
         apply_slice = payload.get("apply_slice", True)
         if not isinstance(apply_slice, bool):
             apply_slice = bool(apply_slice)
-        pipeline = ImportConversationPipeline(config)
+        pipeline = ImportConversationPipeline(config, ember_embedding=ember_embedding)
         mg_label = payload.get("memory_group_label")
         mg_label_s = mg_label if isinstance(mg_label, str) else None
         mg_id = payload.get("memory_group_id")
@@ -59,9 +61,15 @@ async def list_memory_groups():
         ensure_default_live_group(group_store)
         chain_store = ChainStore(config)
         card_store = CardStore(config)
-        items = []
-        for group in group_store.list_all():
-            items.append(enrich_group_list_item(group, chain_store, card_store))
+        groups = group_store.list_all()
+
+        def _build_items() -> list[dict]:
+            out = []
+            for group in groups:
+                out.append(enrich_group_list_item(group, chain_store, card_store))
+            return out
+
+        items = await asyncio.to_thread(_build_items)
         items.sort(key=lambda x: x.get("updated") or "", reverse=True)
         return _ok({"groups": items})
     except Exception as e:
@@ -134,7 +142,7 @@ async def get_memory_group_vault(group_id: str):
     try:
         from memory_vault_helpers import build_group_vault
 
-        payload = build_group_vault(group_id, config)
+        payload = await asyncio.to_thread(build_group_vault, group_id, config)
         if not payload:
             return _err("memory group not found", 404)
         return _ok(payload)
@@ -148,7 +156,7 @@ async def get_memory_group_continuation(group_id: str):
     try:
         from memory_vault_helpers import build_group_continuation
 
-        payload = build_group_continuation(group_id, config)
+        payload = await asyncio.to_thread(build_group_continuation, group_id, config)
         if not payload:
             return _err("memory group not found", 404)
         return _ok(payload)
@@ -168,8 +176,8 @@ async def slice_imported_chain(chain_id: str, payload: dict = Body(default={})):
             return _err("chain not found", 404)
         use_cache = bool(payload.get("use_cache", False))
         sync = bool(payload.get("sync", False))
-        pipeline = ImportConversationPipeline(config)
-        chain = pipeline.chains.get(cid)
+        pipeline = ImportConversationPipeline(config, ember_embedding=ember_embedding)
+        chain = await asyncio.to_thread(pipeline.chains.get, cid)
         if not chain:
             return _err("chain not found", 404)
         imp = chain.get("import_meta") or {}
@@ -202,8 +210,8 @@ async def delete_memory_group_imported_chain(group_id: str):
     try:
         from import_conversation import ImportConversationPipeline
 
-        pipeline = ImportConversationPipeline(config)
-        result = pipeline.clear_group_import(group_id)
+        pipeline = ImportConversationPipeline(config, ember_embedding=ember_embedding)
+        result = await pipeline.clear_group_import(group_id)
         if not result.get("deleted_chain_ids"):
             return _ok({
                 **result,
@@ -225,40 +233,45 @@ async def list_memory_chains(group_id: str = Query("", description="Filter by me
 
         store = ChainStore(config)
         filter_gid = normalize_group_id(group_id) if group_id.strip() else ""
-        items = []
-        for chain in store.list_all():
-            cid = str(chain.get("id") or "")
-            if not cid or cid.startswith("live_"):
-                continue
-            mg = chain.get("memory_group") or {}
-            chain_gid = normalize_group_id(
-                str(mg.get("id") or chain.get("memory_group_id") or "")
-            )
-            if filter_gid and chain_gid != filter_gid:
-                continue
-            nodes = chain.get("nodes") or []
-            imp = chain.get("import_meta") or {}
-            first_preview = ""
-            if nodes:
-                first_preview = str((nodes[0].get("content") or "")).strip().replace("\n", " ")[:160]
-            items.append({
-                "id": cid,
-                "chain_id": cid,
-                "title": chain.get("title") or cid,
-                "summary": chain.get("summary") or "",
-                "preview": first_preview,
-                "turn_count": len(nodes),
-                "source": chain.get("source"),
-                "memory_group": mg or None,
-                "memory_group_id": chain_gid or None,
-                "storage_mode": imp.get("storage_mode"),
-                "slice_status": imp.get("slice_status"),
-                "slice_error": imp.get("slice_error"),
-                "keep_recent_turns": imp.get("keep_recent_turns"),
-                "context_tail_from_node": imp.get("context_tail_from_node"),
-                "card_count": imp.get("card_count"),
-                "updated": chain.get("updated"),
-            })
+
+        def _list_chains() -> list[dict]:
+            out: list[dict] = []
+            for chain in store.list_all():
+                cid = str(chain.get("id") or "")
+                if not cid or cid.startswith("live_"):
+                    continue
+                mg = chain.get("memory_group") or {}
+                chain_gid = normalize_group_id(
+                    str(mg.get("id") or chain.get("memory_group_id") or "")
+                )
+                if filter_gid and chain_gid != filter_gid:
+                    continue
+                nodes = chain.get("nodes") or []
+                imp = chain.get("import_meta") or {}
+                first_preview = ""
+                if nodes:
+                    first_preview = str((nodes[0].get("content") or "")).strip().replace("\n", " ")[:160]
+                out.append({
+                    "id": cid,
+                    "chain_id": cid,
+                    "title": chain.get("title") or cid,
+                    "summary": chain.get("summary") or "",
+                    "preview": first_preview,
+                    "turn_count": len(nodes),
+                    "source": chain.get("source"),
+                    "memory_group": mg or None,
+                    "memory_group_id": chain_gid or None,
+                    "storage_mode": imp.get("storage_mode"),
+                    "slice_status": imp.get("slice_status"),
+                    "slice_error": imp.get("slice_error"),
+                    "keep_recent_turns": imp.get("keep_recent_turns"),
+                    "context_tail_from_node": imp.get("context_tail_from_node"),
+                    "card_count": imp.get("card_count"),
+                    "updated": chain.get("updated"),
+                })
+            return out
+
+        items = await asyncio.to_thread(_list_chains)
         items.sort(key=lambda x: x.get("updated") or "", reverse=True)
         return _ok({"chains": items})
     except Exception as e:
@@ -273,7 +286,7 @@ async def list_memory_segments(group_id: str = Query("", description="Filter by 
 
         store = CardStore(config)
         gid = group_id.strip() or None
-        items = store.list_segments(memory_group_id=gid)
+        items = await asyncio.to_thread(store.list_segments, memory_group_id=gid)
         return _ok({"segments": items})
     except Exception as e:
         logger.exception("list_memory_segments failed")
@@ -286,28 +299,33 @@ async def list_cards():
         from card_store import CardStore
 
         store = CardStore(config)
-        items = []
-        for cid in store.list_ids():
-            if cid.startswith("_"):
-                continue
-            card = store.get(cid)
-            if not card:
-                continue
-            items.append({
-                "id": card.get("id") or cid,
-                "title": card.get("title") or "",
-                "summary": card.get("summary") or "",
-                "category": card.get("category") or "未分类",
-                "timeline_order": card.get("timeline_order"),
-                "topic_labels": card.get("topic_labels") or [],
-            })
-        items.sort(
-            key=lambda x: (
-                x.get("timeline_order") is None,
-                x.get("timeline_order") if x.get("timeline_order") is not None else 0,
-                x.get("title") or "",
+
+        def _list_cards() -> list[dict]:
+            out: list[dict] = []
+            for cid in store.list_ids():
+                if cid.startswith("_"):
+                    continue
+                card = store.get(cid)
+                if not card:
+                    continue
+                out.append({
+                    "id": card.get("id") or cid,
+                    "title": card.get("title") or "",
+                    "summary": card.get("summary") or "",
+                    "category": card.get("category") or "未分类",
+                    "timeline_order": card.get("timeline_order"),
+                    "topic_labels": card.get("topic_labels") or [],
+                })
+            out.sort(
+                key=lambda x: (
+                    x.get("timeline_order") is None,
+                    x.get("timeline_order") if x.get("timeline_order") is not None else 0,
+                    x.get("title") or "",
+                )
             )
-        )
+            return out
+
+        items = await asyncio.to_thread(_list_cards)
         return _ok({"cards": items})
     except Exception as e:
         logger.exception("list_cards failed")
@@ -323,7 +341,7 @@ async def get_card(card_id: str):
         if not cid or cid.startswith("_"):
             return _err("card not found", 404)
         store = CardStore(config)
-        card = store.get(cid)
+        card = await asyncio.to_thread(store.get, cid)
         if not card:
             return _err("card not found", 404)
         beats = card.get("beats") or []
