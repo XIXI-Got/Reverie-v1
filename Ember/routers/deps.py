@@ -217,6 +217,10 @@ memory_service = MemoryService(
     config, bucket_mgr, dehydrator, embedding_engine, decay_engine, subjective_time, dedup_engine,
     query_expander=query_expander,
     llm_reranker=llm_reranker,
+    topic_mixer=topic_mixer,
+    card_store=card_store,
+    ember_embedding=ember_embedding,
+    sleep_engine=sleep_engine,
 )
 
 

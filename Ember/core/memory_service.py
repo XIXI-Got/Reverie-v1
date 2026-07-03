@@ -10,7 +10,12 @@ import json
 import logging
 import random
 
-from tool_formatters import format_breath_chat_text
+from tool_formatters import (
+    format_breath_chat_text,
+    format_grow_chat_text,
+    format_hold_chat_text,
+    format_trace_chat_text,
+)
 from utils import (
     augment_query_with_context,
     count_tokens_approx,
@@ -126,6 +131,10 @@ class MemoryService:
         dedup_engine: "DedupEngine | None" = None,
         query_expander: "QueryExpander | None" = None,
         llm_reranker: "LLMReranker | None" = None,
+        topic_mixer: Any = None,
+        card_store: Any = None,
+        ember_embedding: Any = None,
+        sleep_engine: Any = None,
     ):
         self.config = config
         self.bucket_mgr = bucket_mgr
@@ -136,6 +145,10 @@ class MemoryService:
         self.dedup_engine = dedup_engine
         self.query_expander = query_expander
         self.llm_reranker = llm_reranker
+        self.topic_mixer = topic_mixer
+        self.card_store = card_store
+        self.ember_embedding = ember_embedding
+        self.sleep_engine = sleep_engine
 
     def _merge_at_write_enabled(self) -> bool:
         mem = self.config.get("memory", {}) or {}
@@ -1286,6 +1299,7 @@ class MemoryService:
             "merged": merged,
             "results": results,
         }
+
     async def pulse_data(
         self, include_archive: bool = False, *, decay_running: bool = False,
     ) -> dict:
@@ -1465,3 +1479,145 @@ class MemoryService:
             "buffer_lines": buf_lines,
             "last_auto_retrieval": last_auto_retrieval,
         }
+
+    async def wander_data(
+        self,
+        top_k: int = 5,
+        force_noise: bool = False,
+        strategy: str = "random",
+        multi_hop: bool = False,
+    ) -> dict:
+        if not self.embedding_engine or not self.embedding_engine.enabled:
+            return {
+                "mode": "disabled",
+                "message": "Vector wandering not enabled (embedding.enabled=false or missing API key).",
+            }
+        if not self.topic_mixer:
+            return {"mode": "error", "message": "Topic mixer not configured."}
+
+        tk = max(1, min(int(top_k or 5), 20))
+        strat = str(strategy or "random").strip().lower()
+        res = await self.topic_mixer.run_wander(
+            top_k=tk, force_noise=bool(force_noise), strategy=strat, multi_hop=bool(multi_hop),
+        )
+        if not res.seed_ids:
+            return {
+                "mode": "no_seeds",
+                "message": "No eligible wander candidates (check min_interest, min_idle_days, or embedding availability).",
+            }
+        if not res.hits:
+            seed_preview = ",".join(res.seed_ids[:3])
+            return {
+                "mode": "no_hits",
+                "seed_count": len(res.seed_ids),
+                "seed_preview": seed_preview,
+            }
+
+        seed_tag = f"[wander:{','.join(res.seed_ids)}] "
+        hits: list[dict] = []
+        token_budget = 12000
+        for h in res.hits:
+            if token_budget <= 0:
+                break
+            try:
+                bucket = await self.bucket_mgr.get(h.item_id)
+                if bucket:
+                    meta = bucket.get("metadata", {}) or {}
+                    if meta.get("pinned") or meta.get("protected"):
+                        continue
+                    clean_meta = {k: v for k, v in meta.items() if k != "tags"}
+                    summary = await self.dehydrator.dehydrate(
+                        strip_wikilinks(bucket.get("content", "")), clean_meta,
+                    )
+                    stoks = count_tokens_approx(summary)
+                    if stoks > token_budget:
+                        break
+                    hits.append({
+                        "line": f"{seed_tag}[sim:{h.similarity:.3f}] [bucket_id:{h.item_id}] {summary}",
+                        "tokens": stoks,
+                        "item_id": h.item_id,
+                        "metadata": meta,
+                    })
+                    token_budget -= stoks
+                    try:
+                        await self.bucket_mgr.touch(h.item_id)
+                        self.decay_engine.record_engagement(h.item_id, meta)
+                    except Exception:
+                        pass
+                else:
+                    line = f"{seed_tag}[sim:{h.similarity:.3f}] [{h.item_id}] {h.title}: {h.excerpt[:300]}"
+                    tok = count_tokens_approx(line)
+                    hits.append({"line": line, "tokens": tok, "item_id": h.item_id})
+                    token_budget -= tok
+            except Exception as e:
+                logger.warning("wander hit failed for %s: %s", h.item_id, e)
+
+        return {
+            "mode": "ok" if hits else "filtered_empty",
+            "seed_ids": res.seed_ids,
+            "strategy": strat,
+            "multi_hop": bool(multi_hop),
+            "force_noise": bool(force_noise),
+            "hits": hits,
+        }
+
+    async def spread_data(self, seed_ids_str: str = "") -> dict:
+        ids = [s.strip() for s in (seed_ids_str or "").split(",") if s.strip()]
+        if not ids:
+            return {"mode": "error", "message": 'No seed IDs provided. Usage: spread("id1,id2,id3")'}
+
+        result = await sa_activate(
+            ids, self.config, self.bucket_mgr, self.embedding_engine,
+            card_store=self.card_store,
+            ember_embedding=self.ember_embedding,
+        )
+        if not result.activated:
+            return {
+                "mode": "empty",
+                "message": "No nodes activated (graph may be empty or seeds not found).",
+            }
+        nodes = []
+        for node in result.activated[:15]:
+            paths_str = (
+                " -> ".join(str(p) for p in node.source_paths[:3])
+                if node.source_paths else "seed"
+            )
+            nodes.append({
+                "activation": node.activation,
+                "hops": node.hops,
+                "is_seed": node.is_seed,
+                "title": node.title,
+                "paths_str": paths_str,
+            })
+        return {
+            "mode": "ok",
+            "count": len(result.activated),
+            "max_hops": result.max_hops,
+            "effective_decay": result.effective_decay,
+            "nodes": nodes,
+        }
+
+    async def sleep_data(self, dry_run: bool = False) -> dict:
+        if self.sleep_engine is None:
+            return {"mode": "disabled", "text": "Sleep engine not initialized, skipping."}
+        import asyncio
+        dr = bool(dry_run)
+        loop = asyncio.get_running_loop()
+
+        def _run_sleep_in_worker():
+            worker_loop = asyncio.new_event_loop()
+            try:
+                asyncio.set_event_loop(worker_loop)
+                return worker_loop.run_until_complete(
+                    self.sleep_engine.run_sleep(dry_run=dr),
+                )
+            finally:
+                worker_loop.close()
+
+        try:
+            text = await loop.run_in_executor(None, _run_sleep_in_worker)
+            return {"mode": "ok", "text": text or ""}
+        except Exception as e:
+            logger.warning("sleep_data failed: %s", e)
+            return {"mode": "error", "text": ""}
+

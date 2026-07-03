@@ -1,9 +1,11 @@
 # ============================================================
 # Module: Tool Formatters (tool_formatters.py)
-# MCP / Chat text formatting from structured breath_data dicts.
+# MCP / Chat text formatting from structured *_data dicts.
 # ============================================================
 
 from __future__ import annotations
+
+from subjective_time import VALID_MODES
 
 
 def format_breath_text(data: dict) -> str:
@@ -63,6 +65,7 @@ def format_breath_text(data: dict) -> str:
 def format_breath_chat_text(data: dict) -> str:
     """Alias for chat modes; same output as format_breath_text for chat_* modes."""
     return format_breath_text(data)
+
 
 def format_hold_text(data: dict) -> str:
     mode = data.get("mode", "")
@@ -287,3 +290,51 @@ def format_context_peek_text(data: dict) -> str:
         f"=== 最近一次自动唤起 (in-RAM) ===\n{auto_part}\n\n"
         f"提示: 本结果仅供参考。若高度相关，可自然融入对话；否则请忽略。"
     )
+
+
+def format_wander_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode in ("disabled", "error", "no_seeds"):
+        return data.get("message", "")
+    if mode == "no_hits":
+        return (
+            f"Sampled {data.get('seed_count', 0)} wander seeds "
+            f"({data.get('seed_preview', '')}...), but no results met similarity threshold."
+        )
+    if mode == "filtered_empty":
+        seeds = data.get("seed_ids") or []
+        preview = ",".join(seeds[:2])
+        return f"Wander seeds ready but no results after filter (seeds: {preview}...)."
+    hits = data.get("hits") or []
+    hdr = (
+        f"=== Vector Wander (seeds={len(data.get('seed_ids') or [])}, "
+        f"strategy={data.get('strategy', 'random')}, multi_hop={data.get('multi_hop', False)}, "
+        f"noise={'on' if data.get('force_noise') else 'cfg'}) ===\n"
+    )
+    return hdr + "\n---\n".join(h["line"] for h in hits)
+
+
+def format_spread_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "")
+    if mode == "empty":
+        return data.get("message", "")
+    lines = [
+        f"=== Spreading Activation ({data.get('count', 0)} nodes, "
+        f"max_hops={data.get('max_hops', 0)}, "
+        f"decay={data.get('effective_decay', 0):.2f}) ===",
+    ]
+    for node in data.get("nodes") or []:
+        role = "seed" if node.get("is_seed") else "linked"
+        lines.append(
+            f"[act:{node.get('activation', 0):.3f}|hops:{node.get('hops', 0)}|{role}] "
+            f"{node.get('title', '')} (via {node.get('paths_str', 'seed')})"
+        )
+    return "\n".join(lines)
+
+
+def format_sleep_text(data: dict) -> str:
+    return data.get("text", "")
+
+
