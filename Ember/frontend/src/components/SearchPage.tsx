@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import { toast } from 'sonner'
 import { api, type BucketMeta, type BreathHit } from '../lib/api'
 import { useT } from '../contexts/LanguageContext'
 
@@ -33,8 +34,8 @@ export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> 
   useEffect(() => {
     api.memoryMatchSettings()
       .then(s => { if (s?.default_mode) setMatchMode(s.default_mode) })
-      .catch(() => {})
-  }, [])
+      .catch(e => toast.error(e instanceof Error ? e.message : t('common.loadFailed')))
+  }, [t])
 
   const loadSurfacing = useCallback(async () => {
     setLoading(true)

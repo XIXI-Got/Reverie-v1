@@ -5,9 +5,23 @@
  * Auth: /api/auth/* on api.py (cookie for same-origin web, Bearer token for Capacitor).
  */
 
+import { en } from '../locales/en'
 import { authHeader, clearAuthToken, setAuthToken } from './authToken'
 
 const BASE = import.meta.env.VITE_API_BASE ?? ''
+
+function parseApiError(text: string, status: number): string {
+  let message = text || `Request failed: ${status}`
+  if (text) {
+    try {
+      const parsed = JSON.parse(text) as { error?: string | null }
+      if (parsed?.error) message = parsed.error
+    } catch {
+      /* not JSON */
+    }
+  }
+  return message
+}
 
 async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
@@ -20,11 +34,12 @@ async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   })
 
+  const text = await res.text().catch(() => '')
   if (!res.ok) {
-    const text = await res.text().catch(() => '')
-    throw new Error(text || `Request failed: ${res.status}`)
+    throw new Error(parseApiError(text, res.status))
   }
-  return res.json() as Promise<T>
+  if (!text) return {} as T
+  return JSON.parse(text) as T
 }
 
 /**
@@ -46,9 +61,9 @@ export interface AuthStatus {
 }
 
 export const auth = {
-  status: () => jsonFetch<AuthStatus>('/api/auth/status'),
+  status: () => apiFetch<AuthStatus>('/api/auth/status'),
   setup: async (password: string) => {
-    const res = await jsonFetch<{ ok: true; token?: string }>('/api/auth/setup', {
+    const res = await apiFetch<{ ok: true; token?: string }>('/api/auth/setup', {
       method: 'POST',
       body: JSON.stringify({ password }),
     })
@@ -56,7 +71,7 @@ export const auth = {
     return res
   },
   login: async (password: string) => {
-    const res = await jsonFetch<{ ok: true; token?: string }>('/api/auth/login', {
+    const res = await apiFetch<{ ok: true; token?: string }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ password }),
     })
@@ -65,22 +80,15 @@ export const auth = {
   },
   logout: async () => {
     await clearAuthToken()
-    return fetch(`${BASE}/api/auth/logout`, { method: 'POST', credentials: 'include' })
+    await apiFetch<{ ok: true }>('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) })
   },
   changePassword: async (current: string, newPwd: string) => {
-    const res = await fetch(`${BASE}/api/auth/change-password`, {
+    const res = await apiFetch<{ ok: true; token?: string }>('/api/auth/change-password', {
       method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(await authHeader()),
-      },
       body: JSON.stringify({ current, new: newPwd }),
     })
-    const body = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(body.error || '修改密码失败')
-    if (body.token) await setAuthToken(body.token)
-    return body
+    if (res.token) await setAuthToken(res.token)
+    return res
   },
 }
 
@@ -94,13 +102,15 @@ export const SCORE_DIMENSIONS = [
   'novelty',
 ] as const
 
-export const SCORE_LABELS: Record<string, string> = {
-  interest: '兴趣',
-  inspiration: '启发性',
-  openness: '开放性',
-  certainty: '确定性',
-  novelty: '新鲜感',
+export const SCORE_LABEL_KEYS: Record<string, keyof typeof en.scores> = {
+  interest: 'interest',
+  inspiration: 'inspiration',
+  openness: 'openness',
+  certainty: 'certainty',
+  novelty: 'novelty',
 }
+
+const DEFAULT_SCORE_LABELS = en.scores
 
 export interface BucketMeta {
   id: string
@@ -131,17 +141,21 @@ export function formatImportance(importance: number): number {
   return Math.round(importance * 10 * 10) / 10
 }
 
-export function buildCardTags(m: {
-  domain?: string[]
-  custom_scores?: Record<string, unknown>
-}): string[] {
+export function buildCardTags(
+  m: {
+    domain?: string[]
+    custom_scores?: Record<string, unknown>
+  },
+  scoreLabel: (key: string) => string = k =>
+    DEFAULT_SCORE_LABELS[k as keyof typeof DEFAULT_SCORE_LABELS] ?? k,
+): string[] {
   const domain = Array.isArray(m.domain) ? m.domain : []
   const scores = m.custom_scores || {}
   const scoreTags = Object.entries(scores)
-    .filter(([k, v]) => typeof v === 'number' && v > 0.5 && SCORE_LABELS[k])
+    .filter(([k, v]) => typeof v === 'number' && v > 0.5 && SCORE_LABEL_KEYS[k])
     .sort((a, b) => (b[1] as number) - (a[1] as number))
     .slice(0, 2)
-    .map(([k]) => SCORE_LABELS[k])
+    .map(([k]) => scoreLabel(k))
   return [...domain.slice(0, 2), ...scoreTags].slice(0, 4)
 }
 
@@ -471,7 +485,7 @@ export interface ConfigUpdateResponse {
 }
 
 // Map api.py /api/memories item → shape the current UI expects (BucketMeta-like)
-function mapMemoryToBucketMeta(m: RawMemoryItem | null | undefined): BucketMeta {
+export function mapMemoryToBucketMeta(m: RawMemoryItem | null | undefined): BucketMeta {
   if (!m || typeof m !== 'object') {
     return {
       id: 'unknown-' + Math.random().toString(36).slice(2),

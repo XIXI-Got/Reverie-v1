@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   api,
   DEFAULT_LIVE_GROUP_ID,
@@ -11,6 +12,13 @@ import {
   type ConversationSummary,
   type MemoryRef,
 } from '../lib/api'
+import {
+  queryKeys,
+  useConversationsQuery,
+  useDefaultLiveGroupQuery,
+  useMemoryGroupsQuery,
+  useSurfacingSettingsQuery,
+} from '../lib/queries'
 import { ClaudeMascot, useMascotState } from './ClaudeMascot'
 import { MemoryCardDetail } from './MemoryCardDetail'
 import { ChatMemoryImportPanel } from './ChatMemoryImportPanel'
@@ -21,10 +29,7 @@ import { ChatMarkdown } from './ChatMarkdown'
 import { useT } from '../contexts/LanguageContext'
 import { useIsMobile } from '../lib/useIsMobile'
 import { useVisualViewportBottomInset } from '../lib/useVisualViewportBottomInset'
-
-export type ChatBoot = {
-  conversationId?: string
-}
+import { toast } from 'sonner'
 
 function IconPlus() {
   return (
@@ -118,17 +123,19 @@ function formatMemoryRefLabel(r: MemoryRef, t: (key: string, params?: Record<str
 
 export function ChatPage({
   onSelectMemory,
-  boot,
-  onBootConsumed,
 }: {
   onSelectMemory?: (item: BreathHit) => void
-  boot?: ChatBoot | null
-  onBootConsumed?: () => void
 }) {
   const { t, formatTime } = useT()
   const mascotState = useMascotState()
   const isMobile = useIsMobile()
   const keyboardInset = useVisualViewportBottomInset()
+  const queryClient = useQueryClient()
+  const [listSearch, setListSearch] = useState<string | undefined>(undefined)
+  const { data: conversations = [], isLoading: loadingList } = useConversationsQuery(listSearch)
+  const { data: liveGroup } = useDefaultLiveGroupQuery()
+  const { data: memoryGroups = [] } = useMemoryGroupsQuery()
+  const { data: surfacingSettings } = useSurfacingSettingsQuery()
 
   function formatConvTime(iso?: string): string {
     if (!iso) return '—'
@@ -138,7 +145,6 @@ export function ChatPage({
     if (isToday) return formatTime(d)
     return `${d.getMonth() + 1}/${d.getDate()}`
   }
-  const [conversations, setConversations] = useState<ConversationSummary[]>([])
   const [activeId, setActiveId]         = useState<string | null>(null)
   const [messages, setMessages]         = useState<ChatMessage[]>([])
   const [input, setInput]               = useState('')
@@ -153,7 +159,6 @@ export function ChatPage({
   const [streamReasoning, setStreamReasoning] = useState('')
   const [memoryRefs, setMemoryRefs]     = useState<MemoryRef[]>([])
   const [error, setError]               = useState('')
-  const [loadingList, setLoadingList]   = useState(true)
   const [drawerOpen, setDrawerOpen]     = useState(false)
   const [drawerMode, setDrawerMode] = useState<'conversations' | 'memories' | 'import' | 'group'>('conversations')
   const [convMeta, setConvMeta] = useState<Pick<
@@ -195,18 +200,10 @@ export function ChatPage({
   const mobileRailSwipeRef = useRef<{ x: number; y: number } | null>(null)
 
   const loadList = useCallback(async (q?: string) => {
-    setLoadingList(true)
-    try {
-      const data = q?.trim()
-        ? await api.searchConversations(q.trim())
-        : await api.listConversations()
-      setConversations(data.conversations || [])
-    } catch {
-      setConversations([])
-    } finally {
-      setLoadingList(false)
-    }
-  }, [])
+    const search = q !== undefined ? (q.trim() || undefined) : listSearch
+    if (q !== undefined) setListSearch(search)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.conversations(search) })
+  }, [queryClient, listSearch])
 
   const loadConversation = useCallback(async (id: string) => {
     try {
@@ -228,52 +225,31 @@ export function ChatPage({
             : prev.auto_surface,
         }))
       }
-    } catch {
+    } catch (e: unknown) {
       setMessages([])
       setConvMeta(null)
+      toast.error(e instanceof Error ? e.message : t('common.loadFailed'))
     }
   }, [])
 
-  useEffect(() => { loadList() }, [loadList])
+  useEffect(() => {
+    if (liveGroup?.id) setDefaultLiveGroupId(liveGroup.id)
+  }, [liveGroup?.id])
 
   useEffect(() => {
-    api.getDefaultLiveGroup()
-      .then(g => {
-        if (g.id) setDefaultLiveGroupId(g.id)
-        if (g.id && g.label) {
-          setGroupLabels(prev => ({ ...prev, [g.id]: g.label }))
-        }
-      })
-      .catch(() => {})
-    api.listMemoryGroups()
-      .then(data => {
-        const map: Record<string, string> = {}
-        for (const g of data.groups || []) map[g.id] = g.label
-        setGroupLabels(map)
-      })
-      .catch(() => {})
-  }, [])
+    const map: Record<string, string> = {}
+    for (const g of memoryGroups) map[g.id] = g.label
+    if (liveGroup?.id && liveGroup.label) map[liveGroup.id] = liveGroup.label
+    setGroupLabels(map)
+  }, [memoryGroups, liveGroup])
 
   useEffect(() => {
-    api.surfacingSettings()
-      .then(s => {
-        setSettings(prev => ({
-          ...prev,
-          auto_surface: s.auto_surface_on_message ?? true,
-        }))
-      })
-      .catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    if (!boot) return
-    if (boot.conversationId) {
-      setActiveId(boot.conversationId)
-      closeDrawer()
-    }
-    onBootConsumed?.()
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- boot is one-shot navigation payload
-  }, [boot])
+    if (!surfacingSettings) return
+    setSettings(prev => ({
+      ...prev,
+      auto_surface: surfacingSettings.auto_surface_on_message ?? true,
+    }))
+  }, [surfacingSettings])
 
   useEffect(() => {
     if (!isMobile) return
@@ -325,8 +301,10 @@ export function ChatPage({
   }, [activeId, loadConversation])
 
   const seedPhaseActive = isSeedPhaseActive(convMeta)
-  const effectiveGroupId =
-    convMeta?.memory_scope?.group_ids?.[0] ?? draftGroupId ?? defaultLiveGroupId
+  const hasExplicitScope = convMeta?.memory_scope !== undefined
+  const effectiveGroupId = hasExplicitScope
+    ? convMeta?.memory_scope?.group_ids?.[0] ?? null  // explicit [] → null
+    : (draftGroupId ?? defaultLiveGroupId)              // legacy → default
   const scopeLocked = messages.length > 0
   const usingDefaultGroup = Boolean(
     effectiveGroupId && defaultLiveGroupId && effectiveGroupId === defaultLiveGroupId,
@@ -378,8 +356,8 @@ export function ChatPage({
     if (activeId && messages.length === 0) {
       try {
         await api.deleteConversation(activeId)
-      } catch {
-        /* ignore */
+      } catch (e: unknown) {
+        toast.error(e instanceof Error ? e.message : t('common.operationFailed'))
       }
       setActiveId(null)
       setConvMeta(null)
@@ -390,8 +368,10 @@ export function ChatPage({
   async function createConversationWithScope() {
     const explicitId =
       draftGroupId && draftGroupId !== defaultLiveGroupId ? draftGroupId : null
+    // If explicitly set to null, create with empty array (no group binding)
+    const groupIds = draftGroupId === null ? [] : (explicitId ? [explicitId] : undefined)
     return api.createConversation(
-      explicitId ? { memoryGroupIds: [explicitId] } : {},
+      groupIds !== undefined ? { memoryGroupIds: groupIds } : {},
     )
   }
 
@@ -409,6 +389,11 @@ export function ChatPage({
 
   function handleNewChatFresh() {
     handleNewChat(defaultLiveGroupId)
+    setNewMenuOpen(false)
+  }
+
+  function handleNewChatBlank() {
+    handleNewChat(null)
     setNewMenuOpen(false)
   }
 
@@ -545,21 +530,22 @@ function IconImport() {
         ...h,
         normalized: (h.retrieval_score ?? h.score ?? 0) / maxScore,
       })))
-    } catch {
+    } catch (e: unknown) {
       setMemoryResults([])
+      toast.error(e instanceof Error ? e.message : t('common.loadFailed'))
     } finally {
       setMemoryLoading(false)
     }
   }
 
   async function handleDrawerSearch() {
-    await loadList(drawerSearch)
+    setListSearch(drawerSearch.trim() || undefined)
   }
 
   async function handleDelete(id: string) {
     try {
       await api.deleteConversation(id)
-      setConversations(prev => prev.filter(c => c.id !== id))
+      await queryClient.invalidateQueries({ queryKey: queryKeys.conversations(listSearch) })
       if (activeId === id) {
         setActiveId(null)
         setMessages([])
@@ -574,7 +560,9 @@ function IconImport() {
   async function persistSettings(next: ChatSettings) {
     setSettings(next)
     if (activeId) {
-      await api.patchConversation(activeId, next).catch(() => {})
+      await api.patchConversation(activeId, next).catch(e => {
+        toast.error(e instanceof Error ? e.message : t('common.saveFailed'))
+      })
     }
   }
 
@@ -589,7 +577,7 @@ function IconImport() {
     if (!title) { setRenameId(null); return }
     try {
       await api.patchConversation(id, { title })
-      setConversations(prev => prev.map(c => c.id === id ? { ...c, title } : c))
+      await queryClient.invalidateQueries({ queryKey: queryKeys.conversations(listSearch) })
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : t('chat.renameFailed'))
     } finally {
@@ -701,7 +689,9 @@ function IconImport() {
     memoryRefsRef.current = []
 
     setStreamTools([])
-    api.tick(1).catch(() => {})
+    api.tick(1).catch(e => {
+      toast.error(e instanceof Error ? e.message : t('common.operationFailed'))
+    })
 
     const ac = new AbortController()
     abortRef.current = ac
@@ -817,6 +807,9 @@ function IconImport() {
               <div className="chat-more-menu chat-new-menu" role="menu">
                 <button type="button" role="menuitem" onClick={handleNewChatFresh}>
                   {t('chat.brandNew')}
+                </button>
+                <button type="button" role="menuitem" onClick={handleNewChatBlank}>
+                  {t('chat.blankNew')}
                 </button>
                 <button type="button" role="menuitem" onClick={handleNewChatWithImport}>
                   {t('chat.importNew')}

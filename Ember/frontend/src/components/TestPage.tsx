@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
+import { toast } from 'sonner'
 import { useT } from '../contexts/LanguageContext'
 import { api, type TracePayload } from '../lib/api'
 import { scenarios, type Scenario, type TestStep } from '../lib/testScenarios'
@@ -29,8 +30,11 @@ export function TestPage() {
   useEffect(() => {
     api.demoStatus()
       .then(d => setDemoPresent(!!d.present))
-      .catch(() => setDemoPresent(false))
-  }, [])
+      .catch(e => {
+        setDemoPresent(false)
+        toast.error(e instanceof Error ? e.message : t('common.loadFailed'))
+      })
+  }, [t])
 
   const runStep = useCallback(async (step: TestStep): Promise<{ ok: boolean; detail: string }> => {
     switch (step.action) {

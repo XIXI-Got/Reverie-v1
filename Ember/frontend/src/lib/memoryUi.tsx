@@ -1,5 +1,5 @@
 import { useT } from '../contexts/LanguageContext'
-import { SCORE_DIMENSIONS } from './api'
+import { SCORE_DIMENSIONS, SCORE_LABEL_KEYS } from './api'
 
 export function timeAgo(iso: string | null, justNowLabel = 'Just now'): string {
   if (!iso) return '—'
@@ -24,14 +24,6 @@ export function vaDotClass(valence: number): string {
   return 'va-dot dot-mid'
 }
 
-const SCORE_LABEL_KEYS: Record<string, string> = {
-  interest: 'scores.interest',
-  inspiration: 'scores.inspiration',
-  openness: 'scores.openness',
-  certainty: 'scores.certainty',
-  novelty: 'scores.novelty',
-}
-
 export function ScoreBars({ scores }: { scores: Record<string, unknown> }) {
   const { t } = useT()
   const entries = SCORE_DIMENSIONS
@@ -43,7 +35,9 @@ export function ScoreBars({ scores }: { scores: Record<string, unknown> }) {
       <div className="score-bars-title">{t('memories.dimensionScores')}</div>
       {entries.map(([k, v]) => (
         <div key={k} className="score-bar-row">
-          <span className="score-bar-lbl">{t(SCORE_LABEL_KEYS[k] ?? k)}</span>
+          <span className="score-bar-lbl">
+            {SCORE_LABEL_KEYS[k] ? t(`scores.${SCORE_LABEL_KEYS[k]}`) : k}
+          </span>
           <div className="score-bar-track">
             <div className="score-bar-fill" style={{ width: `${Math.min(100, (v as number) * 100)}%` }} />
           </div>

@@ -1,5 +1,8 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { api, type BucketMeta, type MemoryDetailResponse } from '../lib/api'
+import { queryKeys, useMemoryQuery } from '../lib/queries'
 import { timeAgo, formatDate, importanceDots, ScoreBars } from '../lib/memoryUi'
 import { useT } from '../contexts/LanguageContext'
 
@@ -15,28 +18,19 @@ export function MemoryDetail({
   onUpdated: () => void
 }) {
   const { t } = useT()
-  const [detail, setDetail] = useState<MemoryDetailResponse | null>(null)
-  const [loading, setLoading] = useState(true)
+  const queryClient = useQueryClient()
+  const { data: detail, isLoading: loading, refetch: reload } = useMemoryQuery(bucket.id)
   const [acting, setActing] = useState(false)
-
-  const reload = useCallback(() => {
-    setLoading(true)
-    api.getMemory(bucket.id)
-      .then(d => setDetail(d))
-      .catch(() => setDetail(null))
-      .finally(() => setLoading(false))
-  }, [bucket.id])
-
-  useEffect(() => { reload() }, [reload])
 
   async function handleTrace(fields: Record<string, unknown>) {
     setActing(true)
     try {
       await api.trace({ bucket_id: bucket.id, ...fields })
-      reload()
+      await reload()
+      queryClient.invalidateQueries({ queryKey: queryKeys.buckets })
       onUpdated()
     } catch (e: unknown) {
-      alert(e instanceof Error ? e.message : t('common.operationFailed'))
+      toast.error(e instanceof Error ? e.message : t('common.operationFailed'))
     } finally {
       setActing(false)
     }
