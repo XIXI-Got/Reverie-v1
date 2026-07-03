@@ -250,7 +250,7 @@ async def spread_wander(payload: dict = Body(default={})):
 
 @router.post("/api/live-slice")
 async def force_live_slice(payload: dict = Body(default={})):
-    """Manually force-slice live_chain into cards for a conversation."""
+    """Manually force-slice live_chain into cards — bypasses boundary detection."""
     try:
         conv_id = str(payload.get("conv_id") or "").strip()
         if not conv_id:
@@ -258,9 +258,11 @@ async def force_live_slice(payload: dict = Body(default={})):
         from live_chain import chain_id_for_conv
         from live_card_bridge import LiveCardBridge
         from chain_store import ChainStore
+        from card_store import CardStore
 
         chain_id = chain_id_for_conv(conv_id)
         chain_store = ChainStore(config)
+        card_store = CardStore(config)
         chain = chain_store.get(chain_id)
         if not chain:
             return _err("no live chain found for this conversation", 404)
@@ -269,20 +271,29 @@ async def force_live_slice(payload: dict = Body(default={})):
         if len(nodes) < 2:
             return _err("need at least 2 turns to slice", 422)
 
-        bridge = LiveCardBridge(config)
-        # Clear bridge state for this conv to force fresh slice
-        bridge._state.pop(conv_id, None)
-
+        # Direct slice: format all nodes → create one card
         body = chain_store.format_nodes_list(chain_id, nodes, max_chars=4000)
-        cid = await bridge.check_and_slice(
-            conv_id, chain_id,
-            turn_text=body,
-            turn_index=len(nodes),
-            memory_group_id=str(payload.get("memory_group_id", "")),
-        )
-        if cid:
-            return _ok({"card_id": cid, "nodes_sliced": len(nodes)})
-        return _ok({"card_id": None, "message": "no boundary detected yet — chat more first"})
+        title = (nodes[0].get("content") or "").strip()
+        if "[user]" in title:
+            title = title.split("[user]", 1)[-1].strip()[:40]
+        category = "personal"  # default for live chat
+        import uuid
+        cid = "card_" + uuid.uuid4().hex[:12]
+        sg = "live:" + conv_id
+        mg_id = str(payload.get("memory_group_id", chain.get("memory_group_id", "")))
+
+        card = {
+            "id": cid, "title": title, "summary": body, "content": body,
+            "category": category, "segment_group": sg,
+            "segment_index": 1, "segment_total": 1,
+            "node_start": 1, "node_end": len(nodes),
+            "chain_id": chain_id, "topic_labels": [],
+            "memory_group_id": mg_id,
+            "timeline_order": 1,
+        }
+        saved = card_store.save(card)
+        logger.info(f"live-slice manual: conv={conv_id[:12]} card={saved} nodes={len(nodes)}")
+        return _ok({"card_id": saved, "nodes_sliced": len(nodes)})
     except Exception as e:
         logger.exception("force_live_slice failed")
         return _err(f"live-slice error: {e}", 500)
