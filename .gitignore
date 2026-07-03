@@ -21,8 +21,10 @@ import_state.json
 config.yaml
 
 # 前端 / Frontend
-frontend/node_modules/
-frontend/dist/
+Ember/frontend/node_modules/
+Ember/frontend/dist/
+Ember/frontend/android/app/build/
+Ember/frontend/android/.gradle/
 
 # 编辑器 / 系统 / Editor & OS
 .vscode/
@@ -65,7 +67,7 @@ tests/**/results/
 tests/reverie_memory_test/test_data.json
 
 # 前端
-frontend/.env.example
+Ember/frontend/.env.example
 
 # Embedding / 向量库本地数据
 *.db-journal

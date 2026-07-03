@@ -62,7 +62,6 @@ sys.path.insert(0, _root)
 sys.path.insert(0, os.path.join(_root, "core"))
 sys.path.insert(0, os.path.join(_root, "stores"))
 sys.path.insert(0, os.path.join(_root, "wander"))
-sys.path.insert(0, os.path.join(_root, "vestige"))
 sys.path.insert(0, os.path.join(_root, "routers"))
 
 # --- Load .env early (REVERIE_*) ---
