@@ -338,3 +338,23 @@ def format_sleep_text(data: dict) -> str:
     return data.get("text", "")
 
 
+def format_tick_text(data: dict) -> str:
+    if data.get("mode") == "error":
+        return data.get("message", "tick failed")
+    state = data.get("state") or {}
+    return (
+        f"tick={state.get('tick', 0)} mode={state.get('mode', '')} "
+        f"subjective_days≈{state.get('subjective_days', 0)}"
+    )
+
+
+def format_session_mode_text(data: dict) -> str:
+    if data.get("mode") == "error":
+        return data.get("message", "session_mode failed")
+    state = data.get("state") or {}
+    valid = ", ".join(data.get("valid_modes") or list(VALID_MODES))
+    return (
+        f"mode={state.get('mode', '')} tick={state.get('tick', 0)} "
+        f"subjective_days≈{state.get('subjective_days', 0)} "
+        f"(valid: {valid})"
+    )

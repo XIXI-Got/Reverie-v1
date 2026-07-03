@@ -1621,3 +1621,22 @@ class MemoryService:
             logger.warning("sleep_data failed: %s", e)
             return {"mode": "error", "text": ""}
 
+    def tick_data(self, n: int = 1) -> dict:
+        try:
+            state = self.subjective_time.advance(max(1, int(n)))
+            return {"mode": "ok", "state": state}
+        except Exception as e:
+            return {"mode": "error", "message": f"tick failed: {e}"}
+
+    def session_mode_data(self, mode: str = "") -> dict:
+        from subjective_time import VALID_MODES
+        try:
+            if mode and str(mode).strip():
+                state = self.subjective_time.set_mode(str(mode).strip())
+            else:
+                state = self.subjective_time.get_state()
+            return {"mode": "ok", "state": state, "valid_modes": list(VALID_MODES)}
+        except ValueError as e:
+            return {"mode": "error", "message": str(e)}
+        except Exception as e:
+            return {"mode": "error", "message": f"session_mode failed: {e}"}

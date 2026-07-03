@@ -726,3 +726,91 @@ async def context_peek() -> str:
 # 工具（Phase 8）：tick — 推进主观时间计数器
 # =============================================================
 @mcp.tool()
+async def tick(n: int = 1) -> str:
+    """推进主观时间 tick 计数器（默认 +1）。用于对话轮次驱动的"主观时间"而非墙钟。
+    返回当前 tick、mode 与折算的主观天数。"""
+    return format_tick_text(memory_service.tick_data(n))
+
+
+# =============================================================
+# Tool (Phase 8): session_mode — get/set companion/playful/transient
+# =============================================================
+@mcp.tool()
+async def session_mode(mode: str = "") -> str:
+    """获取或设置当前会话 mode：companion（默认长期陪伴）/ playful（轻松）/ transient（短暂）。
+    留空 mode 则只查询；传入合法值则切换并持久化。"""
+    return format_session_mode_text(memory_service.session_mode_data(mode))
+
+
+# =============================================================
+# Tool (Phase 4): wander — vector roaming via random topic mixing
+# 工具（Phase 4）：wander — 随机话题混合（向量漫游）
+#
+# 无参数必填。可选 top_k（默认5，1~20）控制返回数量；force_noise=true 强制对
+# softmax 权重施加高斯噪声（增加结果随机性/探索性）。
+#
+# 机制：
+#   1. 从 embeddings.db 筛选：interest>=0.3（可配）、last_active 闲置>=3天（可配）、
+#      非 resolved、非 feel/子chunk，且已有向量。
+#   2. 随机取 N 个种子（sample_size 可配）。
+#   3. 兴趣分数 softmax + 可选噪声 → 归一化权重 → 凸组合合成单位向量。
+#   4. 用合成向量做余弦检索（min_cosine 0.55 可配），命中结果标注 [wander:seed1,seed2]
+#   5. 自动 touch 命中的桶（计入激活）。
+#
+# 用途：当对话陷入循环、需要“灵感跳跃”或探索意料之外的关联时调用。
+# Claude 应仅在结果确实提供新视角时自然引用，否则忽略。
+# 失败永远安全返回提示串。
+# =============================================================
+@mcp.tool()
+async def wander(top_k: int = 5, force_noise: bool = False, strategy: str = "random", multi_hop: bool = False) -> str:
+    """(Optional) Vector wander: randomly sample idle high-interest memories, mix their embeddings
+    into a synthetic query vector, and retrieve semantically adjacent "tangent" memories.
+    Result format: [wander:seed_ids] annotated. v3: new params strategy(random|context_biased|diversity), multi_hop.
+    Call only when you need to break thought loops or find unexpected memory associations."""
+    try:
+        data = await memory_service.wander_data(
+            top_k=top_k, force_noise=force_noise, strategy=strategy, multi_hop=multi_hop,
+        )
+        return format_wander_text(data)
+    except Exception as e:
+        logger.warning("wander tool failed: %s", e)
+        return ""
+
+
+@mcp.tool()
+async def spread(seed_ids_str: str = "") -> str:
+    """(Optional v3) Run spreading activation from comma-separated seed IDs.
+    Returns activated nodes with activation strength, hops, and source paths."""
+    try:
+        data = await memory_service.spread_data(seed_ids_str)
+        return format_spread_text(data)
+    except Exception as e:
+        logger.warning("spread tool failed: %s", e)
+        return ""
+
+
+# =============================================================
+# Tool (Phase 5): sleep — background memory clustering + surprising connections
+# 工具（Phase 5）：sleep — 后台记忆聚类 + 发现意外关联
+#
+# Pure vector operation (no LLM calls ever). Clusters memories by cosine on embeddings,
+# finds high-similarity pairs across different clusters, appends them (idempotently)
+# to the buckets' frontmatter.relations via the BucketManager helper.
+# Long-running CPU work is offloaded via run_in_executor so the MCP event loop is not blocked.
+# dry_run=true: discover and report only, do not write anything.
+# Failures are completely silent (return "") — sleep is always "nice to have".
+# =============================================================
+@mcp.tool()
+async def sleep(dry_run: bool = False) -> str:
+    """(Optional, call during idle) Run sleep mode: discover time-distant but semantically
+    similar memory bridges. v3: time-aware semantic bridge discovery, read-only.
+    dry_run=true previews only. Zero LLM cost, failures are silent."""
+    try:
+        data = await memory_service.sleep_data(dry_run=dry_run)
+        return format_sleep_text(data)
+    except Exception as e:
+        logger.warning("sleep tool failed: %s", e)
+        return ""
+
+
+# Dashboard REST is served by api.py. server.py: MCP tools, hooks, auth only.
