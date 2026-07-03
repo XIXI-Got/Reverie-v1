@@ -73,10 +73,20 @@ from utils import (
     augment_query_with_context,
     within_max_idle_days,
 )
-from subjective_time import VALID_MODES
-from spreading_activation import activate as sa_activate, merge_scores as sa_merge, _sa_cfg, find_cold_spots
-from name_writeback import write_back_name_if_needed, suggest_name_from_embedding_text
-from tool_formatters import format_breath_text, format_pulse_text, format_recall_text, format_context_peek_text
+from tool_formatters import (
+    format_breath_text,
+    format_context_peek_text,
+    format_grow_text,
+    format_hold_text,
+    format_pulse_text,
+    format_recall_text,
+    format_session_mode_text,
+    format_sleep_text,
+    format_spread_text,
+    format_tick_text,
+    format_trace_text,
+    format_wander_text,
+)
 
 ensure_dotenv()
 
@@ -93,14 +103,7 @@ decay_engine = _deps.decay_engine
 dedup_engine = _deps.dedup_engine
 subjective_time = _deps.subjective_time
 memory_service = _deps.memory_service
-ember_embedding = _deps.ember_embedding
-ember_store = _deps.ember_store
-card_store = _deps.card_store
-topic_mixer = _deps.topic_mixer
-sleep_engine = _deps.sleep_engine
 ingest_engine = _deps.ingest_engine
-query_expander = _deps.query_expander
-llm_reranker = _deps.llm_reranker
 
 logger = logging.getLogger("vestige")
 # --- Runtime env vars (port + webhook) / REVERIE_* ---
@@ -680,9 +683,6 @@ async def recall() -> str:
 
 
 # =============================================================
-
-
-# =============================================================
 # Deprecated alias: dream (for backward compat with old prompts / CLAUDE_PROMPT)
 # 废弃别名：dream —— 仅为兼容旧 prompt，不硬崩
 # 调用时打印提示后透明转发给 recall()
@@ -722,9 +722,6 @@ async def context_peek() -> str:
 
 
 # =============================================================
-
-
-# =============================================================
 # Tool (Phase 8): tick — advance subjective time counter
 # 工具（Phase 8）：tick — 推进主观时间计数器
 # =============================================================
@@ -732,14 +729,7 @@ async def context_peek() -> str:
 async def tick(n: int = 1) -> str:
     """推进主观时间 tick 计数器（默认 +1）。用于对话轮次驱动的"主观时间"而非墙钟。
     返回当前 tick、mode 与折算的主观天数。"""
-    try:
-        state = subjective_time.advance(max(1, int(n)))
-        return (
-            f"tick={state['tick']} mode={state['mode']} "
-            f"subjective_days≈{state['subjective_days']}"
-        )
-    except Exception as e:
-        return f"tick failed: {e}"
+    return format_tick_text(memory_service.tick_data(n))
 
 
 # =============================================================
@@ -749,20 +739,7 @@ async def tick(n: int = 1) -> str:
 async def session_mode(mode: str = "") -> str:
     """获取或设置当前会话 mode：companion（默认长期陪伴）/ playful（轻松）/ transient（短暂）。
     留空 mode 则只查询；传入合法值则切换并持久化。"""
-    try:
-        if mode and str(mode).strip():
-            state = subjective_time.set_mode(str(mode).strip())
-        else:
-            state = subjective_time.get_state()
-        return (
-            f"mode={state['mode']} tick={state['tick']} "
-            f"subjective_days≈{state['subjective_days']} "
-            f"(valid: {', '.join(VALID_MODES)})"
-        )
-    except ValueError as e:
-        return str(e)
-    except Exception as e:
-        return f"session_mode failed: {e}"
+    return format_session_mode_text(memory_service.session_mode_data(mode))
 
 
 # =============================================================
@@ -791,63 +768,10 @@ async def wander(top_k: int = 5, force_noise: bool = False, strategy: str = "ran
     Result format: [wander:seed_ids] annotated. v3: new params strategy(random|context_biased|diversity), multi_hop.
     Call only when you need to break thought loops or find unexpected memory associations."""
     try:
-        if not embedding_engine or not embedding_engine.enabled:
-            return "Vector wandering not enabled (embedding.enabled=false or missing API key)."
-
-        tk = max(1, min(int(top_k or 5), 20))
-        fn = bool(force_noise)
-        strat = str(strategy or "random").strip().lower()
-        mh = bool(multi_hop)
-
-        res = await topic_mixer.run_wander(
-            top_k=tk, force_noise=fn, strategy=strat, multi_hop=mh,
+        data = await memory_service.wander_data(
+            top_k=top_k, force_noise=force_noise, strategy=strategy, multi_hop=multi_hop,
         )
-        if not res.seed_ids:
-            return "No eligible wander candidates (check min_interest, min_idle_days, or embedding availability)."
-
-        if not res.hits:
-            seed_preview = ",".join(res.seed_ids[:3])
-            return f"Sampled {len(res.seed_ids)} wander seeds ({seed_preview}...), but no results met similarity threshold."
-
-        token_budget = 12000
-        seed_tag = f"[wander:{','.join(res.seed_ids)}] "
-        results: list[str] = []
-
-        for h in res.hits:
-            if token_budget <= 0:
-                break
-            try:
-                bucket = await bucket_mgr.get(h.item_id)
-                if bucket:
-                    meta = bucket.get("metadata", {}) or {}
-                    if meta.get("pinned") or meta.get("protected"):
-                        continue
-                    clean_meta = {k: v for k, v in meta.items() if k != "tags"}
-                    summary = await dehydrator.dehydrate(strip_wikilinks(bucket.get("content", "")), clean_meta)
-                    stoks = count_tokens_approx(summary)
-                    if stoks > token_budget:
-                        break
-                    line = f"{seed_tag}[sim:{h.similarity:.3f}] [bucket_id:{h.item_id}] {summary}"
-                    results.append(line)
-                    token_budget -= stoks
-                    try:
-                        await bucket_mgr.touch(h.item_id)
-                        decay_engine.record_engagement(h.item_id, bucket.get("metadata", {}))
-                    except Exception:
-                        pass
-                else:
-                    # Fallback: use WanderHit excerpt (no full bucket)
-                    line = f"{seed_tag}[sim:{h.similarity:.3f}] [{h.item_id}] {h.title}: {h.excerpt[:300]}"
-                    results.append(line)
-                    token_budget -= count_tokens_approx(line)
-            except Exception as e:
-                logger.warning("wander tool hit processing failed for %s: %s", h.item_id, e)
-
-        if not results:
-            return f"Wander seeds ready but no results after filter (seeds: {','.join(res.seed_ids[:2])}...)."
-
-        hdr = f"=== Vector Wander (seeds={len(res.seed_ids)}, strategy={strat}, multi_hop={mh}, noise={'on' if fn else 'cfg'}) ===\n"
-        return hdr + "\n---\n".join(results)
+        return format_wander_text(data)
     except Exception as e:
         logger.warning("wander tool failed: %s", e)
         return ""
@@ -858,23 +782,8 @@ async def spread(seed_ids_str: str = "") -> str:
     """(Optional v3) Run spreading activation from comma-separated seed IDs.
     Returns activated nodes with activation strength, hops, and source paths."""
     try:
-        ids = [s.strip() for s in (seed_ids_str or "").split(",") if s.strip()]
-        if not ids:
-            return "No seed IDs provided. Usage: spread(\"id1,id2,id3\")"
-
-        result = await sa_activate(
-            ids, config, bucket_mgr, embedding_engine,
-            card_store=card_store,
-            ember_embedding=ember_embedding,
-        )
-        if not result.activated:
-            return "No nodes activated (graph may be empty or seeds not found)."
-
-        lines = [f"=== Spreading Activation ({len(result.activated)} nodes, max_hops={result.max_hops}, decay={result.effective_decay:.2f}) ==="]
-        for node in result.activated[:15]:
-            paths_str = " -> ".join(str(p) for p in node.source_paths[:3]) if node.source_paths else "seed"
-            lines.append(f"[act:{node.activation:.3f}|hops:{node.hops}|{'seed' if node.is_seed else 'linked'}] {node.title} (via {paths_str})")
-        return "\n".join(lines)
+        data = await memory_service.spread_data(seed_ids_str)
+        return format_spread_text(data)
     except Exception as e:
         logger.warning("spread tool failed: %s", e)
         return ""
@@ -896,23 +805,9 @@ async def sleep(dry_run: bool = False) -> str:
     """(Optional, call during idle) Run sleep mode: discover time-distant but semantically
     similar memory bridges. v3: time-aware semantic bridge discovery, read-only.
     dry_run=true previews only. Zero LLM cost, failures are silent."""
-    if sleep_engine is None:
-        return "Sleep engine not initialized, skipping."
-
     try:
-        dr = bool(dry_run)
-        loop = asyncio.get_running_loop()
-
-        def _run_sleep_in_worker():
-            worker_loop = asyncio.new_event_loop()
-            try:
-                asyncio.set_event_loop(worker_loop)
-                return worker_loop.run_until_complete(sleep_engine.run_sleep(dry_run=dr))
-            finally:
-                worker_loop.close()
-
-        result = await loop.run_in_executor(None, _run_sleep_in_worker)
-        return result
+        data = await memory_service.sleep_data(dry_run=dry_run)
+        return format_sleep_text(data)
     except Exception as e:
         logger.warning("sleep tool failed: %s", e)
         return ""

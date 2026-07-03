@@ -64,6 +64,132 @@ def format_breath_chat_text(data: dict) -> str:
     """Alias for chat modes; same output as format_breath_text for chat_* modes."""
     return format_breath_text(data)
 
+def format_hold_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "内容为空，无法存储。")
+    if mode == "feel":
+        return f"🫧feel→{data.get('bucket_id', '')}"
+    if mode == "pinned":
+        domain = ",".join(data.get("domain") or [])
+        return f"📌钉选→{data.get('bucket_id', '')} {domain}"
+    if mode in ("merge", "create"):
+        action = "合并→" if mode == "merge" else "新建→"
+        domain = ",".join(data.get("domain") or [])
+        return f"{action}{data.get('result_name', '')} {domain}"
+    return data.get("message", "未知 hold 模式。")
+
+
+def format_hold_chat_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "内容过短，未存储。")
+    if mode == "chat_feel":
+        domain = ",".join(data.get("domain") or [])
+        return (
+            f"已记录{data.get('label', '感受')} → {data.get('name', '')} "
+            f"[{domain}] id={data.get('bucket_id', '')}"
+        )
+    if mode == "chat_memory":
+        domain = ",".join(data.get("domain") or [])
+        return (
+            f"已记录{data.get('label', '记忆')} → {data.get('name', '')} "
+            f"[{domain}] id={data.get('bucket_id', '')}"
+        )
+    return format_hold_text(data)
+
+
+def format_grow_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "内容为空或整理失败。")
+    if mode == "short":
+        action = "合并" if data.get("merged") else "新建"
+        a = data.get("analysis") or {}
+        return (
+            f"{action} → {data.get('result_name', '')} | "
+            f"{','.join(a.get('domain', []))} "
+            f"V{a.get('valence', 0.5):.1f}/A{a.get('arousal', 0.3):.1f}"
+        )
+    if mode == "digest":
+        lines = []
+        for r in data.get("results") or []:
+            if r.get("kind") == "merged":
+                lines.append(f"📎{r.get('name', '')}")
+            elif r.get("kind") == "created":
+                lines.append(f"📝{r.get('name', '')}")
+            else:
+                lines.append(f"⚠️{r.get('name', '?')}")
+        total = data.get("total", 0)
+        return (
+            f"{total}条|新{data.get('created', 0)}合{data.get('merged', 0)}\n"
+            + "\n".join(lines)
+        )
+    return data.get("message", "未知 grow 模式。")
+
+
+def format_grow_chat_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "内容为空。")
+    if mode in ("chat_short", "chat_fallback"):
+        return format_hold_chat_text(data.get("hold") or {})
+    if mode == "chat_digest":
+        results = [format_hold_chat_text(h) for h in (data.get("results") or [])]
+        if not results:
+            return "未能拆分出有效记忆。"
+        return f"整理 {len(results)} 条:\n" + "\n".join(results)
+    return format_grow_text(data)
+
+
+def format_trace_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "修改失败。")
+    if mode == "noop":
+        return data.get("message", "没有任何字段需要修改。")
+    if mode == "not_found":
+        return f"未找到记忆桶: {data.get('bucket_id', '')}"
+    if mode == "deleted":
+        return f"已遗忘记忆桶: {data.get('bucket_id', '')}"
+    if mode == "updated":
+        bucket_id = data.get("bucket_id", "")
+        updates = data.get("updates") or {}
+        changed = ", ".join(f"{k}={v}" for k, v in updates.items() if k != "content")
+        if "content" in updates:
+            changed += (", content=已替换" if changed else "content=已替换")
+        if "resolved" in updates:
+            changed += (
+                " → 已沉底，只在关键词触发时重新浮现"
+                if updates["resolved"]
+                else " → 已重新激活，将参与浮现排序"
+            )
+        if "digested" in updates:
+            changed += (
+                " → 已隐藏，保留但不再浮现"
+                if updates["digested"]
+                else " → 已取消隐藏，重新参与浮现"
+            )
+        return f"已修改记忆桶 {bucket_id}: {changed}"
+    return data.get("message", "未知 trace 模式。")
+
+
+def format_trace_chat_text(data: dict) -> str:
+    mode = data.get("mode", "")
+    if mode == "error":
+        return data.get("message", "修改失败。")
+    if mode == "noop":
+        return data.get("message", "没有需要修改的字段。")
+    if mode == "not_found":
+        return f"未找到 {data.get('bucket_id', '')}"
+    if mode == "deleted":
+        return f"已删除 {data.get('bucket_id', '')}"
+    if mode == "updated":
+        fields = data.get("fields") or []
+        return f"已更新 {data.get('bucket_id', '')}: {', '.join(fields)}"
+    return format_trace_text(data)
+
+
 def format_pulse_text(data: dict) -> str:
     mode = data.get("mode", "")
     if mode == "error":

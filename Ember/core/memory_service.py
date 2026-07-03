@@ -876,48 +876,76 @@ class MemoryService:
         }
 
     async def _hold(self, args: dict) -> str:
-        content = (args.get("content") or "").strip()
-        if not content or len(content) < 4:
-            return "内容过短，未存储。"
-        if len(content) > 2000:
-            return "内容较长，请使用 grow 工具。"
+        data = await self.hold_data(
+            content=(args.get("content") or "").strip(),
+            importance=int(args.get("importance") or 5),
+            feel=bool(args.get("feel", False)),
+            source_bucket=(args.get("source_bucket") or "").strip(),
+            for_chat=True,
+        )
+        return format_hold_chat_text(data)
 
-        feel = bool(args.get("feel", False))
-        importance = max(1, min(10, int(args.get("importance") or 5)))
-        source_bucket = (args.get("source_bucket") or "").strip()
+    async def hold_data(
+        self,
+        content: str,
+        *,
+        tags: str = "",
+        importance: int = 5,
+        pinned: bool = False,
+        feel: bool = False,
+        source_bucket: str = "",
+        valence: float = -1,
+        arousal: float = -1,
+        for_chat: bool = False,
+    ) -> dict:
+        """Structured hold result for MCP formatters or chat (for_chat=True)."""
+        from name_writeback import write_back_name_if_needed
 
-        try:
-            analysis = await self.dehydrator.analyze(content)
-        except Exception:
-            analysis = {
-                "domain": ["未分类"], "valence": 0.5, "arousal": 0.3,
-                "tags": [], "suggested_name": "",
-            }
+        if not content or not content.strip():
+            msg = "内容过短，未存储。" if for_chat else "内容为空，无法存储。"
+            return {"mode": "error", "message": msg}
 
-        domain = analysis.get("domain", ["未分类"])
-        tags = analysis.get("tags", [])
-        valence = float(analysis.get("valence", 0.5))
-        arousal = float(analysis.get("arousal", 0.3))
-        name = analysis.get("suggested_name") or None
+        content = content.strip()
+        if for_chat:
+            if len(content) < 4:
+                return {"mode": "error", "message": "内容过短，未存储。"}
+            if len(content) > 2000:
+                return {"mode": "error", "message": "内容较长，请使用 grow 工具。"}
 
-        bucket_type = "feel" if feel else "dynamic"
+        importance = max(1, min(10, importance))
+        extra_tags = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
+
         if feel:
-            importance = max(importance, 6)
-
-        if feel:
+            feel_valence = valence if 0 <= valence <= 1 else (0.5 if for_chat else 0.5)
+            feel_arousal = arousal if 0 <= arousal <= 1 else (0.3 if for_chat else 0.3)
+            imp = max(importance, 6) if for_chat else 5
+            domain: list = []
+            tag_list: list = []
+            name = None
+            if for_chat:
+                try:
+                    analysis = await self.dehydrator.analyze(content)
+                    domain = analysis.get("domain", ["未分类"])
+                    tag_list = analysis.get("tags", [])
+                    name = analysis.get("suggested_name") or None
+                    feel_valence = float(analysis.get("valence", feel_valence))
+                    feel_arousal = float(analysis.get("arousal", feel_arousal))
+                except Exception:
+                    domain = ["未分类"]
             bucket_id = await self.bucket_mgr.create(
                 content=content,
-                tags=tags,
-                importance=importance,
+                tags=tag_list,
+                importance=imp,
                 domain=domain,
-                valence=valence,
-                arousal=arousal,
+                valence=feel_valence,
+                arousal=feel_arousal,
                 name=name,
-                bucket_type=bucket_type,
+                bucket_type="feel",
                 mode=self.subjective_time.mode,
                 created_tick=self.subjective_time.current_tick_for_memory(),
             )
             self.subjective_time.advance(1)
+            bucket_obj = None
             try:
                 if self.embedding_engine and self.embedding_engine.enabled:
                     bucket_obj = await self.bucket_mgr.get(bucket_id)
@@ -925,102 +953,339 @@ class MemoryService:
                         (bucket_obj.get("metadata") or {}).get("embedding_text")
                         if bucket_obj else None
                     )
-                    await self.embedding_engine.generate_and_store(bucket_id, embed_text or content)
+                    await self.embedding_engine.generate_and_store(
+                        bucket_id, embed_text or content,
+                    )
             except Exception:
                 pass
-        else:
-            bucket_id, _is_merged = await self.hold_with_merge(
-                content=content,
-                tags=tags,
-                importance=importance,
-                domain=domain,
-                valence=valence,
-                arousal=arousal,
-                name=name or "",
-                bucket_type=bucket_type,
-            )
-
-        if feel and source_bucket:
             try:
-                await self.bucket_mgr.update(source_bucket, digested=True)
+                if bucket_obj:
+                    await write_back_name_if_needed(bucket_id, bucket_obj, self.bucket_mgr)
             except Exception:
                 pass
+            if source_bucket:
+                try:
+                    update_kwargs: dict = {"digested": True}
+                    if 0 <= valence <= 1:
+                        update_kwargs["model_valence"] = feel_valence
+                    elif for_chat:
+                        update_kwargs["digested"] = True
+                    await self.bucket_mgr.update(source_bucket, **update_kwargs)
+                except Exception:
+                    pass
+            if for_chat:
+                label = "感受"
+                disp = name or bucket_id
+                return {
+                    "mode": "chat_feel",
+                    "bucket_id": bucket_id,
+                    "name": disp,
+                    "domain": domain,
+                    "label": label,
+                }
+            return {"mode": "feel", "bucket_id": bucket_id}
 
-        label = "感受" if feel else "记忆"
-        return f"已记录{label} → {name or bucket_id} [{','.join(domain)}] id={bucket_id}"
+        try:
+            analysis = await self.dehydrator.analyze(content)
+        except Exception as e:
+            logger.warning(f"Auto-tagging failed, using defaults: {e}")
+            analysis = {
+                "domain": ["未分类"], "valence": 0.5, "arousal": 0.3,
+                "tags": [], "suggested_name": "",
+            }
+
+        domain = analysis["domain"]
+        final_valence = valence if 0 <= valence <= 1 else analysis["valence"]
+        final_arousal = arousal if 0 <= arousal <= 1 else analysis["arousal"]
+        all_tags = list(dict.fromkeys(analysis.get("tags", []) + extra_tags))
+        suggested_name = analysis.get("suggested_name", "")
+
+        if pinned:
+            bucket_id = await self.bucket_mgr.create(
+                content=content,
+                tags=all_tags,
+                importance=10,
+                domain=domain,
+                valence=final_valence,
+                arousal=final_arousal,
+                name=suggested_name or None,
+                bucket_type="permanent",
+                pinned=True,
+                mode=self.subjective_time.mode,
+                created_tick=self.subjective_time.current_tick_for_memory(),
+            )
+            self.subjective_time.advance(1)
+            bucket_obj = None
+            try:
+                bucket_obj = await self.bucket_mgr.get(bucket_id)
+                embed_text = (
+                    (bucket_obj.get("metadata") or {}).get("embedding_text")
+                    if bucket_obj else None
+                )
+                await self.embedding_engine.generate_and_store(bucket_id, embed_text or content)
+            except Exception:
+                pass
+            try:
+                if bucket_obj:
+                    await write_back_name_if_needed(bucket_id, bucket_obj, self.bucket_mgr)
+            except Exception:
+                pass
+            return {"mode": "pinned", "bucket_id": bucket_id, "domain": domain}
+
+        result_name, is_merged = await self.hold_with_merge(
+            content=content,
+            tags=all_tags,
+            importance=importance,
+            domain=domain,
+            valence=final_valence,
+            arousal=final_arousal,
+            name=suggested_name,
+            bucket_type="dynamic",
+        )
+        if for_chat:
+            return {
+                "mode": "chat_memory",
+                "bucket_id": result_name,
+                "name": suggested_name or result_name,
+                "domain": domain,
+                "label": "记忆",
+            }
+        return {
+            "mode": "merge" if is_merged else "create",
+            "result_name": result_name,
+            "domain": domain,
+        }
 
     async def _trace(self, args: dict) -> str:
-        bucket_id = (args.get("bucket_id") or "").strip()
-        if not bucket_id:
-            return "请提供 bucket_id。"
+        data = await self.trace_data(
+            bucket_id=(args.get("bucket_id") or "").strip(),
+            content=str(args["content"]) if args.get("content") else "",
+            importance=int(args["importance"]) if isinstance(args.get("importance"), int) else -1,
+            resolved=int(args["resolved"]) if args.get("resolved") in (0, 1) else -1,
+            pinned=int(args["pinned"]) if args.get("pinned") in (0, 1) else -1,
+            ref=str(args.get("ref", "")).strip(),
+            delete=bool(args.get("delete", False)),
+            for_chat=True,
+        )
+        return format_trace_chat_text(data)
 
-        if args.get("delete"):
+    async def trace_data(
+        self,
+        bucket_id: str,
+        *,
+        name: str = "",
+        domain: str = "",
+        valence: float = -1,
+        arousal: float = -1,
+        importance: int = -1,
+        tags: str = "",
+        resolved: int = -1,
+        pinned: int = -1,
+        digested: int = -1,
+        content: str = "",
+        ref: str = "",
+        delete: bool = False,
+        for_chat: bool = False,
+    ) -> dict:
+        if not bucket_id:
+            return {"mode": "error", "message": "请提供 bucket_id。" if for_chat else "请提供有效的 bucket_id。"}
+
+        if delete:
             ok = await self.bucket_mgr.delete(bucket_id)
             if ok and self.embedding_engine:
                 self.embedding_engine.delete_embedding(bucket_id)
-            return f"已删除 {bucket_id}" if ok else f"未找到 {bucket_id}"
+            if for_chat:
+                return {
+                    "mode": "deleted" if ok else "not_found",
+                    "bucket_id": bucket_id,
+                }
+            return {
+                "mode": "deleted" if ok else "not_found",
+                "bucket_id": bucket_id,
+                "mcp": True,
+            }
 
         bucket = await self.bucket_mgr.get(bucket_id)
         if not bucket:
-            return f"未找到 {bucket_id}"
+            return {"mode": "not_found", "bucket_id": bucket_id}
 
         updates: dict = {}
-        if args.get("content"):
-            updates["content"] = str(args["content"])
-        imp = args.get("importance")
-        if isinstance(imp, int) and 1 <= imp <= 10:
-            updates["importance"] = imp
-        for k in ("resolved", "pinned"):
-            v = args.get(k)
-            if v in (0, 1):
-                updates[k] = bool(v)
-                if k == "pinned" and v == 1:
+        if for_chat:
+            if content:
+                updates["content"] = content
+            imp = importance
+            if isinstance(imp, int) and 1 <= imp <= 10:
+                updates["importance"] = imp
+            for k in ("resolved", "pinned"):
+                v = {"resolved": resolved, "pinned": pinned}.get(k, -1)
+                if v in (0, 1):
+                    updates[k] = bool(v)
+                    if k == "pinned" and v == 1:
+                        updates["importance"] = 10
+            if ref:
+                updates["ref"] = ref
+        else:
+            if name:
+                updates["name"] = name
+            if domain:
+                updates["domain"] = [d.strip() for d in domain.split(",") if d.strip()]
+            if 0 <= valence <= 1:
+                updates["valence"] = valence
+            if 0 <= arousal <= 1:
+                updates["arousal"] = arousal
+            if 1 <= importance <= 10:
+                updates["importance"] = importance
+            if tags:
+                updates["tags"] = [t.strip() for t in tags.split(",") if t.strip()]
+            if resolved in (0, 1):
+                updates["resolved"] = bool(resolved)
+            if pinned in (0, 1):
+                updates["pinned"] = bool(pinned)
+                if pinned == 1:
                     updates["importance"] = 10
-        if "ref" in args and args.get("ref") is not None:
-            updates["ref"] = str(args["ref"]).strip()
+            if digested in (0, 1):
+                updates["digested"] = bool(digested)
+            if content:
+                updates["content"] = content
+            if ref and str(ref).strip():
+                updates["ref"] = str(ref).strip()
 
         if not updates:
-            return "没有需要修改的字段。"
+            msg = "没有需要修改的字段。" if for_chat else "没有任何字段需要修改。"
+            return {"mode": "noop", "message": msg}
 
         ok = await self.bucket_mgr.update(bucket_id, **updates)
         if not ok:
-            return f"修改失败: {bucket_id}"
+            return {"mode": "error", "message": f"修改失败: {bucket_id}"}
+
         if "content" in updates and self.embedding_engine:
             try:
                 await self.embedding_engine.generate_and_store(bucket_id, updates["content"])
             except Exception:
                 pass
-        return f"已更新 {bucket_id}: {', '.join(updates.keys())}"
+
+        if for_chat:
+            return {"mode": "updated", "bucket_id": bucket_id, "fields": list(updates.keys())}
+        return {"mode": "updated", "bucket_id": bucket_id, "updates": updates}
 
     async def _grow(self, args: dict) -> str:
         content = (args.get("content") or "").strip()
-        if not content:
-            return "内容为空。"
+        data = await self.grow_data(content, for_chat=True)
+        return format_grow_chat_text(data)
 
-        if len(content) < 80:
-            return await self._hold({"content": content, "importance": 5})
+    async def grow_data(self, content: str, *, for_chat: bool = False) -> dict:
+        if not content or not content.strip():
+            msg = "内容为空。" if for_chat else "内容为空，无法整理。"
+            return {"mode": "error", "message": msg}
+
+        content = content.strip()
+        short_threshold = 80 if for_chat else 30
+
+        if len(content) < short_threshold:
+            if for_chat:
+                hold_data = await self.hold_data(
+                    content=content, importance=5, for_chat=True,
+                )
+                return {"mode": "chat_short", "hold": hold_data}
+            try:
+                analysis = await self.dehydrator.analyze(content)
+            except Exception as e:
+                logger.warning(f"Fast-path analyze failed: {e}")
+                analysis = {
+                    "domain": ["未分类"], "valence": 0.5, "arousal": 0.3,
+                    "tags": [], "suggested_name": "",
+                }
+            result_name, is_merged = await self.hold_with_merge(
+                content=content,
+                tags=analysis.get("tags", []),
+                importance=(
+                    analysis.get("importance", 5)
+                    if isinstance(analysis.get("importance"), int) else 5
+                ),
+                domain=analysis.get("domain", ["未分类"]),
+                valence=analysis.get("valence", 0.5),
+                arousal=analysis.get("arousal", 0.3),
+                name=analysis.get("suggested_name", ""),
+            )
+            return {
+                "mode": "short",
+                "merged": is_merged,
+                "result_name": result_name,
+                "analysis": analysis,
+            }
 
         try:
             items = await self.dehydrator.digest(content)
         except Exception as e:
-            logger.warning(f"grow digest failed: {e}")
-            return await self._hold({"content": content, "importance": 6})
+            logger.warning(f"grow digest failed: {e}" if for_chat else None)
+            if for_chat:
+                hold_data = await self.hold_data(
+                    content=content, importance=6, for_chat=True,
+                )
+                return {"mode": "chat_fallback", "hold": hold_data}
+            return {"mode": "error", "message": f"日记整理失败: {e}"}
 
         if not items:
-            return await self._hold({"content": content, "importance": 6})
+            if for_chat:
+                hold_data = await self.hold_data(
+                    content=content, importance=6, for_chat=True,
+                )
+                return {"mode": "chat_fallback", "hold": hold_data}
+            return {"mode": "error", "message": "内容为空或整理失败。"}
 
-        results = []
-        for item in items[:6]:
+        results: list[dict] = []
+        created = merged = 0
+        limit = 6 if for_chat else len(items)
+
+        for item in items[:limit]:
             text = (item.get("content") or item.get("summary") or "").strip()
+            if not text and not for_chat:
+                text = item.get("content", "").strip()
             if not text:
                 continue
-            res = await self._hold({
-                "content": text,
-                "importance": int(item.get("importance", 5)) if isinstance(item.get("importance"), int) else 5,
-            })
-            results.append(res)
-        return f"整理 {len(results)} 条:\n" + "\n".join(results) if results else "未能拆分出有效记忆。"
+            if for_chat:
+                hold_data = await self.hold_data(
+                    content=text,
+                    importance=(
+                        int(item.get("importance", 5))
+                        if isinstance(item.get("importance"), int) else 5
+                    ),
+                    for_chat=True,
+                )
+                results.append(hold_data)
+            else:
+                try:
+                    result_name, is_merged = await self.hold_with_merge(
+                        content=item["content"],
+                        tags=item.get("tags", []),
+                        importance=item.get("importance", 5),
+                        domain=item.get("domain", ["未分类"]),
+                        valence=item.get("valence", 0.5),
+                        arousal=item.get("arousal", 0.3),
+                        name=item.get("name", ""),
+                    )
+                    if is_merged:
+                        results.append({"kind": "merged", "name": result_name})
+                        merged += 1
+                    else:
+                        results.append({
+                            "kind": "created",
+                            "name": item.get("name", result_name),
+                        })
+                        created += 1
+                except Exception as e:
+                    logger.warning(f"Diary item failed: {item.get('name', '?')}: {e}")
+                    results.append({"kind": "failed", "name": item.get("name", "?")})
 
+        if for_chat:
+            return {"mode": "chat_digest", "results": results}
+        return {
+            "mode": "digest",
+            "total": len(items),
+            "created": created,
+            "merged": merged,
+            "results": results,
+        }
     async def pulse_data(
         self, include_archive: bool = False, *, decay_running: bool = False,
     ) -> dict:
