@@ -10,13 +10,17 @@ import json
 import logging
 import os
 import re
+import tempfile
+import threading
 import uuid
 from typing import Any
 
 from chain_store import ChainStore
-from utils import load_config, now_iso
+from utils import cross_process_file_lock, load_config, now_iso
 
 logger = logging.getLogger("ember.cards")
+
+_write_lock = threading.Lock()
 
 CARD_SCHEMA = "memory-card-v1"
 LABEL_SCHEMA = "label-index-v1"
@@ -82,15 +86,29 @@ class CardStore:
             card["created"] = card["updated"]
         cat = str(card.get("category") or "未分类").strip()
         card["category"] = cat if cat in VALID_CATEGORIES else "未分类"
-        with open(self._path(cid), "w", encoding="utf-8") as f:
-            json.dump(card, f, ensure_ascii=False, indent=2)
+        path = self._path(cid)
+        with _write_lock:
+            with cross_process_file_lock(path):
+                fd, tmp = tempfile.mkstemp(dir=self.base, suffix=".json.tmp")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(card, f, ensure_ascii=False, indent=2)
+                    os.replace(tmp, path)
+                except Exception:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
+                    raise
         return cid
 
     def delete(self, card_id: str) -> bool:
         path = self._path(card_id)
-        if os.path.isfile(path):
-            os.remove(path)
-            return True
+        with _write_lock:
+            with cross_process_file_lock(path):
+                if os.path.isfile(path):
+                    os.remove(path)
+                    return True
         return False
 
     def build_excerpt(

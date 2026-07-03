@@ -11,10 +11,13 @@
 
 import os
 import re
+import sys
 import math
+import time
 import uuid
 import yaml
 import logging
+import contextlib
 from pathlib import Path
 from datetime import datetime
 
@@ -46,6 +49,74 @@ def config_path() -> str:
         or os.environ.get("REVERIE_CONFIG")
         or os.path.join(_project_root, "config.ember.yaml")
     )
+
+
+def _try_lock_exclusive(fd: int) -> bool:
+    """Non-blocking exclusive lock on fd (Windows msvcrt / Unix fcntl)."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+    import fcntl
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def _unlock_exclusive(fd: int) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+        return
+    import fcntl
+
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def cross_process_file_lock(
+    target_path: str,
+    *,
+    timeout: float = 30.0,
+    poll_interval: float = 0.05,
+):
+    """Exclusive cross-process lock for file writes/deletes (MCP + REST dual process)."""
+    target_path = os.path.abspath(target_path)
+    lock_path = target_path + ".lock"
+    lock_dir = os.path.dirname(lock_path)
+    if lock_dir:
+        os.makedirs(lock_dir, exist_ok=True)
+
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR)
+    try:
+        deadline = time.monotonic() + timeout
+        while not _try_lock_exclusive(fd):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"Timed out waiting for file lock: {target_path}")
+            time.sleep(poll_interval)
+        yield
+    finally:
+        _unlock_exclusive(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def load_config(path: str = None) -> dict:

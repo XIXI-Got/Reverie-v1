@@ -47,6 +47,7 @@ from utils import (
     now_iso,
     clamp_score,
     split_content_by_semantic_boundaries,
+    cross_process_file_lock,
     # Phase 7 retrieval
     compute_retrieval_scores,
     compute_bm25_scores,
@@ -307,8 +308,9 @@ class BucketManager:
         file_path = safe_path(target_dir, filename)
 
         try:
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(frontmatter.dumps(post))
+            with cross_process_file_lock(file_path):
+                with open(file_path, "w", encoding="utf-8") as f:
+                    f.write(frontmatter.dumps(post))
         except OSError as e:
             logger.error(f"Failed to write bucket file / 写入桶文件失败: {file_path}: {e}")
             raise
@@ -422,110 +424,107 @@ class BucketManager:
             return False
 
         try:
-            post = self._load_post_safe(file_path)
+            with cross_process_file_lock(file_path):
+                post = self._load_post_safe(file_path)
+
+                # --- Pinned/protected buckets: lock importance to 10, ignore importance changes ---
+                # --- 钉选/保护桶：importance 不可修改，强制保持 10 ---
+                is_pinned = post.get("pinned", False) or post.get("protected", False)
+                if is_pinned:
+                    kwargs.pop("importance", None)  # silently ignore importance update
+
+                # Phase 1: ensure schema_version and custom_scores on any update (helps migrate old files)
+                # Phase 2: skip forcing custom_scores on child chunks (they intentionally omit it)
+                if not post.get("schema_version"):
+                    post["schema_version"] = "x-1.0"
+                is_child_chunk = post.get("type") == "chunk" and post.get("chunk_index") is not None and int(post.get("chunk_index", -1)) > 0
+                if is_child_chunk:
+                    if "custom_scores" in post:
+                        post.pop("custom_scores", None)
+                else:
+                    if "custom_scores" not in post or not isinstance(post.get("custom_scores"), dict):
+                        post["custom_scores"] = self._ensure_custom_scores_defaults(None)
+
+                # --- Update only fields that were passed in / 只改传入的字段 ---
+                if "content" in kwargs:
+                    post.content = kwargs["content"]  # wikilink injection disabled; LLM adds [[]] via prompt
+                if "tags" in kwargs:
+                    post["tags"] = kwargs["tags"]
+                if "importance" in kwargs:
+                    post["importance"] = max(1, min(10, int(kwargs["importance"])))
+                if "domain" in kwargs:
+                    post["domain"] = kwargs["domain"]
+                if "valence" in kwargs:
+                    post["valence"] = max(0.0, min(1.0, float(kwargs["valence"])))
+                if "arousal" in kwargs:
+                    post["arousal"] = max(0.0, min(1.0, float(kwargs["arousal"])))
+                if "name" in kwargs:
+                    post["name"] = sanitize_name(kwargs["name"])
+                if "resolved" in kwargs:
+                    post["resolved"] = bool(kwargs["resolved"])
+                if "pinned" in kwargs:
+                    post["pinned"] = bool(kwargs["pinned"])
+                    if kwargs["pinned"]:
+                        post["importance"] = 10  # pinned → lock importance to 10
+                if "digested" in kwargs:
+                    post["digested"] = bool(kwargs["digested"])
+                if "model_valence" in kwargs:
+                    post["model_valence"] = max(0.0, min(1.0, float(kwargs["model_valence"])))
+                if "custom_scores" in kwargs:
+                    existing_cs = dict(post.get("custom_scores", {}) or {})
+                    merged = {**existing_cs, **(kwargs["custom_scores"] or {})}
+                    post["custom_scores"] = self._ensure_custom_scores_defaults(merged)
+                if "ref" in kwargs:
+                    ref_val = str(kwargs["ref"] or "").strip().lower().removeprefix("ref:")
+                    if ref_val:
+                        post["ref"] = ref_val
+                    elif "ref" in post:
+                        del post["ref"]
+                if "embedding_text" in kwargs:
+                    et_val = kwargs["embedding_text"]
+                    if et_val is None or str(et_val).strip() == "":
+                        post.pop("embedding_text", None)
+                    else:
+                        post["embedding_text"] = str(et_val).strip()
+                if "correction_notes" in kwargs:
+                    notes_val = kwargs["correction_notes"]
+                    if notes_val is None or str(notes_val).strip() == "":
+                        post.pop("correction_notes", None)
+                    else:
+                        post["correction_notes"] = str(notes_val).strip()[:4000]
+
+                # --- Auto-refresh activation time / 自动刷新激活时间 ---
+                post["last_active"] = now_iso()
+
+                with open(file_path, "w", encoding="utf-8") as f:
+                    f.write(frontmatter.dumps(post))
+
+                # --- Relocate on domain change / 主题域变更时移动文件 ---
+                if "domain" in kwargs:
+                    domain = post.get("domain", ["未分类"])
+                    btype = post.get("type", "dynamic")
+                    if btype == "permanent":
+                        self._move_bucket(file_path, self.permanent_dir, domain)
+                    elif btype == "feel":
+                        self._move_bucket(file_path, self.feel_dir, domain)
+                    else:
+                        self._move_bucket(file_path, self.dynamic_dir, domain)
+                    file_path = self._find_bucket_file(bucket_id) or file_path
+
+                # --- Auto-move: pinned → permanent/ ---
+                # --- 自动移动：钉选 → permanent/ ---
+                # NOTE: resolved buckets are NOT auto-archived here.
+                # They stay in dynamic/ and decay naturally until score < threshold.
+                # 注意：resolved 桶不在此自动归档，留在 dynamic/ 随衰减引擎自然归档。
+                domain = post.get("domain", ["未分类"])
+                if kwargs.get("pinned") and post.get("type") != "permanent":
+                    post["type"] = "permanent"
+                    with open(file_path, "w", encoding="utf-8") as f:
+                        f.write(frontmatter.dumps(post))
+                    self._move_bucket(file_path, self.permanent_dir, domain)
         except Exception as e:
-            logger.warning(f"Failed to load bucket for update / 加载桶失败: {file_path}: {e}")
+            logger.error(f"Failed to update bucket / 更新桶失败: {file_path}: {e}")
             return False
-
-        # --- Pinned/protected buckets: lock importance to 10, ignore importance changes ---
-        # --- 钉选/保护桶：importance 不可修改，强制保持 10 ---
-        is_pinned = post.get("pinned", False) or post.get("protected", False)
-        if is_pinned:
-            kwargs.pop("importance", None)  # silently ignore importance update
-
-        # Phase 1: ensure schema_version and custom_scores on any update (helps migrate old files)
-        # Phase 2: skip forcing custom_scores on child chunks (they intentionally omit it)
-        if not post.get("schema_version"):
-            post["schema_version"] = "x-1.0"
-        is_child_chunk = post.get("type") == "chunk" and post.get("chunk_index") is not None and int(post.get("chunk_index", -1)) > 0
-        if is_child_chunk:
-            if "custom_scores" in post:
-                post.pop("custom_scores", None)
-        else:
-            if "custom_scores" not in post or not isinstance(post.get("custom_scores"), dict):
-                post["custom_scores"] = self._ensure_custom_scores_defaults(None)
-
-        # --- Update only fields that were passed in / 只改传入的字段 ---
-        if "content" in kwargs:
-            post.content = kwargs["content"]  # wikilink injection disabled; LLM adds [[]] via prompt
-        if "tags" in kwargs:
-            post["tags"] = kwargs["tags"]
-        if "importance" in kwargs:
-            post["importance"] = max(1, min(10, int(kwargs["importance"])))
-        if "domain" in kwargs:
-            post["domain"] = kwargs["domain"]
-        if "valence" in kwargs:
-            post["valence"] = max(0.0, min(1.0, float(kwargs["valence"])))
-        if "arousal" in kwargs:
-            post["arousal"] = max(0.0, min(1.0, float(kwargs["arousal"])))
-        if "name" in kwargs:
-            post["name"] = sanitize_name(kwargs["name"])
-        if "resolved" in kwargs:
-            post["resolved"] = bool(kwargs["resolved"])
-        if "pinned" in kwargs:
-            post["pinned"] = bool(kwargs["pinned"])
-            if kwargs["pinned"]:
-                post["importance"] = 10  # pinned → lock importance to 10
-        if "digested" in kwargs:
-            post["digested"] = bool(kwargs["digested"])
-        if "model_valence" in kwargs:
-            post["model_valence"] = max(0.0, min(1.0, float(kwargs["model_valence"])))
-        if "custom_scores" in kwargs:
-            existing_cs = dict(post.get("custom_scores", {}) or {})
-            merged = {**existing_cs, **(kwargs["custom_scores"] or {})}
-            post["custom_scores"] = self._ensure_custom_scores_defaults(merged)
-        if "ref" in kwargs:
-            ref_val = str(kwargs["ref"] or "").strip().lower().removeprefix("ref:")
-            if ref_val:
-                post["ref"] = ref_val
-            elif "ref" in post:
-                del post["ref"]
-        if "embedding_text" in kwargs:
-            et_val = kwargs["embedding_text"]
-            if et_val is None or str(et_val).strip() == "":
-                post.pop("embedding_text", None)
-            else:
-                post["embedding_text"] = str(et_val).strip()
-        if "correction_notes" in kwargs:
-            notes_val = kwargs["correction_notes"]
-            if notes_val is None or str(notes_val).strip() == "":
-                post.pop("correction_notes", None)
-            else:
-                post["correction_notes"] = str(notes_val).strip()[:4000]
-
-        # --- Auto-refresh activation time / 自动刷新激活时间 ---
-        post["last_active"] = now_iso()
-
-        try:
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(frontmatter.dumps(post))
-        except OSError as e:
-            logger.error(f"Failed to write bucket update / 写入桶更新失败: {file_path}: {e}")
-            return False
-
-        # --- Relocate on domain change / 主题域变更时移动文件 ---
-        if "domain" in kwargs:
-            domain = post.get("domain", ["未分类"])
-            btype = post.get("type", "dynamic")
-            if btype == "permanent":
-                self._move_bucket(file_path, self.permanent_dir, domain)
-            elif btype == "feel":
-                self._move_bucket(file_path, self.feel_dir, domain)
-            else:
-                self._move_bucket(file_path, self.dynamic_dir, domain)
-            file_path = self._find_bucket_file(bucket_id) or file_path
-
-        # --- Auto-move: pinned → permanent/ ---
-        # --- 自动移动：钉选 → permanent/ ---
-        # NOTE: resolved buckets are NOT auto-archived here.
-        # They stay in dynamic/ and decay naturally until score < threshold.
-        # 注意：resolved 桶不在此自动归档，留在 dynamic/ 随衰减引擎自然归档。
-        domain = post.get("domain", ["未分类"])
-        if kwargs.get("pinned") and post.get("type") != "permanent":
-            post["type"] = "permanent"
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(frontmatter.dumps(post))
-            self._move_bucket(file_path, self.permanent_dir, domain)
 
         logger.info(f"Updated bucket / 更新记忆桶: {bucket_id}")
         self._index_upsert_by_id(bucket_id)
@@ -551,25 +550,26 @@ class BucketManager:
             return False
 
         try:
-            post = self._load_post_safe(file_path)
-            existing = post.get("relations", []) or []
-            if not isinstance(existing, list):
-                existing = []
+            with cross_process_file_lock(file_path):
+                post = self._load_post_safe(file_path)
+                existing = post.get("relations", []) or []
+                if not isinstance(existing, list):
+                    existing = []
 
-            changed = False
-            for rid in new_relation_ids:
-                rid = str(rid).strip() if rid else ""
-                if rid and rid != bucket_id and rid not in existing:
-                    existing.append(rid)
-                    changed = True
+                changed = False
+                for rid in new_relation_ids:
+                    rid = str(rid).strip() if rid else ""
+                    if rid and rid != bucket_id and rid not in existing:
+                        existing.append(rid)
+                        changed = True
 
-            if not changed:
-                return True  # already present — idempotent no-op
+                if not changed:
+                    return True  # already present — idempotent no-op
 
-            post["relations"] = existing
+                post["relations"] = existing
 
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(frontmatter.dumps(post))
+                with open(file_path, "w", encoding="utf-8") as f:
+                    f.write(frontmatter.dumps(post))
 
             logger.info(f"Appended relations to {bucket_id}: {new_relation_ids}")
             return True
@@ -719,7 +719,6 @@ class BucketManager:
 
         limit = limit or self.max_results
         all_buckets = await self.list_all(include_archive=False)
-
         if not all_buckets:
             return []
 
@@ -751,6 +750,8 @@ class BucketManager:
                     # else: keep original candidates as fallback
             except Exception as e:
                 logger.warning(f"Embedding pre-filter failed, using fuzzy only / embedding 预筛失败: {e}")
+
+        candidates = self._hydrate_buckets_content(candidates)
 
         # --- Layer 2: weighted multi-dim ranking ---
         # --- 第二层：多维加权精排 ---
@@ -999,6 +1000,9 @@ class BucketManager:
             except Exception as e:
                 logger.warning(f"[Phase7] embedding pre-filter in hybrid failed: {e}")
 
+        # Load bodies only for pre-filtered candidates (index supplied metadata).
+        candidates = self._hydrate_buckets_content(candidates)
+
         # cosine map for all candidates (or subset)
         cosine_map: dict[str, float] = {}
         if self.embedding_engine and getattr(self.embedding_engine, "enabled", False):
@@ -1137,30 +1141,20 @@ class BucketManager:
     # List all buckets
     # 列出所有桶
     # ---------------------------------------------------------
-    async def list_all(self, include_archive: bool = False) -> list[dict]:
+    async def list_all(
+        self, include_archive: bool = False, *, include_content: bool = False
+    ) -> list[dict]:
         """
-        Recursively walk directories (including domain subdirs), list all buckets.
-        递归遍历目录（含域子目录），列出所有记忆桶。
+        List all buckets using the SQLite metadata index when fresh.
+
+        Returns light entries (empty ``content``) by default so decay, surfacing,
+        and search pre-filters avoid reading every ``.md`` body. Pass
+        ``include_content=True`` when callers need full text (e.g. dedup).
         """
-        buckets = []
-
-        dirs = [self.permanent_dir, self.dynamic_dir, self.feel_dir, self.knowledge_dir]
-        if include_archive:
-            dirs.append(self.archive_dir)
-
-        for dir_path in dirs:
-            if not os.path.exists(dir_path):
-                continue
-            for root, _, files in os.walk(dir_path):
-                for filename in files:
-                    if not filename.endswith(".md"):
-                        continue
-                    file_path = os.path.join(root, filename)
-                    bucket = self._load_bucket(file_path)
-                    if bucket:
-                        buckets.append(bucket)
-
-        return buckets
+        entries = self._collect_list_entries(include_archive=include_archive)
+        if include_content:
+            return self._hydrate_buckets_content(entries)
+        return entries
 
     # ---------------------------------------------------------
     # Cursor-based paginated listing (light metadata scan + full load for page)
@@ -1271,6 +1265,21 @@ class BucketManager:
         full = self._load_bucket(file_path)
         return full if full else bucket
 
+    def _hydrate_buckets_content(self, buckets: list[dict]) -> list[dict]:
+        """Load ``.md`` bodies for light index entries that lack ``content``."""
+        hydrated: list[dict] = []
+        for bucket in buckets:
+            if bucket.get("content"):
+                hydrated.append(bucket)
+                continue
+            file_path = bucket.get("path")
+            if not file_path:
+                hydrated.append(bucket)
+                continue
+            full = self._load_bucket(file_path)
+            hydrated.append(full if full else bucket)
+        return hydrated
+
     def _index_upsert_file(self, file_path: str) -> None:
         if not self.meta_index:
             return
@@ -1303,14 +1312,27 @@ class BucketManager:
             logger.warning("bucket_meta index delete failed for %s: %s", bucket_id, e)
 
     def _collect_list_entries(self, include_archive: bool = False) -> list[dict]:
-        """Load light bucket entries for pagination; prefer SQLite index when fresh."""
-        file_paths = self._iter_bucket_file_paths(include_archive=include_archive)
-        if self.meta_index and not self.meta_index.is_stale(file_paths):
-            return self.meta_index.list_entries(include_archive=include_archive)
+        """Load light bucket entries; prefer SQLite index when fresh."""
+        all_file_paths = self._iter_bucket_file_paths(include_archive=True)
+        if self.meta_index and not self.meta_index.is_stale(
+            all_file_paths, include_archive=True
+        ):
+            entries = self.meta_index.list_entries(include_archive=include_archive)
+            logger.debug(
+                "list_all: %d entries from bucket_meta index (archive=%s)",
+                len(entries),
+                include_archive,
+            )
+            return entries
 
+        scan_paths = (
+            all_file_paths
+            if self.meta_index
+            else self._iter_bucket_file_paths(include_archive=include_archive)
+        )
         entries: list[dict] = []
         seen_ids: set[str] = set()
-        for file_path in file_paths:
+        for file_path in scan_paths:
             bucket = self._load_bucket_light(file_path)
             if not bucket:
                 continue
@@ -1323,8 +1345,17 @@ class BucketManager:
         if self.meta_index and entries:
             try:
                 self.meta_index.rebuild(entries)
+                logger.info("bucket_meta index rebuilt: %d rows", len(entries))
             except Exception as e:
                 logger.warning("bucket_meta index rebuild failed: %s", e)
+
+        if self.meta_index and not include_archive:
+            return [
+                e
+                for e in entries
+                if e.get("path")
+                and not self.meta_index._is_archived_path(str(e["path"]))
+            ]
         return entries
 
     async def rebuild_meta_index(self, include_archive: bool = True) -> dict:
