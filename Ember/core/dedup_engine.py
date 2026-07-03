@@ -268,7 +268,9 @@ class DedupEngine:
     async def _load_all_metadata(self) -> dict[str, dict]:
         meta_map: dict[str, dict] = {}
         try:
-            all_buckets = await self.bucket_mgr.list_all(include_archive=False)
+            all_buckets = await self.bucket_mgr.list_all(
+                include_archive=False, include_content=True
+            )
         except Exception as e:
             logger.warning(f"Dedup list_all failed: {e}")
             return meta_map

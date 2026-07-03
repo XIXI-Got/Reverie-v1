@@ -154,7 +154,9 @@ async def active_memory_query(
 
     # Phase 2: load buckets + build DF
     try:
-        buckets = await bucket_mgr.list_all(include_archive=False)
+        buckets = await bucket_mgr.list_all(
+            include_archive=False, include_content=True
+        )
         chain_buckets = await load_chain_memory_buckets(bucket_mgr, config)
         seen_bucket = {b["id"] for b in buckets}
         for cb in chain_buckets:
@@ -331,7 +333,9 @@ async def _vector_search(
 
     # Buckets (non-chain)
     try:
-        buckets = await bucket_mgr.list_all(include_archive=False)
+        buckets = await bucket_mgr.list_all(
+            include_archive=False, include_content=True
+        )
     except Exception:
         buckets = []
     for b in buckets:

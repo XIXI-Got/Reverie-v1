@@ -221,15 +221,22 @@ class BucketMetaIndex:
         conn.commit()
         conn.close()
 
-    def is_stale(self, file_paths: list[str]) -> bool:
+    def is_stale(
+        self, file_paths: list[str], *, include_archive: bool = False
+    ) -> bool:
         """True when index row set or mtimes disagree with vault files (stat-only)."""
         if not os.path.exists(self.db_path):
             return True
 
         conn = self._connect()
-        rows = conn.execute(
-            "SELECT file_path, file_mtime FROM bucket_meta"
-        ).fetchall()
+        if include_archive:
+            rows = conn.execute(
+                "SELECT file_path, file_mtime FROM bucket_meta"
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT file_path, file_mtime FROM bucket_meta WHERE is_archived = 0"
+            ).fetchall()
         conn.close()
 
         if len(rows) != len(file_paths):
@@ -262,6 +269,17 @@ class BucketMetaIndex:
             ).fetchall()
         conn.close()
         return [self._row_to_bucket(row) for row in rows]
+
+    def row_count(self, *, include_archive: bool = False) -> int:
+        conn = self._connect()
+        if include_archive:
+            row = conn.execute("SELECT COUNT(*) AS c FROM bucket_meta").fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM bucket_meta WHERE is_archived = 0"
+            ).fetchone()
+        conn.close()
+        return int(row["c"]) if row else 0
 
     def _row_to_bucket(self, row: sqlite3.Row) -> dict:
         meta = {
