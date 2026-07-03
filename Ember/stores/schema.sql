@@ -10,8 +10,9 @@
 --   cognitive/
 --   ├── cognitive.db          (本 SQLite 数据库)
 --   ├── events/{id}.json      (事件日志完整记录)
---   ├── summaries/{id}.json   (切片摘要卡片完整记录)
 --   └── impressions/{uid}.json (印象记忆完整记录)
+--
+-- 认知卡片由 CardStore（buckets/cards/*.json）管理，不在此 schema。
 -- ============================================================
 
 -- ── 事件日志表 ─────────────────────────────────────────────
@@ -40,68 +41,6 @@ CREATE INDEX IF NOT EXISTS idx_events_user_id ON events(user_id);
 CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
 CREATE INDEX IF NOT EXISTS idx_events_category ON events(category);
 CREATE INDEX IF NOT EXISTS idx_events_importance ON events(importance);
-
-
--- ── 切片摘要卡片表 ─────────────────────────────────────────
--- 从对话链切片压缩生成。保留卡片链（prev/next）用于上下文导航。
-
-CREATE TABLE IF NOT EXISTS summaries (
-    summary_id   TEXT PRIMARY KEY,
-    user_id      TEXT NOT NULL,
-    chain_id     TEXT NOT NULL DEFAULT '',   -- 来源对话链
-    timestamp    TEXT NOT NULL,
-
-    title        TEXT NOT NULL DEFAULT '',
-    summary_text TEXT NOT NULL DEFAULT '',   -- LLM 压缩摘要
-    excerpt      TEXT NOT NULL DEFAULT '',   -- 对话原文片段
-
-    category     TEXT NOT NULL DEFAULT 'personal'
-                 CHECK (category IN ('personal', 'technical', 'opinion', 'project')),
-    keywords_json TEXT NOT NULL DEFAULT '[]', -- JSON 数组
-
-    -- 切片位置
-    node_start   INTEGER NOT NULL DEFAULT 0,
-    node_end     INTEGER NOT NULL DEFAULT 0,
-    segment_group TEXT NOT NULL DEFAULT '',   -- 同次切片组标识
-    segment_index INTEGER NOT NULL DEFAULT 1,
-    segment_total INTEGER NOT NULL DEFAULT 1,
-
-    importance   REAL NOT NULL DEFAULT 0.5,
-
-    -- 卡片链
-    prev_card_id TEXT,
-    next_card_id TEXT,
-
-    source_event_ids_json TEXT NOT NULL DEFAULT '[]',
-
-    created_tick INTEGER,                    -- 主观时间戳
-
-    score        REAL NOT NULL DEFAULT 1.0,  -- 当前衰减得分
-
-    -- 五维评分（纯注释槽，JSON，不参与检索/衰减计算）
-    custom_scores_json TEXT NOT NULL DEFAULT '{}',
-
-    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_summaries_user_id ON summaries(user_id);
-CREATE INDEX IF NOT EXISTS idx_summaries_chain_id ON summaries(chain_id);
-CREATE INDEX IF NOT EXISTS idx_summaries_timestamp ON summaries(timestamp);
-CREATE INDEX IF NOT EXISTS idx_summaries_category ON summaries(category);
-CREATE INDEX IF NOT EXISTS idx_summaries_segment_group ON summaries(segment_group);
-CREATE INDEX IF NOT EXISTS idx_summaries_score ON summaries(score);
-
-
--- ── 关键词倒排索引（用于快速检索 summaries）────────────────
-
-CREATE TABLE IF NOT EXISTS summary_keywords (
-    keyword    TEXT NOT NULL,
-    summary_id TEXT NOT NULL,
-    PRIMARY KEY (keyword, summary_id),
-    FOREIGN KEY (summary_id) REFERENCES summaries(summary_id) ON DELETE CASCADE
-);
-
-CREATE INDEX IF NOT EXISTS idx_summary_keywords_kw ON summary_keywords(keyword);
 
 
 -- ── 印象记忆 / 用户画像表 ──────────────────────────────────
@@ -135,20 +74,12 @@ CREATE TABLE IF NOT EXISTS impressions (
 
 
 -- ── 全文检索虚拟表 (FTS5) ─────────────────────────────────
--- 对 events.message + reply 和 summaries 内容做快速文本搜索。
+-- 对 events.message + reply 做快速文本搜索。
 
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
     message,
     reply,
     content='events',
-    content_rowid='rowid'
-);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS summaries_fts USING fts5(
-    title,
-    summary_text,
-    excerpt,
-    content='summaries',
     content_rowid='rowid'
 );
 
@@ -164,17 +95,4 @@ END;
 CREATE TRIGGER IF NOT EXISTS events_au AFTER UPDATE ON events BEGIN
     INSERT INTO events_fts(events_fts, rowid, message, reply) VALUES ('delete', old.rowid, old.message, old.reply);
     INSERT INTO events_fts(rowid, message, reply) VALUES (new.rowid, new.message, new.reply);
-END;
-
-CREATE TRIGGER IF NOT EXISTS summaries_ai AFTER INSERT ON summaries BEGIN
-    INSERT INTO summaries_fts(rowid, title, summary_text, excerpt) VALUES (new.rowid, new.title, new.summary_text, new.excerpt);
-END;
-
-CREATE TRIGGER IF NOT EXISTS summaries_ad AFTER DELETE ON summaries BEGIN
-    INSERT INTO summaries_fts(summaries_fts, rowid, title, summary_text, excerpt) VALUES ('delete', old.rowid, old.title, old.summary_text, old.excerpt);
-END;
-
-CREATE TRIGGER IF NOT EXISTS summaries_au AFTER UPDATE ON summaries BEGIN
-    INSERT INTO summaries_fts(summaries_fts, rowid, title, summary_text, excerpt) VALUES ('delete', old.rowid, old.title, old.summary_text, old.excerpt);
-    INSERT INTO summaries_fts(rowid, title, summary_text, excerpt) VALUES (new.rowid, new.title, new.summary_text, new.excerpt);
 END;

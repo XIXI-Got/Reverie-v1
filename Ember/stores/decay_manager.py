@@ -56,7 +56,7 @@ DEFAULT_HALF_LIFE_PARAMS = {
 
 
 def _parse_timestamp(card: Any) -> datetime:
-    """Extract creation time from a CardStore dict or legacy SummaryCard."""
+    """Extract creation time from a CardStore dict."""
     if isinstance(card, dict):
         raw = card.get("created") or card.get("updated") or ""
         if raw:
@@ -122,7 +122,6 @@ class DecayManager:
         self,
         config: dict,
         card_store=None,
-        summary_store=None,
         subjective_time=None,
         impression_store=None,
     ):
@@ -197,7 +196,6 @@ class DecayManager:
         self.archive_threshold = float(decay_cfg.get("archive_threshold", 0.1))
 
         self.card_store = card_store
-        self.summary_store = summary_store  # legacy; run_cycle uses card_store only
         self.subjective_time = subjective_time
 
         self._task: asyncio.Task | None = None
@@ -273,7 +271,7 @@ class DecayManager:
         opinion   → 半衰期 15 天
         project   → 1.0（不衰减）
 
-        Accepts CardStore card dicts (primary) or legacy SummaryCard objects.
+        Accepts CardStore card dicts.
         """
         category = _decay_category(card)
 

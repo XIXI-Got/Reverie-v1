@@ -3,7 +3,7 @@
 #
 # Independent vector store for the cognitive pipeline.
 # Old embeddings.db stays read-only.
-# New DB uses (item_id, item_type) composite key for SummaryCard + EventLogEntry.
+# New DB uses (item_id, item_type) composite key for card + EventLogEntry vectors.
 #
 # Design constraints:
 #   - EmbeddingEngine is NOT constructed at module top level (lazy init)
@@ -392,6 +392,18 @@ class EmberEmbeddingStore:
     async def delete_embedding(self, item_id: str) -> None:
         conn = sqlite3.connect(self.db_path)
         conn.execute("DELETE FROM ember_embeddings WHERE item_id = ?", (item_id,))
+        conn.commit()
+        conn.close()
+
+    async def delete(self, item_id: str, item_type: str) -> None:
+        """Delete embedding by (item_id, item_type)."""
+        if not item_id or not item_type:
+            return
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "DELETE FROM ember_embeddings WHERE item_id = ? AND item_type = ?",
+            (item_id, item_type),
+        )
         conn.commit()
         conn.close()
 

@@ -1,7 +1,7 @@
 # ============================================================
 # Module: Network Graph Builder (network_graph.py)
 # Hybrid edges: embedding cosine (top-k per node) + sleep relations.
-# v3: added build_cognitive_network_graph() for SummaryCard model.
+# v3: added build_cognitive_network_graph() for CardStore cards.
 # ============================================================
 
 from __future__ import annotations

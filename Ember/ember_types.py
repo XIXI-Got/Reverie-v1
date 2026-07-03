@@ -179,111 +179,6 @@ class EventLogEntry:
         )
 
 
-# ── 切片摘要卡片 ────────────────────────────────────────────
-# 对应 EventSummary，融合原 card_store 的卡片结构
-
-@dataclass
-class SummaryCard:
-    """切片摘要卡片：从对话链切片压缩生成，保留卡片查询能力。"""
-    id: str = ""
-    user_id: str = ""
-    chain_id: str = ""             # 来源对话链
-    timestamp: datetime = field(default_factory=datetime.now)
-
-    # 压缩内容
-    title: str = ""
-    summary: str = ""              # LLM 压缩摘要
-    excerpt: str = ""              # 对话原文片段
-
-    # 分类 + 关键词（用于筛选和检索）
-    category: EventCategory = "personal"
-    keywords: list[str] = field(default_factory=list)
-
-    # 切片信息
-    node_start: int = 0
-    node_end: int = 0
-    segment_group: str = ""        # 同次切片的卡片组标识
-    segment_index: int = 1
-    segment_total: int = 1
-
-    importance: float = 0.5        # 0~1, 衰减权重
-
-    # 卡片链（双向链表）
-    prev_card_id: str | None = None
-    next_card_id: str | None = None
-
-    # 来源
-    source_event_ids: list[str] = field(default_factory=list)
-
-    # 主观时间
-    created_tick: int | None = None
-
-    # 当前衰减得分
-    score: float = 1.0
-
-    # 五维评分（纯注释槽 — 任何模块可写入、任何模块可读取，检索不自动消费）
-    # 对应旧体系 custom_scores: interest / inspiration / openness / certainty / novelty
-    # 默认值由 _ensure_custom_scores_defaults() 兜底为全部 0.5
-    custom_scores: dict = field(default_factory=dict)
-
-    def to_dict(self) -> dict:
-        return {
-            "id": self.id,
-            "userId": self.user_id,
-            "chainId": self.chain_id,
-            "timestamp": self.timestamp.isoformat(),
-            "title": self.title,
-            "summary": self.summary,
-            "excerpt": self.excerpt,
-            "category": self.category,
-            "keywords": self.keywords,
-            "nodeStart": self.node_start,
-            "nodeEnd": self.node_end,
-            "segmentGroup": self.segment_group,
-            "segmentIndex": self.segment_index,
-            "segmentTotal": self.segment_total,
-            "importance": self.importance,
-            "prevCardId": self.prev_card_id,
-            "nextCardId": self.next_card_id,
-            "sourceEventIds": self.source_event_ids,
-            "createdTick": self.created_tick,
-            "score": self.score,
-            "customScores": self.custom_scores,
-        }
-
-    @classmethod
-    def from_dict(cls, d: dict) -> "SummaryCard":
-        import dateutil.parser as _dp
-        ts = d.get("timestamp", "")
-        try:
-            timestamp = _dp.isoparse(str(ts)) if ts else datetime.now()
-        except Exception:
-            timestamp = datetime.now()
-        return cls(
-            id=str(d.get("id", "")),
-            user_id=str(d.get("userId", d.get("user_id", ""))),
-            chain_id=str(d.get("chainId", d.get("chain_id", ""))),
-            timestamp=timestamp,
-            title=str(d.get("title", "")),
-            summary=str(d.get("summary", "")),
-            excerpt=str(d.get("excerpt", "")),
-            category=d.get("category", "personal"),
-            keywords=list(d.get("keywords", d.get("topic_labels", []))),
-            node_start=int(d.get("nodeStart", d.get("node_start", 0))),
-            node_end=int(d.get("nodeEnd", d.get("node_end", 0))),
-            segment_group=str(d.get("segmentGroup", d.get("segment_group", ""))),
-            segment_index=int(d.get("segmentIndex", d.get("segment_index", 1))),
-            segment_total=int(d.get("segmentTotal", d.get("segment_total", 1))),
-            importance=float(d.get("importance", 0.5)),
-            prev_card_id=d.get("prevCardId", d.get("prev_card_id")),
-            next_card_id=d.get("nextCardId", d.get("next_card_id")),
-            source_event_ids=list(d.get("sourceEventIds", d.get("source_event_ids", []))),
-            created_tick=d.get("createdTick", d.get("created_tick")),
-            score=float(d.get("score", 1.0)),
-            custom_scores=d.get("customScores", d.get("custom_scores", {})),
-        )
-
-
 # ── 五维评分默认值兜底（零成本注释槽）───────────────────────
 # 与旧 bucket_manager._ensure_custom_scores_defaults 语义一致，
 # 但不再用于检索加权——仅供任何模块自由读写。
@@ -474,10 +369,10 @@ class ImpressionMemory:
 
 @dataclass
 class SearchResult:
-    """统一检索结果包装。score 由 decay_manager 计算得出。"""
-    entry: EventLogEntry | SummaryCard
+    """统一检索结果包装。"""
+    entry: EventLogEntry
     score: float = 0.0
-    source: Literal["event", "summary"] = "event"
+    source: Literal["event"] = "event"
 
     def to_dict(self) -> dict:
         return {

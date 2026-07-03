@@ -37,23 +37,37 @@ def ensure_dotenv() -> None:
         pass
 
 
-def load_config(config_path: str = None) -> dict:
+def config_path() -> str:
+    """Resolve path to the Ember YAML config file (env override or config.ember.yaml)."""
+    _core_dir = os.path.dirname(os.path.abspath(__file__))
+    _project_root = os.path.dirname(_core_dir)
+    return (
+        os.environ.get("EMBER_CONFIG")
+        or os.environ.get("REVERIE_CONFIG")
+        or os.path.join(_project_root, "config.ember.yaml")
+    )
+
+
+def load_config(path: str = None) -> dict:
     """
     Load configuration file.
     加载配置文件。
 
-    Priority: environment variables > config.yaml > built-in defaults.
-    优先级：环境变量 > config.yaml > 内置默认值。
+    Priority: environment variables > config.ember.yaml > built-in defaults.
+    优先级：环境变量 > config.ember.yaml > 内置默认值。
     """
     ensure_dotenv()
 
-    # --- Built-in defaults (fallback so it runs even without config.yaml) ---
-    # --- 内置默认配置（兜底，保证即使没有 config.yaml 也能跑）---
+    # --- Built-in defaults (fallback so it runs even without config.ember.yaml) ---
+    # --- 内置默认配置（兜底，保证即使没有 config.ember.yaml 也能跑）---
     defaults = {
         "transport": "stdio",
         "log_level": "INFO",
         "buckets_dir": os.path.join(os.path.dirname(os.path.abspath(__file__)), "buckets"),
         "merge_threshold": 75,
+        "memory": {
+            "merge_at_write": True,
+        },
         "dehydration": {
             "model": "deepseek-chat",
             "base_url": "https://api.deepseek.com/v1",
@@ -297,26 +311,19 @@ def load_config(config_path: str = None) -> dict:
 
     # --- Load user config from YAML file ---
     # --- 从 YAML 文件加载用户自定义配置 ---
-    if config_path is None:
-        _core_dir = os.path.dirname(os.path.abspath(__file__))
-        _project_root = os.path.dirname(_core_dir)
-        config_path = (
-            os.environ.get("EMBER_CONFIG")
-            or os.environ.get("REVERIE_CONFIG")
-            or os.path.join(_project_root, "config.ember.yaml")
-        )
+    resolved_path = path if path is not None else config_path()
 
     config = defaults.copy()
-    if os.path.exists(config_path):
+    if os.path.exists(resolved_path):
         try:
-            with open(config_path, "r", encoding="utf-8") as f:
+            with open(resolved_path, "r", encoding="utf-8") as f:
                 file_config = yaml.safe_load(f) or {}
             if isinstance(file_config, dict):
                 config = _deep_merge(defaults, file_config)
             else:
                 logging.warning(
                     f"Config file is not a valid YAML dict, using defaults / "
-                    f"配置文件不是有效的 YAML 字典，使用默认配置: {config_path}"
+                    f"配置文件不是有效的 YAML 字典，使用默认配置: {resolved_path}"
                 )
         except yaml.YAMLError as e:
             logging.warning(
@@ -802,7 +809,7 @@ def compute_bm25_scores_v2(
     query: str,
     cards: list[dict],
 ) -> dict[str, float]:
-    """v3: Build corpus from SummaryCard-like dicts.
+    """v3: Build corpus from CardStore card dicts.
 
     Fields used: title, category, keywords[], summary + excerpt.
     Maps: title->name, category->domain (single), keywords->tags, summary+excerpt->content.
@@ -853,7 +860,7 @@ def compute_retrieval_scores_v2(
     alpha: float = 0.3,
     gamma: float = 0.1,
 ) -> dict[str, float]:
-    """v3: Retrieval scoring for SummaryCard-like dicts.
+    """v3: Retrieval scoring for CardStore card dicts.
     Uses title+category+keywords+summary+excerpt for BM25.
     Uses card.timestamp for recency (not last_active)."""
     from datetime import datetime
