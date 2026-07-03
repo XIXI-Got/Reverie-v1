@@ -901,3 +901,62 @@ class CardSurfacing:
             return hits
 
         return hits + [tail]
+
+
+def _card_search_hit(card: dict, score: float, source: str) -> dict:
+    return {
+        "id": card.get("id") or "",
+        "title": card.get("title") or "",
+        "summary": (card.get("summary") or card.get("excerpt") or "").strip(),
+        "category": card.get("category") or "未分类",
+        "keywords": list(card.get("topic_labels") or []),
+        "timestamp": str(card.get("updated") or card.get("created") or ""),
+        "score": float(score),
+        "source": source,
+    }
+
+
+async def search_cards_hybrid(
+    query: str,
+    config: dict,
+    *,
+    ember_embedding=None,
+    limit: int = 20,
+    augmented: str | None = None,
+) -> list[dict]:
+    """CardStore text match + optional embedding merge (deduped by card id)."""
+    q = (query or "").strip()
+    if not q:
+        return []
+
+    surfacing = CardSurfacing(config)
+    by_id: dict[str, dict] = {}
+
+    for text_score, card in surfacing.matching_cards(q, augmented=augmented, limit=limit):
+        cid = str(card.get("id") or "")
+        if not cid:
+            continue
+        norm_score = min(1.0, float(text_score) / 100.0)
+        by_id[cid] = _card_search_hit(card, norm_score, "text")
+
+    if ember_embedding and ember_embedding.enabled:
+        try:
+            vec_hits = await ember_embedding.search_by_text(
+                q, top_k=limit, item_type="card",
+            )
+            for item_id, _itype, sim in vec_hits:
+                cid = str(item_id)
+                if cid in by_id:
+                    if float(sim) > float(by_id[cid]["score"]):
+                        by_id[cid]["score"] = float(sim)
+                        by_id[cid]["source"] = "embedding"
+                    continue
+                card = surfacing.cards.get(cid)
+                if not card:
+                    continue
+                by_id[cid] = _card_search_hit(card, float(sim), "embedding")
+        except Exception as e:
+            logger.warning(f"Card embedding search failed: {e}")
+
+    hits = sorted(by_id.values(), key=lambda h: float(h.get("score") or 0), reverse=True)
+    return hits[:limit]

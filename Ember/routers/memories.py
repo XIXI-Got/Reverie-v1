@@ -3,6 +3,7 @@ from fastapi import APIRouter, Query, Body
 from network_graph import load_chain_memory_buckets
 from subjective_time import SubjectiveTimeEngine
 from name_writeback import write_back_name_if_needed
+from card_surfacing import search_cards_hybrid
 from routers.deps import (
     config,
     logger,
@@ -12,7 +13,7 @@ from routers.deps import (
     dedup_engine,
     embedding_engine,
     subjective_time,
-    ember_store,
+    ember_embedding,
     _ok,
     _err,
 )
@@ -479,29 +480,28 @@ async def recall(limit: int = Query(8, ge=1, le=30)):
 
 @router.get("/api/cards/search")
 async def search_cards(q: str = Query("", description="Search query")):
-    """Search cognitive_store summaries (Ember card pipeline)."""
+    """Search CardStore memory cards (text + optional embedding)."""
     try:
-        if not ember_store:
-            return _ok({"results": [], "source": "legacy"})
-        results = await ember_store.search_summaries(
-            user_id="",  # search all users
-            query=q,
+        hits = await search_cards_hybrid(
+            q,
+            config,
+            ember_embedding=ember_embedding,
             limit=20,
         )
-        cards = []
-        for sr in results:
-            entry = sr.entry
-            cards.append({
-                "id": getattr(entry, "id", ""),
-                "title": getattr(entry, "title", ""),
-                "summary": getattr(entry, "summary", "") or getattr(entry, "excerpt", ""),
-                "category": getattr(entry, "category", "personal"),
-                "keywords": getattr(entry, "keywords", []),
-                "timestamp": str(getattr(entry, "timestamp", "")),
-                "score": round(float(sr.score), 4),
-                "source": sr.source,
-            })
-        return _ok({"results": cards, "count": len(cards), "source": "ember"})
+        cards = [
+            {
+                "id": h["id"],
+                "title": h["title"],
+                "summary": h["summary"],
+                "category": h["category"],
+                "keywords": h.get("keywords") or [],
+                "timestamp": h.get("timestamp") or "",
+                "score": round(float(h["score"]), 4),
+                "source": h.get("source") or "card",
+            }
+            for h in hits
+        ]
+        return _ok({"results": cards, "count": len(cards), "source": "cardstore"})
     except Exception as e:
         logger.exception("search_cards failed")
         return _err(f"search cards error: {e}", 500)

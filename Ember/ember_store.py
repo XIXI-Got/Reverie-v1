@@ -28,11 +28,8 @@ import os
 from datetime import datetime
 from typing import Optional
 
-import yaml
-
 from ember_types import (
     EventLogEntry,
-    SummaryCard,
     ImpressionMemory,
     SearchResult,
     EventCategory,
@@ -41,31 +38,12 @@ from ember_types import (
 )
 
 from event_store import EventStore
-from summary_store import SummaryStore, build_cards_from_slice
+from summary_store import SummaryStore
 from impression_store import ImpressionStore
 from decay_manager import DecayManager
 from category_manager import categorize_event
 
 logger = logging.getLogger("ember.cognitive")
-
-
-def load_cognitive_config(config_path: str | None = None) -> dict:
-    """加载Ember 管道配置文件。"""
-    if config_path is None:
-        config_path = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)),
-            "config.cognitive.yaml",
-        )
-
-    cfg = {}
-    if os.path.isfile(config_path):
-        try:
-            with open(config_path, "r", encoding="utf-8") as f:
-                cfg = yaml.safe_load(f) or {}
-        except Exception as e:
-            logger.warning(f"Failed to load cognitive config: {e}, using defaults")
-
-    return cfg
 
 
 class EmberStore:
@@ -81,11 +59,10 @@ class EmberStore:
 
         # 搜索
         events = await store.search_events("user1", "python")
-        summaries = await store.search_summaries("user1", "python")
     """
 
-    def __init__(self, config: dict | None = None):
-        self.config = config or load_cognitive_config()
+    def __init__(self, config: dict):
+        self.config = config
 
         self.events = EventStore(self.config)
         self.summaries = SummaryStore(self.config)
@@ -156,51 +133,6 @@ class EmberStore:
             for e in entries
         ]
 
-    # ── 切片摘要 ─────────────────────────────────────────────
-
-    async def save_summary(self, card: SummaryCard) -> str:
-        """保存一张切片摘要卡片。自动计算初始得分。"""
-        card.score = self.decay.calculate_score(card)
-        return await self.summaries.save_summary(card)
-
-    async def search_summaries(
-        self,
-        user_id: str,
-        query: str,
-        category: Optional[EventCategory] = None,
-        limit: int = 10,
-    ) -> list[SearchResult]:
-        """搜索摘要卡片。返回结果已包含衰减得分。"""
-        cards = await self.summaries.search_summaries(user_id, query, category, limit)
-
-        # 用衰减得分校准检索排名
-        results = []
-        for card in cards:
-            # 重新计算得分确保时效
-            card.score = self.decay.calculate_score(card)
-            if card.score >= self.decay.archive_threshold:
-                results.append(SearchResult(
-                    entry=card,
-                    score=card.score,
-                    source="summary",
-                ))
-
-        # 按 (衰减得分 * 重要性) 排序
-        results.sort(key=lambda r: r.score * r.entry.importance if hasattr(r.entry, 'importance') else r.score, reverse=True)
-        return results[:limit]
-
-    async def get_summary(self, summary_id: str) -> Optional[SummaryCard]:
-        return await self.summaries.get_summary(summary_id)
-
-    async def list_summaries_by_category(
-        self,
-        user_id: str,
-        category: EventCategory,
-        limit: int = 50,
-        offset: int = 0,
-    ) -> list[SummaryCard]:
-        return await self.summaries.list_by_category(user_id, category, limit, offset)
-
     # ── 印象记忆 ─────────────────────────────────────────────
 
     async def get_impression(self, user_id: str) -> Optional[ImpressionMemory]:
@@ -225,79 +157,6 @@ class EmberStore:
         """注入主观时间引擎（用于 personal 类别衰减）。"""
         self.decay.subjective_time = engine
         logger.info("EmberStore: subjective time engine attached")
-
-    # ── 对话切片 → 卡片入库 ─────────────────────────────────
-
-    async def ingest_sliced_cards(
-        self,
-        slice_result: dict,
-        user_id: str,
-        *,
-        created_tick: int | None = None,
-        auto_categorize: bool = True,
-    ) -> list[str]:
-        """
-        将 TopicSlicer.slice_chain() 的输出批量写入 SummaryStore。
-        
-        slice_result: topic_slicer 返回的 dict（需包含 cards 列表）
-        返回: 已保存的卡片 ID 列表
-        """
-        cards = build_cards_from_slice(slice_result, user_id, created_tick)
-        saved_ids = []
-
-        for card in cards:
-            if auto_categorize and not card.category:
-                # 根据 message 内容自动四分类
-                category, importance = await categorize_event(
-                    card.summary or card.title,
-                    use_llm_fallback=self.config.get("category", {}).get("llm_fallback", {}).get("enabled", True),
-                    model=self.config.get("category", {}).get("llm_fallback", {}).get("model", "deepseek-chat"),
-                    base_url=self.config.get("llm", {}).get("base_url", "https://api.deepseek.com/v1"),
-                )
-                card.category = category
-                card.importance = importance
-
-            cid = await self.save_summary(card)
-            saved_ids.append(cid)
-
-        logger.info(f"EmberStore: ingested {len(saved_ids)} cards from slice")
-        return saved_ids
-
-    # ═══════════════════════════════════════════════════════════
-    # 综合查询
-    # ═══════════════════════════════════════════════════════════
-
-    async def unified_search(
-        self,
-        user_id: str,
-        query: str,
-        *,
-        category: Optional[EventCategory] = None,
-        limit: int = 10,
-        include_events: bool = True,
-        include_summaries: bool = True,
-    ) -> list[SearchResult]:
-        """Unified search: events + summaries, merged and sorted by decay score."""
-        all_results: list[SearchResult] = []
-
-        if include_events:
-            event_results = await self.search_events(user_id, query, category, limit * 2)
-            all_results.extend(event_results)
-
-        if include_summaries:
-            summary_results = await self.search_summaries(user_id, query, category, limit * 2)
-            all_results.extend(summary_results)
-
-        seen: set[str] = set()
-        deduped: list[SearchResult] = []
-        for r in all_results:
-            eid = r.entry.id if hasattr(r.entry, 'id') else ""
-            if eid not in seen:
-                seen.add(eid)
-                deduped.append(r)
-
-        deduped.sort(key=lambda r: r.score, reverse=True)
-        return deduped[:limit]
 
     # ═══════════════════════════════════════════════════════════
     # Wander / Spreading 联合入口 (Phase 3.3)
@@ -413,27 +272,3 @@ class EmberStore:
             item_type="event",
         )
         return [(item_id.replace("feeling:", ""), sim) for item_id, _itype, sim in hits]
-
-    # ── Shared / world memory ──
-    async def save_world_memory(self, content: str, tags: list[str] | None = None) -> str:
-        """Store a world-level shared memory (user_id='world')."""
-        import uuid
-        from datetime import datetime
-        from ember_types import SummaryCard, EventCategory
-
-        card = SummaryCard(
-            id=str(uuid.uuid4())[:12],
-            user_id="world",
-            chain_id="",
-            timestamp=datetime.utcnow(),
-            title=content[:80],
-            summary=content,
-            excerpt=content[:120],
-            category="personal",
-            keywords=tags or [],
-        )
-        return await self.save_summary(card)
-
-    async def search_world(self, query: str, limit: int = 10) -> list["SearchResult"]:
-        """Search world-level shared memories."""
-        return await self.search_summaries("world", query, limit=limit)

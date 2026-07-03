@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Query, Body
 
+from card_surfacing import search_cards_hybrid
 from routers.deps import (
     config,
     logger,
@@ -91,10 +92,10 @@ async def breath(payload: dict = Body(...)):
                 except Exception as e:
                     logger.warning(f"Query expansion failed (silent): {e}")
 
-            # ── v3: ember_store unified_search ──
+            # ── v3: events + CardStore cognitive search ──
             if use_cognitive:
                 raw_hits = await _breath_cognitive(
-                    ember_store, query, expanded_queries, top_k,
+                    ember_store, config, ember_embedding, query, expanded_queries, top_k,
                 )
             else:
                 # ── legacy: active_memory_query on old buckets ──
@@ -345,15 +346,17 @@ async def breath_debug(
 
 
 # ============================================================
-# Helper: ember_store unified search with QE merge
+# Helper: events + CardStore search with QE merge
 # ============================================================
 async def _breath_cognitive(
     ember_store,
+    config: dict,
+    ember_embedding,
     query: str,
     expanded_queries: list[str],
     top_k: int,
 ) -> list[dict]:
-    """Search ember_store (new v3 pipeline), merge with expanded queries."""
+    """Search events + CardStore cards, merge with expanded queries."""
     all_queries = [query] + (expanded_queries or [])
     by_id: dict[str, dict] = {}
 
@@ -361,30 +364,57 @@ async def _breath_cognitive(
         if not q.strip():
             continue
         try:
-            results = await ember_store.unified_search(
-                user_id="",  # empty = search all users
+            event_results = await ember_store.search_events(
+                user_id="",
                 query=q,
+                limit=top_k * 2,
+            )
+            card_hits = await search_cards_hybrid(
+                q,
+                config,
+                ember_embedding=ember_embedding,
                 limit=top_k * 2,
             )
         except Exception as e:
             logger.warning(f"Cognitive search failed for {q!r}: {e}")
             continue
 
-        for sr in results:
+        for sr in event_results:
             entry = sr.entry
-            eid = getattr(entry, "id", str(hash(q)))  # type: ignore[union-attr]
+            eid = getattr(entry, "id", "") or ""
+            if not eid:
+                continue
             if eid in by_id and float(sr.score) <= float(by_id[eid].get("score", 0)):
                 continue
-            title = getattr(entry, "title", "") or ""
-            summary = getattr(entry, "summary", "") or getattr(entry, "excerpt", "") or ""
+            message = getattr(entry, "message", "") or ""
+            reply = getattr(entry, "reply", "") or ""
+            summary = message
+            if reply:
+                summary = f"{message}\n{reply}" if message else reply
             by_id[eid] = {
                 "id": eid,
-                "title": title,
+                "title": message[:80] if message else "",
                 "summary": summary[:600],
                 "score": float(sr.score),
                 "timestamp": str(getattr(entry, "timestamp", "")),
                 "source": sr.source,
                 "topics": [getattr(entry, "category", "general")],
+            }
+
+        for hit in card_hits:
+            eid = hit.get("id") or ""
+            if not eid:
+                continue
+            if eid in by_id and float(hit["score"]) <= float(by_id[eid].get("score", 0)):
+                continue
+            by_id[eid] = {
+                "id": eid,
+                "title": hit.get("title") or "",
+                "summary": (hit.get("summary") or "")[:600],
+                "score": float(hit["score"]),
+                "timestamp": hit.get("timestamp") or "",
+                "source": hit.get("source") or "card",
+                "topics": [hit.get("category") or "general"],
             }
 
     hits = sorted(by_id.values(), key=lambda h: float(h.get("score", 0) or 0), reverse=True)
