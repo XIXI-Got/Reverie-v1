@@ -61,6 +61,7 @@ from routers.deps import (
     bucket_mgr,
     dehydrator,
     decay_engine,
+    card_decay,
     dedup_engine,
     topic_mixer,
     sleep_engine,
@@ -94,6 +95,10 @@ async def lifespan(app: FastAPI):
     # Start decay background loop if configured
     try:
         await decay_engine.ensure_started()
+    except Exception:
+        pass
+    try:
+        await card_decay.ensure_started()
     except Exception:
         pass
     # One-shot exact/cosine dedup on startup (cleans legacy duplicates without embeddings)
@@ -136,17 +141,26 @@ app.add_middleware(
 
 # Paths under /api/ that must stay reachable without an authenticated session.
 _AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
-_AUTH_EXEMPT_PATHS = {"/api/health", "/api/config", "/api/status", "/api/cards/search", "/api/live-slice"}
+_AUTH_EXEMPT_PATHS = {"/api/health", "/api/config", "/api/status"}
 
 
 @app.middleware("http")
 async def dashboard_auth_middleware(request: Request, call_next):
     path = request.url.path
-    if not path.startswith("/api/") or path == "/api/health" or path in _AUTH_EXEMPT_PATHS:
+    if not path.startswith("/api/"):
         return await call_next(request)
-    if path.startswith(_AUTH_EXEMPT_PREFIXES):
+    if path == "/api/health" or path.startswith(_AUTH_EXEMPT_PREFIXES):
         return await call_next(request)
     if dashboard_auth.is_setup_needed(config):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "success": False,
+                "data": None,
+                "error": "需先完成初始设置 / Complete initial setup first",
+            },
+        )
+    if path in _AUTH_EXEMPT_PATHS:
         return await call_next(request)
     if dashboard_auth.is_authenticated(request, config):
         return await call_next(request)

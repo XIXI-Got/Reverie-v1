@@ -9,7 +9,7 @@
 # opinion   — 半衰期 15 天
 # project   — 不衰减
 #
-# 衰减对象：SummaryCard（切片卡片）.score 字段。
+# 衰减对象：CardStore 卡片 dict 的 score 字段（buckets/cards/*.json）。
 # 事件日志不参与衰减，仅用于检索。
 # ============================================================
 
@@ -17,15 +17,19 @@ from __future__ import annotations
 
 import math
 import asyncio
-import json
 import logging
-import os
 from datetime import datetime
-from typing import Optional
-
-from ember_types import SummaryCard, EventCategory
+from typing import Any, Optional
 
 logger = logging.getLogger("ember.decay")
+
+# CardStore 中文分类 → 衰减公式分类
+CATEGORY_MAP: dict[str, str] = {
+    "个人记忆": "personal",
+    "技术知识": "technical",
+    "观点讨论": "opinion",
+    "未分类": "opinion",  # 保守半衰期（opinion 15 天）
+}
 
 # ── Ebbinghaus 公式参数 ─────────────────────────────────────
 
@@ -51,18 +55,77 @@ DEFAULT_HALF_LIFE_PARAMS = {
 }
 
 
+def _parse_timestamp(card: Any) -> datetime:
+    """Extract creation time from a CardStore dict or legacy SummaryCard."""
+    if isinstance(card, dict):
+        raw = card.get("created") or card.get("updated") or ""
+        if raw:
+            try:
+                return datetime.fromisoformat(str(raw))
+            except ValueError:
+                pass
+        return datetime.now()
+    ts = getattr(card, "timestamp", None)
+    return ts if isinstance(ts, datetime) else datetime.now()
+
+
+def _decay_category(card: Any) -> str:
+    """Map card category to decay formula key (personal/technical/opinion/project)."""
+    if isinstance(card, dict):
+        cn = str(card.get("category") or "未分类").strip()
+        if cn in CATEGORY_MAP:
+            return CATEGORY_MAP[cn]
+        if cn in ("personal", "technical", "opinion", "project"):
+            return cn
+        return "opinion"
+    return str(getattr(card, "category", "personal") or "personal")
+
+
+def _importance(card: Any) -> float:
+    if isinstance(card, dict):
+        return max(0.1, float(card.get("importance", 0.5)))
+    return max(0.1, float(getattr(card, "importance", 0.5)))
+
+
+def _created_tick(card: Any) -> int | None:
+    if isinstance(card, dict):
+        tick = card.get("created_tick")
+    else:
+        tick = getattr(card, "created_tick", None)
+    return int(tick) if tick is not None else None
+
+
+def _custom_scores(card: Any) -> dict:
+    if isinstance(card, dict):
+        return dict(card.get("custom_scores") or {})
+    return dict(getattr(card, "custom_scores", None) or {})
+
+
+def _user_id(card: Any) -> str:
+    if isinstance(card, dict):
+        return ""
+    return str(getattr(card, "user_id", "") or "")
+
+
 class DecayManager:
     """
     四分类衰减引擎。
 
     用法：
-        mgr = DecayManager(config)
-        await mgr.start()          # 启动后台周期衰减
-        score = mgr.calculate_score(card)  # 手动计算单张卡片得分
-        await mgr.run_cycle()      # 手动触发一轮衰减周期
+        mgr = DecayManager(config, card_store=card_store)
+        await mgr.ensure_started()   # 启动后台周期衰减
+        score = mgr.calculate_score(card_dict)
+        await mgr.run_cycle()        # 手动触发一轮衰减周期
     """
 
-    def __init__(self, config: dict, summary_store=None, subjective_time=None, impression_store=None):
+    def __init__(
+        self,
+        config: dict,
+        card_store=None,
+        summary_store=None,
+        subjective_time=None,
+        impression_store=None,
+    ):
         decay_cfg = config.get("decay", {})
 
         # personal — Ebbinghaus
@@ -133,7 +196,8 @@ class DecayManager:
         self.check_interval_hours = float(decay_cfg.get("check_interval_hours", 24))
         self.archive_threshold = float(decay_cfg.get("archive_threshold", 0.1))
 
-        self.summary_store = summary_store
+        self.card_store = card_store
+        self.summary_store = summary_store  # legacy; run_cycle uses card_store only
         self.subjective_time = subjective_time
 
         self._task: asyncio.Task | None = None
@@ -141,19 +205,17 @@ class DecayManager:
 
     # ── 时间计算 ─────────────────────────────────────────────
 
-    def _days_since(self, card: SummaryCard) -> float:
+    def _days_since(self, card: Any) -> float:
         """计算卡片从创建到现在的天数。支持主观时间覆盖。"""
-        # 墙钟天数
-        wall_days = max(0.0, (datetime.now() - card.timestamp).total_seconds() / 86400)
+        wall_days = max(0.0, (datetime.now() - _parse_timestamp(card)).total_seconds() / 86400)
 
-        # 主观时间覆盖（仅 personal 且启用时）
         if (
             self.personal_params.get("subjective_time", False)
             and self.subjective_time
-            and card.created_tick is not None
+            and _created_tick(card) is not None
         ):
             try:
-                sub_days = self.subjective_time.days_since_tick(card.created_tick)
+                sub_days = self.subjective_time.days_since_tick(_created_tick(card))
                 if sub_days is not None:
                     return max(0.0, sub_days)
             except Exception:
@@ -163,7 +225,7 @@ class DecayManager:
 
     # ── Ebbinghaus 得分计算（personal）───────────────────────
 
-    def _ebbinghaus_score(self, card: SummaryCard) -> float:
+    def _ebbinghaus_score(self, card: Any) -> float:
         """
         personal 类别的 Ebbinghaus 衰减得分。
 
@@ -174,41 +236,35 @@ class DecayManager:
         p = self.personal_params
 
         days = self._days_since(card)
-        importance = max(0.1, card.importance)
+        importance = _importance(card)
 
-        # 情绪权重（从卡片自带信息估算；无 emotion 数据则用默认值）
-        emotion_weight = p["emotion_base"]  # 默认 1.0
+        emotion_weight = p["emotion_base"]
 
-        # 时间权重（新鲜度加成）
         hours = days * 24.0
         time_weight = 1.0 + 1.0 * math.exp(-hours / p["freshness_half_life_hours"])
 
-        # 短期 vs 长期权重分配
         if days <= p["short_term_cutoff_days"]:
             combined_weight = time_weight * p["short_term_time_ratio"] + emotion_weight * (1 - p["short_term_time_ratio"])
         else:
             combined_weight = emotion_weight * p["long_term_emotion_ratio"] + time_weight * (1 - p["long_term_emotion_ratio"])
 
-        # 基础分
         base_score = importance * math.exp(-p["lambda"] * days) * combined_weight
 
         return round(max(0.0, base_score), 4)
 
     # ── 半衰期得分计算（technical / opinion）─────────────────
 
-    def _half_life_score(self, card: SummaryCard, half_life_days: float) -> float:
-        """
-        指数半衰期衰减：score = importance × 0.5^(days / half_life)
-        """
+    def _half_life_score(self, card: Any, half_life_days: float) -> float:
+        """指数半衰期衰减：score = importance × 0.5^(days / half_life)"""
         days = self._days_since(card)
-        importance = max(0.1, card.importance)
+        importance = _importance(card)
 
         score = importance * math.pow(0.5, days / half_life_days)
         return round(max(0.0, score), 4)
 
     # ── 统一入口 ─────────────────────────────────────────────
 
-    def calculate_score(self, card: SummaryCard) -> float:
+    def calculate_score(self, card: Any) -> float:
         """
         根据分类计算当前衰减得分。
 
@@ -217,19 +273,15 @@ class DecayManager:
         opinion   → 半衰期 15 天
         project   → 1.0（不衰减）
 
-        If domain_mode is enabled, overrides category-level formula selection.
-        power_law blend, three_state classification, and multi_exposure SRS
-        are applied as post-processing steps when enabled.
+        Accepts CardStore card dicts (primary) or legacy SummaryCard objects.
         """
-        category: EventCategory = card.category
+        category = _decay_category(card)
 
-        # ── Domain_mode override: pick formula by domain/category ──
         if self.domain_mode_enabled and self.domain_formulas:
             formula = self.domain_formulas.get(category, "")
             if formula:
                 return self._score_by_domain(card, category)
 
-        # ── Fallback: default formula per category ──
         if category == "project":
             raw = 1.0
         elif category == "personal":
@@ -241,73 +293,69 @@ class DecayManager:
         else:
             raw = self._ebbinghaus_score(card)
 
-        # ── Power-law blend (post-processing) ──
         if self.pl_enabled:
-            ebbinghaus = self._ebbinghaus_score(card)
             days = self._days_since(card)
             pl_score = max(0.0, 1.0 - self.pl_alpha * (days ** self.pl_theta))
             raw = self.pl_alpha * raw + (1 - self.pl_alpha) * pl_score
 
-        # ── Three-state classification (post-processing multiplier) ──
         if self.ts_enabled:
             raw = self._apply_three_state(card, raw)
 
-        # ── Multi_exposure / SRS stability boost ──
         if self.me_enabled:
             raw = self._apply_srs_boost(card, raw)
 
-        # ── User-personalized decay adjustment from ImpressionStore ──
-        if self.impression_store and card.user_id:
-            raw = self._apply_user_decay_prefs(card.user_id, category, raw)
+        uid = _user_id(card)
+        if self.impression_store and uid:
+            raw = self._apply_user_decay_prefs(uid, category, raw)
 
         return round(max(0.0, raw), 4)
 
     # ── Domain mode: per-category formula dispatch ─────────────
 
-    def _score_by_domain(self, card: SummaryCard, category: str) -> float:
+    def _score_by_domain(self, card: Any, category: str) -> float:
         """Route decay calculation through domain_mode formula config."""
         formula = self.domain_formulas.get(category, "")
+        importance = _importance(card)
         if formula == "power_law":
             days = self._days_since(card)
             theta = self.domain_params.get(category, {}).get("theta", 1.341)
-            return round(max(0.0, card.importance * (1.0 + days) ** (-theta)), 4)
+            return round(max(0.0, importance * (1.0 + days) ** (-theta)), 4)
         elif formula == "time_weighted":
             return self._ebbinghaus_score(card)
         elif formula == "exponential":
             base = self.domain_params.get(category, {}).get("exp_base", 0.941)
             days = self._days_since(card)
-            return round(max(0.0, card.importance * (base ** days)), 4)
+            return round(max(0.0, importance * (base ** days)), 4)
         elif formula == "blended":
             ebb = self._ebbinghaus_score(card)
             days = self._days_since(card)
-            exp = max(0.0, card.importance * (0.941 ** days))
+            exp = max(0.0, importance * (0.941 ** days))
             return round((ebb + exp) / 2, 4)
         else:
-            return self._ebbinghaus_score(card)  # fallback
+            return self._ebbinghaus_score(card)
 
     # ── Three-state multiplier ─────────────────────────────────
 
-    def _apply_three_state(self, card: SummaryCard, score: float) -> float:
+    def _apply_three_state(self, card: Any, score: float) -> float:
         """Three-state classification: strong/fuzzy/weak memory multiplier."""
         days = self._days_since(card)
-        # Use card's custom_scores.review_count as proxy for review frequency
-        review_count = int((card.custom_scores or {}).get("review_count", 0))
+        review_count = int(_custom_scores(card).get("review_count", 0))
         interval_days = days
 
         if review_count >= self.ts_review_threshold_strong and interval_days <= self.ts_interval_threshold_strong:
-            mult = self.ts_strong_mult  # 0.4 — well-reviewed, recent → slow decay
+            mult = self.ts_strong_mult
         elif review_count >= 1:
-            mult = self.ts_fuzzy_mult  # 1.0 — some review, normal
+            mult = self.ts_fuzzy_mult
         else:
-            mult = self.ts_weak_mult  # 2.5 — never reviewed → fast forget
+            mult = self.ts_weak_mult
 
         return score * mult
 
     # ── SRS stability boost ────────────────────────────────────
 
-    def _apply_srs_boost(self, card: SummaryCard, score: float) -> float:
+    def _apply_srs_boost(self, card: Any, score: float) -> float:
         """Spaced-repetition stability gain."""
-        review_count = int((card.custom_scores or {}).get("review_count", 0))
+        review_count = int(_custom_scores(card).get("review_count", 0))
         if review_count <= 0:
             return score
         stability = min(1.0, review_count * self.me_stability_gain)
@@ -345,43 +393,43 @@ class DecayManager:
 
     async def run_cycle(self) -> dict:
         """
-        执行一轮衰减：扫描所有 SummaryCard，更新 score 字段。
+        执行一轮衰减：扫描 CardStore 全部卡片，更新 score 字段。
 
         返回 stats: {"checked": N, "scored": N, "below_threshold": N}
         """
-        if not self.summary_store:
-            logger.warning("DecayManager: no summary_store attached, skipping cycle")
+        if not self.card_store:
+            logger.warning("DecayManager: no card_store attached, skipping cycle")
             return {"checked": 0, "scored": 0, "below_threshold": 0}
 
         checked = 0
         scored = 0
         below = 0
 
-        # 扫描所有卡片（这里简化：逐张读取。大规模场景应分页。）
         try:
-            all_ids = await self._list_all_summary_ids()
+            all_cards = await asyncio.to_thread(self.card_store.list_all)
         except Exception as e:
-            logger.error(f"DecayManager: list_all_summary_ids failed: {e}")
+            logger.error(f"DecayManager: card_store.list_all failed: {e}")
             return {"checked": 0, "scored": 0, "below_threshold": 0, "error": str(e)}
 
-        for sid in all_ids:
-            card = await self.summary_store.get_summary(sid)
-            if not card:
+        for card in all_cards:
+            cid = card.get("id")
+            if not cid:
                 continue
 
             checked += 1
             try:
                 new_score = self.calculate_score(card)
-                if abs(new_score - card.score) > 0.001:  # 有变化才更新
-                    card.score = new_score
-                    await self.summary_store.save_summary(card)
+                old_score = float(card.get("score", 1.0))
+                if abs(new_score - old_score) > 0.001:
+                    card["score"] = new_score
+                    await asyncio.to_thread(self.card_store.save, card)
                     scored += 1
 
                 if new_score < self.archive_threshold:
                     below += 1
 
             except Exception as e:
-                logger.warning(f"DecayManager: score update failed for {sid}: {e}")
+                logger.warning(f"DecayManager: score update failed for {cid}: {e}")
                 continue
 
         result = {
@@ -389,22 +437,15 @@ class DecayManager:
             "scored": scored,
             "below_threshold": below,
         }
-        logger.info(f"DecayManager: cycle complete: {result}")
+        logger.info(f"DecayManager: card decay cycle complete: {result}")
         return result
 
-    async def _list_all_summary_ids(self) -> list[str]:
-        """获取所有卡片 ID 列表。"""
-        if self.summary_store is None:
-            return []
-        import sqlite3
-        conn = sqlite3.connect(self.summary_store.db_path)
-        try:
-            rows = conn.execute("SELECT summary_id FROM summaries").fetchall()
-            return [r[0] for r in rows]
-        finally:
-            conn.close()
-
     # ── 后台调度 ─────────────────────────────────────────────
+
+    async def ensure_started(self) -> None:
+        """Ensure the card decay loop is running (lazy init on first call)."""
+        if not self._running:
+            await self.start()
 
     async def start(self) -> None:
         """启动后台周期衰减循环。"""
@@ -412,7 +453,9 @@ class DecayManager:
             return
         self._running = True
         self._task = asyncio.create_task(self._background_loop())
-        logger.info(f"DecayManager: started, interval={self.check_interval_hours}h")
+        logger.info(
+            f"DecayManager: card decay loop started, interval={self.check_interval_hours}h"
+        )
 
     async def stop(self) -> None:
         """停止后台循环。"""
@@ -423,7 +466,7 @@ class DecayManager:
                 await self._task
             except asyncio.CancelledError:
                 pass
-        logger.info("DecayManager: stopped")
+        logger.info("DecayManager: card decay loop stopped")
 
     async def _background_loop(self) -> None:
         """后台循环：等 → 衰减 → 等 → 重复。"""
@@ -431,7 +474,7 @@ class DecayManager:
             try:
                 await self.run_cycle()
             except Exception as e:
-                logger.error(f"DecayManager: background cycle error: {e}")
+                logger.error(f"DecayManager: card decay cycle error: {e}")
             try:
                 await asyncio.sleep(self.check_interval_hours * 3600)
             except asyncio.CancelledError:

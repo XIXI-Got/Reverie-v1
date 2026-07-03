@@ -7,11 +7,13 @@ import yaml
 from fastapi.responses import JSONResponse
 
 from env_config import get_env
-from utils import load_config, setup_logging
+from utils import load_config, setup_logging, config_path
 from chat_engine import ConversationStore, ChatEngine
 from bucket_manager import BucketManager
 from dehydrator import Dehydrator
 from decay_engine import DecayEngine
+from decay_manager import DecayManager
+from card_store import CardStore
 from dedup_engine import DedupEngine
 from embedding_engine import EmbeddingEngine
 from memory_service import MemoryService
@@ -33,8 +35,7 @@ from wander_types import (
     EdgeTypeWeights,
 )
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_CONFIG_PATH = os.path.join(_ROOT, "config.yaml")
+_CONFIG_PATH = config_path()
 config = load_config()
 setup_logging(config.get("log_level", "INFO"))
 logger = logging.getLogger("ember.api")
@@ -54,7 +55,7 @@ def _chains_settings_snapshot() -> dict:
 
 
 def _patch_chains_config(updates: dict) -> dict:
-    """Merge chains.* into in-memory config and persist to config.yaml."""
+    """Merge chains.* into in-memory config and persist to config.ember.yaml."""
     global config
     allowed = {"enabled", "extraction_sort", "timeline_max_nodes", "timeline_max_chars"}
     chains = dict(config.get("chains", {}) or {})
@@ -176,25 +177,32 @@ dedup_engine = DedupEngine(config, bucket_mgr, embedding_engine, dehydrator)
 decay_engine = DecayEngine(
     config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
 )
+card_store = CardStore(config)
 
 # --- v3 Cognitive pipeline engines ---
 ember_embedding = EmberEmbeddingStore(config)
 ember_store = EmberStore(config)
+card_decay = DecayManager(
+    config,
+    card_store=card_store,
+    subjective_time=subjective_time,
+    impression_store=ember_store.impressions,
+)
 try:
     ember_store.set_embedding_engine(ember_embedding)
 except Exception as e:
     logger.warning("EmberStore embedding engine injection failed: %s", e)
 
-# topic_mixer: dual-path (new ember_store primary, old bucket_mgr fallback)
+# topic_mixer: dual-path (CardStore primary, old bucket_mgr fallback)
 topic_mixer = TopicMixer(
     config, bucket_mgr, embedding_engine,
-    ember_store=ember_store,
+    card_store=card_store,
     ember_embedding=ember_embedding,
 )
 try:
     sleep_engine = SleepEngine(
         config, bucket_mgr, embedding_engine,
-        ember_store=ember_store,
+        card_store=card_store,
         ember_embedding=ember_embedding,
     )
 except Exception as e:
@@ -208,12 +216,20 @@ conversation_store = ConversationStore(config.get("buckets_dir", "buckets"))
 memory_service = MemoryService(
     config, bucket_mgr, dehydrator, embedding_engine, decay_engine, subjective_time, dedup_engine,
 )
-chat_engine = ChatEngine(
-    config, conversation_store, bucket_mgr, decay_engine, dehydrator, memory_service,
-    embedding_engine=embedding_engine,
-    impression_store=ember_store.impressions,
-    cognitive_store=ember_store,
-)
+
+
+def build_chat_engine(cfg):
+    """Construct ChatEngine with full cognitive pipeline injections."""
+    return ChatEngine(
+        cfg, conversation_store, bucket_mgr, decay_engine, dehydrator, memory_service,
+        embedding_engine=embedding_engine,
+        impression_store=ember_store.impressions,
+        cognitive_store=ember_store,
+        ember_embedding=ember_embedding,
+    )
+
+
+chat_engine = build_chat_engine(config)
 
 
 def _ok(data):
@@ -319,7 +335,7 @@ def _patch_config(updates: dict) -> dict:
             changed.append(f"embedding.{key}")
     config["embedding"] = embed
 
-    # Persist to config.yaml
+    # Persist to config.ember.yaml
     try:
         on_disk: dict = {}
         if os.path.isfile(_CONFIG_PATH):
@@ -343,15 +359,13 @@ def _patch_config(updates: dict) -> dict:
 
     # Re-initialize chat engine so new API key / model / base_url take effect immediately
     try:
-        new_chat = ChatEngine(
-            config, conversation_store, bucket_mgr, decay_engine, dehydrator, memory_service,
-            embedding_engine=embedding_engine,
-        )
+        new_chat = build_chat_engine(config)
         logger.info(
-            "Chat engine re-initialized after config change: available=%s, model=%s, has_key=%s",
+            "Chat engine re-initialized after config change: available=%s, model=%s, has_key=%s, cognitive_store=%s",
             new_chat.available,
             new_chat.model,
             bool(new_chat.api_key),
+            new_chat.cognitive_store is not None,
         )
         chat_engine = new_chat
     except Exception as e:
