@@ -270,16 +270,24 @@ async def auth_setup_endpoint(request):
 async def auth_login(request):
     """Login with password."""
     from starlette.responses import JSONResponse
+    ip = _dash_auth.client_ip(request)
+    if _dash_auth.check_login_locked(ip):
+        return JSONResponse(
+            {"error": "登录尝试过多，请稍后再试 / Too many attempts, try again later"},
+            status_code=429,
+        )
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "Invalid JSON"}, status_code=400)
     password = body.get("password", "")
     if _verify_any_password(password):
+        _dash_auth.clear_login_failures(ip)
         token = _create_session()
         resp = JSONResponse({"ok": True})
         _set_session_cookie(resp, token)
         return resp
+    _dash_auth.record_login_failure(ip)
     return JSONResponse({"error": "密码错误"}, status_code=401)
 
 

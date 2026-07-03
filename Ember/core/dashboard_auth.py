@@ -13,10 +13,17 @@ import secrets
 import time
 from typing import Any
 
+from collections import defaultdict
+
 SESSION_COOKIE = "reverie_session"
 SESSION_TTL = 86400 * 7  # 7 days
 _SESSIONS_CACHE_TTL = 5.0
 _sessions_cache: dict[str, tuple[float, dict[str, float]]] = {}
+
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCK_SECONDS = 60
+_login_fail_counts: dict[str, int] = defaultdict(int)
+_login_lock_until: dict[str, float] = {}
 
 _SCRYPT_N = 2**14
 _SCRYPT_R = 8
@@ -253,3 +260,31 @@ def session_cookie_kwargs(config: dict | None = None, request: Any = None) -> di
     if secure:
         kwargs["secure"] = True
     return kwargs
+
+def client_ip(request: Any) -> str:
+    try:
+        forwarded = request.headers.get("x-forwarded-for") or request.headers.get("X-Forwarded-For")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+        if request.client and request.client.host:
+            return request.client.host
+    except Exception:
+        pass
+    return "unknown"
+
+
+def check_login_locked(ip: str) -> bool:
+    return time.time() < _login_lock_until.get(ip, 0)
+
+
+def record_login_failure(ip: str) -> None:
+    _login_fail_counts[ip] += 1
+    if _login_fail_counts[ip] >= LOGIN_MAX_FAILURES:
+        _login_lock_until[ip] = time.time() + LOGIN_LOCK_SECONDS
+        _login_fail_counts[ip] = 0
+
+
+def clear_login_failures(ip: str) -> None:
+    _login_fail_counts.pop(ip, None)
+    _login_lock_until.pop(ip, None)
+

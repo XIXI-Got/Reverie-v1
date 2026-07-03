@@ -9,9 +9,6 @@ so cross-origin mobile clients (where SameSite cookies are blocked) can store it
 and send it back via `Authorization: Bearer <token>`.
 """
 
-import time
-from collections import defaultdict
-
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
@@ -20,37 +17,6 @@ from env_config import get_env
 from routers.deps import _err, _ok, config, logger
 
 router = APIRouter()
-
-_LOGIN_FAIL_COUNTS: dict[str, int] = defaultdict(int)
-_LOGIN_LOCK_UNTIL: dict[str, float] = {}
-_LOGIN_MAX_FAILURES = 5
-_LOGIN_LOCK_SECONDS = 60
-
-
-def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for") or request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
-
-
-def _login_locked(ip: str) -> bool:
-    return time.time() < _LOGIN_LOCK_UNTIL.get(ip, 0)
-
-
-def _record_login_failure(ip: str) -> None:
-    _LOGIN_FAIL_COUNTS[ip] += 1
-    if _LOGIN_FAIL_COUNTS[ip] >= _LOGIN_MAX_FAILURES:
-        _LOGIN_LOCK_UNTIL[ip] = time.time() + _LOGIN_LOCK_SECONDS
-        _LOGIN_FAIL_COUNTS[ip] = 0
-
-
-def _clear_login_failures(ip: str) -> None:
-    _LOGIN_FAIL_COUNTS.pop(ip, None)
-    _LOGIN_LOCK_UNTIL.pop(ip, None)
-
 
 def _set_session_cookie(resp: JSONResponse, token: str, request: Request | None = None) -> None:
     kw = dashboard_auth.session_cookie_kwargs(config, request)
@@ -91,17 +57,17 @@ async def auth_setup(request: Request, payload: dict = Body(default={})):
 @router.post("/api/auth/login")
 async def auth_login(request: Request, payload: dict = Body(default={})):
     """Login with password. Returns token for header-based (mobile) clients."""
-    ip = _client_ip(request)
-    if _login_locked(ip):
+    ip = dashboard_auth.client_ip(request)
+    if dashboard_auth.check_login_locked(ip):
         return _err("登录尝试过多，请稍后再试 / Too many attempts, try again later", 429)
     password = str(payload.get("password", ""))
     if dashboard_auth.verify_any_password(password, config):
-        _clear_login_failures(ip)
+        dashboard_auth.clear_login_failures(ip)
         token = dashboard_auth.create_session(config)
         resp = JSONResponse(_ok({"ok": True, "token": token}))
         _set_session_cookie(resp, token, request)
         return resp
-    _record_login_failure(ip)
+    dashboard_auth.record_login_failure(ip)
     return _err("密码错误", 401)
 
 
