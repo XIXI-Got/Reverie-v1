@@ -215,6 +215,8 @@ llm_reranker = LLMReranker(config)
 conversation_store = ConversationStore(config.get("buckets_dir", "buckets"))
 memory_service = MemoryService(
     config, bucket_mgr, dehydrator, embedding_engine, decay_engine, subjective_time, dedup_engine,
+    query_expander=query_expander,
+    llm_reranker=llm_reranker,
 )
 
 

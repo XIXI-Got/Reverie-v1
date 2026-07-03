@@ -8,6 +8,17 @@ from __future__ import annotations
 
 import json
 import logging
+import random
+
+from tool_formatters import format_breath_chat_text
+from utils import (
+    augment_query_with_context,
+    count_tokens_approx,
+    is_news_domain,
+    strip_wikilinks,
+    within_max_idle_days,
+)
+from spreading_activation import activate as sa_activate, _sa_cfg
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -17,6 +28,8 @@ if TYPE_CHECKING:
     from dehydrator import Dehydrator
     from embedding_engine import EmbeddingEngine
     from subjective_time import SubjectiveTimeEngine
+    from llm_rerank import LLMReranker
+    from query_expansion import QueryExpander
 
 logger = logging.getLogger("ember.memory_service")
 
@@ -111,6 +124,8 @@ class MemoryService:
         decay_engine: "DecayEngine",
         subjective_time: "SubjectiveTimeEngine",
         dedup_engine: "DedupEngine | None" = None,
+        query_expander: "QueryExpander | None" = None,
+        llm_reranker: "LLMReranker | None" = None,
     ):
         self.config = config
         self.bucket_mgr = bucket_mgr
@@ -119,6 +134,8 @@ class MemoryService:
         self.decay_engine = decay_engine
         self.subjective_time = subjective_time
         self.dedup_engine = dedup_engine
+        self.query_expander = query_expander
+        self.llm_reranker = llm_reranker
 
     def _merge_at_write_enabled(self) -> bool:
         mem = self.config.get("memory", {}) or {}
@@ -258,13 +275,65 @@ class MemoryService:
 
     async def _breath(self, args: dict) -> str:
         query = (args.get("query") or "").strip()
-        surf = self.config.get("surfacing", {}) or {}
         top_k = max(1, min(int(args.get("top_k") or 6), 12))
+        self.subjective_time.advance(1)
+        data = await self.breath_data(
+            query,
+            for_chat=True,
+            top_k=top_k,
+        )
+        return format_breath_chat_text(data)
+
+    async def breath_data(
+        self,
+        query: str = "",
+        *,
+        max_tokens: int = 10000,
+        domain: str = "",
+        valence: float = -1,
+        arousal: float = -1,
+        max_results: int = 20,
+        importance_min: int = -1,
+        include_adjacent_chunks: bool = False,
+        context_suffix: list[str] | None = None,
+        use_context: bool = True,
+        for_chat: bool = False,
+        top_k: int = 6,
+    ) -> dict:
+        """Structured breath result for MCP formatters or chat (for_chat=True)."""
+        max_results = min(max_results, 50)
+        max_tokens = min(max_tokens, 20000)
+
+        if for_chat:
+            return await self._breath_chat_data(query, top_k=top_k)
+
+        if importance_min >= 1:
+            return await self._breath_importance(importance_min, max_tokens)
+
+        if not query or not query.strip():
+            return await self._breath_surfacing(max_tokens, max_results)
+
+        if domain.strip().lower() == "feel":
+            return await self._breath_feel(max_tokens)
+
+        return await self._breath_query(
+            query,
+            max_tokens=max_tokens,
+            domain=domain,
+            valence=valence,
+            arousal=arousal,
+            max_results=max_results,
+            include_adjacent_chunks=include_adjacent_chunks,
+            context_suffix=context_suffix,
+            use_context=use_context,
+        )
+
+    async def _breath_chat_data(self, query: str, *, top_k: int) -> dict:
+        surf = self.config.get("surfacing", {}) or {}
         min_score = float(
             surf.get("min_retrieval_score") or surf.get("min_cosine", 0.8)
         )
         max_idle = float(surf.get("max_idle_days", 14))
-        self.subjective_time.advance(1)
 
         if query:
             hits = await self.bucket_mgr.search_for_surfacing(
@@ -281,15 +350,19 @@ class MemoryService:
                 name = meta.get("name") or bid
                 body = (h.get("content") or "")[:280]
                 try:
-                    await self.bucket_mgr.touch(bid, self.subjective_time.current_tick_for_memory())
+                    await self.bucket_mgr.touch(
+                        bid, self.subjective_time.current_tick_for_memory()
+                    )
                 except Exception:
                     pass
                 lines.append(f"[bucket_id:{bid}] {name}: {body}")
                 if len(lines) >= top_k:
                     break
-            return "\n".join(lines) if lines else "未找到与当前话题足够相关的记忆。"
-
-        from utils import within_max_idle_days
+            return {
+                "mode": "chat_query",
+                "lines": lines,
+                "empty_message": "未找到与当前话题足够相关的记忆。",
+            }
 
         all_b = await self.bucket_mgr.list_all(include_archive=False)
         unresolved = [
@@ -314,11 +387,493 @@ class MemoryService:
         lines = []
         for b in pinned[:3]:
             m = b.get("metadata", {})
-            lines.append(f"📌 [bucket_id:{b['id']}] {m.get('name', b['id'])}: {(b.get('content') or '')[:200]}")
+            lines.append(
+                f"📌 [bucket_id:{b['id']}] {m.get('name', b['id'])}: "
+                f"{(b.get('content') or '')[:200]}"
+            )
         for b in scored:
             m = b.get("metadata", {})
-            lines.append(f"[bucket_id:{b['id']}] {m.get('name', b['id'])}: {(b.get('content') or '')[:200]}")
-        return "\n".join(lines) if lines else "近期没有需要浮现的记忆。"
+            lines.append(
+                f"[bucket_id:{b['id']}] {m.get('name', b['id'])}: "
+                f"{(b.get('content') or '')[:200]}"
+            )
+        return {
+            "mode": "chat_surfacing",
+            "lines": lines,
+            "empty_message": "近期没有需要浮现的记忆。",
+        }
+
+    async def _breath_importance(self, importance_min: int, max_tokens: int) -> dict:
+        try:
+            all_buckets = await self.bucket_mgr.list_all(include_archive=False)
+        except Exception as e:
+            return {"mode": "error", "message": f"记忆系统暂时无法访问: {e}"}
+
+        filtered = [
+            b for b in all_buckets
+            if int(b["metadata"].get("importance", 0)) >= importance_min
+            and b["metadata"].get("type") not in ("feel",)
+            and not is_news_domain(b["metadata"])
+        ]
+        filtered.sort(key=lambda b: int(b["metadata"].get("importance", 0)), reverse=True)
+        filtered = filtered[:20]
+        if not filtered:
+            return {
+                "mode": "importance_min",
+                "lines": [],
+                "empty_message": f"没有重要度 >= {importance_min} 的记忆。",
+            }
+
+        lines = []
+        token_used = 0
+        for b in filtered:
+            if token_used >= max_tokens:
+                break
+            try:
+                clean_meta = {k: v for k, v in b["metadata"].items() if k != "tags"}
+                summary = await self.dehydrator.dehydrate(
+                    strip_wikilinks(b["content"]), clean_meta
+                )
+                t = count_tokens_approx(summary)
+                if token_used + t > max_tokens:
+                    break
+                imp = b["metadata"].get("importance", 0)
+                lines.append(f"[importance:{imp}] [bucket_id:{b['id']}] {summary}")
+                token_used += t
+            except Exception as e:
+                logger.warning(f"importance_min dehydrate failed: {e}")
+
+        return {
+            "mode": "importance_min",
+            "lines": lines,
+            "empty_message": "没有可以展示的记忆。",
+        }
+
+    async def _breath_surfacing(self, max_tokens: int, max_results: int) -> dict:
+        try:
+            all_buckets = await self.bucket_mgr.list_all(include_archive=False)
+        except Exception as e:
+            logger.error(f"Failed to list buckets for surfacing / 浮现列桶失败: {e}")
+            return {"mode": "error", "message": "记忆系统暂时无法访问。"}
+
+        pinned_buckets = [
+            b for b in all_buckets
+            if b["metadata"].get("pinned") or b["metadata"].get("protected")
+        ]
+        pinned_lines = []
+        for b in pinned_buckets:
+            try:
+                clean_meta = {k: v for k, v in b["metadata"].items() if k != "tags"}
+                summary = await self.dehydrator.dehydrate(
+                    strip_wikilinks(b["content"]), clean_meta
+                )
+                pinned_lines.append(f"📌 [核心准则] [bucket_id:{b['id']}] {summary}")
+            except Exception as e:
+                logger.warning(f"Failed to dehydrate pinned bucket / 钉选桶脱水失败: {e}")
+                continue
+
+        surf_cfg = self.config.get("surfacing", {}) or {}
+        max_idle = float(surf_cfg.get("max_idle_days", 14))
+        unresolved = [
+            b for b in all_buckets
+            if not b["metadata"].get("resolved", False)
+            and b["metadata"].get("type") not in ("permanent", "feel")
+            and not b["metadata"].get("pinned", False)
+            and not b["metadata"].get("protected", False)
+            and not is_news_domain(b["metadata"])
+            and within_max_idle_days(b["metadata"], max_idle)
+        ]
+
+        logger.info(
+            f"Breath surfacing: {len(all_buckets)} total, "
+            f"{len(pinned_buckets)} pinned, {len(unresolved)} unresolved"
+        )
+
+        scored = sorted(
+            unresolved,
+            key=lambda b: self.decay_engine.calculate_score(b["metadata"]),
+            reverse=True,
+        )
+
+        if scored:
+            top_scores = [
+                (b["metadata"].get("name", b["id"]), self.decay_engine.calculate_score(b["metadata"]))
+                for b in scored[:5]
+            ]
+            logger.info(f"Top unresolved scores: {top_scores}")
+
+        cold_start = [
+            b for b in unresolved
+            if int(b["metadata"].get("activation_count", 0)) == 0
+            and int(b["metadata"].get("importance", 0)) >= 8
+        ][:2]
+        cold_start_ids = {b["id"] for b in cold_start}
+        scored_deduped = [b for b in scored if b["id"] not in cold_start_ids]
+        scored_with_cold = cold_start + scored_deduped
+
+        token_budget = max_tokens
+        for line in pinned_lines:
+            token_budget -= count_tokens_approx(line)
+
+        candidates = list(scored_with_cold)
+        if len(candidates) > 1:
+            n_cold = len(cold_start)
+            non_cold = candidates[n_cold:]
+            if len(non_cold) > 1:
+                top1 = [non_cold[0]]
+                pool = non_cold[1:min(20, len(non_cold))]
+                random.shuffle(pool)
+                non_cold = top1 + pool + non_cold[min(20, len(non_cold)):]
+            candidates = cold_start + non_cold
+        candidates = candidates[:max_results]
+
+        dynamic_lines = []
+        for b in candidates:
+            if token_budget <= 0:
+                break
+            try:
+                clean_meta = {k: v for k, v in b["metadata"].items() if k != "tags"}
+                summary = await self.dehydrator.dehydrate(
+                    strip_wikilinks(b["content"]), clean_meta
+                )
+                summary_tokens = count_tokens_approx(summary)
+                if summary_tokens > token_budget:
+                    break
+                score = self.decay_engine.calculate_score(b["metadata"])
+                dynamic_lines.append(f"[权重:{score:.2f}] [bucket_id:{b['id']}] {summary}")
+                token_budget -= summary_tokens
+            except Exception as e:
+                logger.warning(f"Failed to dehydrate surfaced bucket / 浮现脱水失败: {e}")
+                continue
+
+        return {
+            "mode": "surfacing",
+            "pinned_lines": pinned_lines,
+            "dynamic_lines": dynamic_lines,
+            "empty_message": "权重池平静，没有需要处理的记忆。",
+        }
+
+    async def _breath_feel(self, max_tokens: int) -> dict:
+        try:
+            all_buckets = await self.bucket_mgr.list_all(include_archive=False)
+            feels = [b for b in all_buckets if b["metadata"].get("type") == "feel"]
+            feels.sort(key=lambda b: b["metadata"].get("created", ""), reverse=True)
+            if not feels:
+                return {"mode": "feel", "entries": [], "empty_message": "没有留下过 feel。"}
+            entries = []
+            for f in feels:
+                created = f["metadata"].get("created", "")
+                entry = f"[{created}] [bucket_id:{f['id']}]\n{strip_wikilinks(f['content'])}"
+                entries.append(entry)
+                if count_tokens_approx("\n---\n".join(entries)) > max_tokens:
+                    break
+            return {"mode": "feel", "entries": entries}
+        except Exception as e:
+            logger.error(f"Feel retrieval failed: {e}")
+            return {"mode": "feel", "entries": [], "error_message": "读取 feel 失败。"}
+
+    async def _breath_query(
+        self,
+        query: str,
+        *,
+        max_tokens: int,
+        domain: str,
+        valence: float,
+        arousal: float,
+        max_results: int,
+        include_adjacent_chunks: bool,
+        context_suffix: list[str] | None,
+        use_context: bool,
+    ) -> dict:
+        domain_filter = [d.strip() for d in domain.split(",") if d.strip()] or None
+        q_valence = valence if 0 <= valence <= 1 else None
+        q_arousal = arousal if 0 <= arousal <= 1 else None
+
+        retrieval_cfg = self.config.get("retrieval", {}) or {}
+        bm25_w = float(retrieval_cfg.get("bm25_weight", 0.3))
+        rec_g = float(retrieval_cfg.get("recency_gamma", 0.1))
+        ctx_w = float(retrieval_cfg.get("context_weight", 0.3))
+        ctx_default = bool(retrieval_cfg.get("use_context_by_default", True))
+        effective_use_ctx = bool(use_context) and ctx_default
+
+        retrieval_query = query
+        if effective_use_ctx and context_suffix:
+            try:
+                retrieval_query = augment_query_with_context(
+                    query, context_suffix, n=3, context_weight=ctx_w
+                ) or query
+            except Exception:
+                retrieval_query = query
+
+        expanded_queries: list[str] = []
+        if self.query_expander and self.query_expander.enabled:
+            try:
+                expanded_queries = await self.query_expander.expand(query)
+                if expanded_queries:
+                    logger.info(f"Query expanded: {query!r} → {expanded_queries}")
+            except Exception as e:
+                logger.warning(f"Query expansion failed (silent): {e}")
+
+        try:
+            surf_mode = str(
+                (self.config.get("surfacing", {}) or {}).get("retrieval_mode", "vector_primary")
+            )
+            if surf_mode == "vector_primary":
+                matches = await self.bucket_mgr.search_for_surfacing(
+                    retrieval_query,
+                    limit=max(max_results, 20),
+                    domain_filter=domain_filter,
+                    config=self.config,
+                )
+            else:
+                matches = await self.bucket_mgr.hybrid_search(
+                    retrieval_query,
+                    limit=max(max_results, 20),
+                    domain_filter=domain_filter,
+                    query_valence=q_valence,
+                    query_arousal=q_arousal,
+                    alpha=bm25_w,
+                    gamma=rec_g,
+                )
+        except Exception as e:
+            logger.error(f"Surfacing search failed / 检索失败: {e}")
+            return {"mode": "error", "message": "检索过程出错，请稍后重试。"}
+
+        if expanded_queries:
+            by_id: dict[str, dict] = {b["id"]: b for b in matches}
+            for eq in expanded_queries:
+                try:
+                    eq_ctx = eq
+                    if effective_use_ctx and context_suffix:
+                        eq_ctx = augment_query_with_context(
+                            eq, context_suffix, n=3, context_weight=ctx_w
+                        ) or eq
+                    if surf_mode == "vector_primary":
+                        eq_matches = await self.bucket_mgr.search_for_surfacing(
+                            eq_ctx, limit=max(max_results, 20),
+                            domain_filter=domain_filter, config=self.config,
+                        )
+                    else:
+                        eq_matches = await self.bucket_mgr.hybrid_search(
+                            eq_ctx, limit=max(max_results, 20),
+                            domain_filter=domain_filter,
+                            query_valence=q_valence, query_arousal=q_arousal,
+                            alpha=bm25_w, gamma=rec_g,
+                        )
+                    for b in eq_matches:
+                        bid = b.get("id", "")
+                        if bid in by_id:
+                            existing = by_id[bid]
+                            if float(b.get("retrieval_score", 0)) > float(
+                                existing.get("retrieval_score", 0)
+                            ):
+                                by_id[bid] = b
+                        else:
+                            by_id[bid] = b
+                except Exception as e:
+                    logger.warning(f"Expanded query search failed for {eq!r}: {e}")
+            matches = list(by_id.values())
+            matches.sort(
+                key=lambda b: float(b.get("retrieval_score", 0) or 0), reverse=True
+            )
+
+        surf_cfg = self.config.get("surfacing", {}) or {}
+        min_rscore = float(
+            surf_cfg.get("min_retrieval_score") or surf_cfg.get("min_cosine", 0.8)
+        )
+        matches = [
+            b for b in matches
+            if not (b.get("metadata", {}).get("pinned") or b.get("metadata", {}).get("protected"))
+            and float(b.get("retrieval_score") or 0.0) >= min_rscore
+        ]
+
+        sa_cfg = _sa_cfg(self.config)
+        if bool(sa_cfg.get("enabled", False)) and matches:
+            n_seeds = int(sa_cfg.get("seed_count", 5))
+            seed_ids = [
+                str(b["id"])
+                for b in sorted(
+                    matches,
+                    key=lambda x: float(x.get("retrieval_score") or 0),
+                    reverse=True,
+                )[:n_seeds]
+            ]
+            try:
+                activation_map = await sa_activate(
+                    seed_ids, self.config, self.bucket_mgr, self.embedding_engine,
+                )
+                for b in matches:
+                    act_info = activation_map.get(b["id"])
+                    base = float(b.get("retrieval_score") or 0)
+                    if act_info:
+                        b["activation"] = act_info["activation"]
+                        b["activation_hops"] = act_info.get("hops", 0)
+                        b["activation_source"] = act_info.get("source_paths", [])
+                        b["is_seed"] = act_info.get("is_seed", False)
+                        b["_merged_score"] = base * (
+                            1 + act_info["activation"] * float(sa_cfg.get("activation_weight", 0.3))
+                        )
+                    else:
+                        b["activation"] = 0.0
+                        b["activation_hops"] = 0
+                        b["activation_source"] = []
+                        b["is_seed"] = False
+                        b["_merged_score"] = base
+                matches.sort(
+                    key=lambda b: float(b.get("_merged_score") or 0), reverse=True
+                )
+            except Exception as e:
+                logger.warning(f"Spreading activation failed (fallback to score-sort): {e}")
+
+        if self.llm_reranker and self.llm_reranker.enabled and matches and query.strip():
+            try:
+                reranked = await self.llm_reranker.rerank(query, matches)
+                if reranked:
+                    matches = reranked
+                    logger.info(
+                        f"LLM rerank applied: {len(matches)} items re-ranked for {query!r}"
+                    )
+            except Exception as e:
+                logger.warning(f"LLM rerank failed (silent): {e}")
+
+        lines = []
+        token_used = 0
+        adjacent_added: set[str] = set()
+        chunk_window = int(self.config.get("chunk", {}).get("adjacent_window", 1))
+        for bucket in matches:
+            if token_used >= max_tokens:
+                break
+            try:
+                clean_meta = {k: v for k, v in bucket["metadata"].items() if k != "tags"}
+                if q_valence is not None and "valence" in clean_meta:
+                    original_v = float(clean_meta.get("valence", 0.5))
+                    shift = (q_valence - 0.5) * 0.2
+                    clean_meta["valence"] = max(0.0, min(1.0, original_v + shift))
+                summary = await self.dehydrator.dehydrate(
+                    strip_wikilinks(bucket["content"]), clean_meta
+                )
+                summary_tokens = count_tokens_approx(summary)
+                if token_used + summary_tokens > max_tokens:
+                    break
+                await self.bucket_mgr.touch(bucket["id"])
+                self.decay_engine.record_engagement(
+                    bucket["id"], bucket.get("metadata", {})
+                )
+
+                m = bucket["metadata"]
+                chunk_prefix = ""
+                if m.get("type") == "chunk" and m.get("parent_id"):
+                    pid = m.get("parent_id")
+                    ci = m.get("chunk_index", "?")
+                    cc = m.get("chunk_count", "?")
+                    chunk_prefix = f"[chunk:{pid}#{ci}/{cc}] "
+
+                if bucket.get("vector_match"):
+                    summary = f"[语义关联] {chunk_prefix}[bucket_id:{bucket['id']}] {summary}"
+                else:
+                    summary = f"{chunk_prefix}[bucket_id:{bucket['id']}] {summary}"
+
+                activation_hops = int(bucket.get("activation_hops") or 0)
+                activation_sources = bucket.get("activation_source") or []
+                if activation_hops > 0 and activation_sources:
+                    src_display = ",".join(activation_sources[:3])
+                    summary = f"[↗{src_display}_{activation_hops}hop] {summary}"
+                elif bool(bucket.get("is_seed")):
+                    summary = f"[⊙seed] {summary}"
+
+                lines.append(summary)
+                token_used += summary_tokens
+
+                if include_adjacent_chunks and m.get("type") == "chunk" and m.get("parent_id"):
+                    pid = m["parent_id"]
+                    try:
+                        ci = int(m.get("chunk_index", 0))
+                        adjs = await self.bucket_mgr.get_adjacent_chunks(
+                            pid, ci, chunk_window
+                        )
+                        for adj in adjs:
+                            aid = adj["id"]
+                            if aid in adjacent_added:
+                                continue
+                            adjacent_added.add(aid)
+                            a_clean = {
+                                k: v for k, v in adj["metadata"].items() if k != "tags"
+                            }
+                            a_sum = await self.dehydrator.dehydrate(
+                                strip_wikilinks(adj["content"]), a_clean
+                            )
+                            a_m = adj["metadata"]
+                            a_pid = a_m.get("parent_id", pid)
+                            a_ci = a_m.get("chunk_index", "?")
+                            a_cc = a_m.get("chunk_count", "?")
+                            a_sum = (
+                                f"[adjacent_chunk:{a_pid}#{a_ci}/{a_cc}] "
+                                f"[bucket_id:{aid}] {a_sum}"
+                            )
+                            a_tok = count_tokens_approx(a_sum)
+                            if token_used + a_tok > max_tokens:
+                                break
+                            lines.append(a_sum)
+                            token_used += a_tok
+                            try:
+                                await self.bucket_mgr.touch(aid)
+                                self.decay_engine.record_engagement(
+                                    aid, adj.get("metadata", {})
+                                )
+                            except Exception:
+                                pass
+                    except Exception as e:
+                        logger.warning(f"adjacent chunk fetch failed for {pid}: {e}")
+            except Exception as e:
+                logger.warning(f"Failed to dehydrate search result / 检索结果脱水失败: {e}")
+                continue
+
+        if len(matches) < 3 and random.random() < 0.4:
+            try:
+                all_buckets = await self.bucket_mgr.list_all(include_archive=False)
+                matched_ids = {b["id"] for b in matches}
+                low_weight = [
+                    b for b in all_buckets
+                    if b["id"] not in matched_ids
+                    and self.decay_engine.calculate_score(b["metadata"]) < 2.0
+                ]
+                if low_weight:
+                    drifted = random.sample(
+                        low_weight, min(random.randint(1, 3), len(low_weight))
+                    )
+                    drift_results = []
+                    for b in drifted:
+                        clean_meta = {
+                            k: v for k, v in b["metadata"].items() if k != "tags"
+                        }
+                        summary = await self.dehydrator.dehydrate(
+                            strip_wikilinks(b["content"]), clean_meta
+                        )
+                        drift_results.append(f"[surface_type: random]\n{summary}")
+                    lines.append(
+                        "--- 忽然想起来 ---\n" + "\n---\n".join(drift_results)
+                    )
+            except Exception as e:
+                logger.warning(f"Random surfacing failed / 随机浮现失败: {e}")
+
+        webhook = None
+        if not lines:
+            webhook = {"mode": "empty", "matches": 0}
+        else:
+            final_preview = "\n---\n".join(lines)
+            webhook = {
+                "mode": "ok",
+                "matches": len(matches),
+                "chars": len(final_preview),
+            }
+
+        return {
+            "mode": "query",
+            "lines": lines,
+            "empty_message": "未找到相关记忆。",
+            "match_count": len(matches),
+            "webhook": webhook,
+        }
 
     async def _hold(self, args: dict) -> str:
         content = (args.get("content") or "").strip()
