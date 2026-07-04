@@ -47,6 +47,8 @@ from utils import (
     now_iso,
     clamp_score,
     MemoryImmutableError,
+    normalize_project_id,
+    validate_x_meta,
     split_content_by_semantic_boundaries,
     cross_process_file_lock,
     # Phase 7 retrieval
@@ -185,6 +187,8 @@ class BucketManager:
         created_tick: int = None,
         ref: str = None,
         embedding_text: str = None,
+        project_id: str = "",
+        x_meta: dict | None = None,
     ) -> str:
         """
         Create a new memory bucket, return bucket ID.
@@ -276,6 +280,12 @@ class BucketManager:
             metadata["pinned"] = True
         if protected:
             metadata["protected"] = True
+        norm_project_id = normalize_project_id(project_id)
+        if norm_project_id:
+            metadata["project_id"] = norm_project_id
+        validated_x_meta = validate_x_meta(x_meta)
+        if validated_x_meta:
+            metadata["x_meta"] = validated_x_meta
 
         # --- Assemble Markdown file (frontmatter + body) ---
         # --- 组装 Markdown 文件 ---
@@ -525,6 +535,18 @@ class BucketManager:
                         post.pop("correction_notes", None)
                     else:
                         post["correction_notes"] = str(notes_val).strip()[:4000]
+                if "project_id" in kwargs:
+                    norm_pid = normalize_project_id(kwargs["project_id"])
+                    if norm_pid:
+                        post["project_id"] = norm_pid
+                    elif "project_id" in post:
+                        del post["project_id"]
+                if "x_meta" in kwargs:
+                    validated = validate_x_meta(kwargs["x_meta"])
+                    if validated:
+                        post["x_meta"] = validated
+                    elif "x_meta" in post:
+                        del post["x_meta"]
 
                 # --- Auto-refresh activation time / 自动刷新激活时间 ---
                 post["last_active"] = now_iso()

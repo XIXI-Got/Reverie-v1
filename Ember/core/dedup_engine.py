@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from embedding_engine import EmbeddingEngine
+from utils import normalize_project_id
 
 if TYPE_CHECKING:
     from bucket_manager import BucketManager
@@ -304,14 +305,16 @@ class DedupEngine:
         return bool(da & db)
 
     def _build_exact_clusters(self, meta_map: dict[str, dict]) -> list[list[str]]:
-        groups: dict[str, list[str]] = defaultdict(list)
+        groups: dict[tuple[str, str], list[str]] = defaultdict(list)
         for bid, entry in meta_map.items():
             if self._is_protected(entry):
                 continue
             body = normalize_content(entry.get("content") or "")
             if len(body) < 4:
                 continue
-            groups[content_hash(body)].append(bid)
+            m = entry.get("metadata") or {}
+            pid = normalize_project_id(m.get("project_id", ""))
+            groups[(content_hash(body), pid)].append(bid)
         return [g for g in groups.values() if len(g) >= self.min_cluster_size]
 
     def _build_cosine_clusters(
@@ -340,6 +343,10 @@ class DedupEngine:
             for j in range(i + 1, len(ids)):
                 a, b = ids[i], ids[j]
                 if self.require_domain_overlap and not self._domains_overlap(meta_map[a], meta_map[b]):
+                    continue
+                ma = (meta_map[a].get("metadata") or {})
+                mb = (meta_map[b].get("metadata") or {})
+                if normalize_project_id(ma.get("project_id", "")) != normalize_project_id(mb.get("project_id", "")):
                     continue
                 sim = EmbeddingEngine._cosine_similarity(embeddings[a], embeddings[b])
                 if sim >= self.cosine_threshold:

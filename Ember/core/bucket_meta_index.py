@@ -61,7 +61,8 @@ class BucketMetaIndex:
                 created_tick INTEGER,
                 last_active_tick INTEGER,
                 ref TEXT,
-                schema_version TEXT
+                schema_version TEXT,
+                project_id TEXT NOT NULL DEFAULT ''
             )
             """
         )
@@ -82,8 +83,22 @@ class BucketMetaIndex:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_bucket_meta_last_active ON bucket_meta(last_active)"
         )
-        conn.commit()
+        self._migrate_schema(conn)
         conn.close()
+
+    def _migrate_schema(self, conn: sqlite3.Connection) -> None:
+        """Add columns introduced after initial schema (idempotent)."""
+        cols = {
+            row[1] for row in conn.execute("PRAGMA table_info(bucket_meta)").fetchall()
+        }
+        if "project_id" not in cols:
+            conn.execute(
+                "ALTER TABLE bucket_meta ADD COLUMN project_id TEXT NOT NULL DEFAULT ''"
+            )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bucket_meta_project_id ON bucket_meta(project_id)"
+        )
+        conn.commit()
 
     @staticmethod
     def _json_dump(value) -> str:
@@ -140,8 +155,9 @@ class BucketMetaIndex:
                 importance, valence, arousal, activation_count,
                 pinned, protected, resolved, digested, custom_scores_json,
                 parent_id, chunk_index, chunk_count, source, mode,
-                created_tick, last_active_tick, ref, schema_version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_tick, last_active_tick, ref, schema_version,
+                project_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(bucket_id) DO UPDATE SET
                 file_path=excluded.file_path,
                 file_mtime=excluded.file_mtime,
@@ -169,7 +185,8 @@ class BucketMetaIndex:
                 created_tick=excluded.created_tick,
                 last_active_tick=excluded.last_active_tick,
                 ref=excluded.ref,
-                schema_version=excluded.schema_version
+                schema_version=excluded.schema_version,
+                project_id=excluded.project_id
             """,
             (
                 str(bucket_id),
@@ -200,6 +217,7 @@ class BucketMetaIndex:
                 meta.get("last_active_tick"),
                 meta.get("ref"),
                 meta.get("schema_version"),
+                str(meta.get("project_id") or ""),
             ),
         )
         conn.execute(
@@ -319,9 +337,10 @@ class BucketMetaIndex:
             ("created_tick", "created_tick"),
             ("last_active_tick", "last_active_tick"),
             ("ref", "ref"),
+            ("project_id", "project_id"),
         ):
             val = row[col]
-            if val is not None:
+            if val is not None and val != "":
                 meta[optional_key] = val
 
         return {
@@ -354,8 +373,9 @@ class BucketMetaIndex:
                     importance, valence, arousal, activation_count,
                     pinned, protected, resolved, digested, custom_scores_json,
                     parent_id, chunk_index, chunk_count, source, mode,
-                    created_tick, last_active_tick, ref, schema_version
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_tick, last_active_tick, ref, schema_version,
+                    project_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(bucket_id),
@@ -386,6 +406,7 @@ class BucketMetaIndex:
                     meta.get("last_active_tick"),
                     meta.get("ref"),
                     meta.get("schema_version"),
+                    str(meta.get("project_id") or ""),
                 ),
             )
             count += 1

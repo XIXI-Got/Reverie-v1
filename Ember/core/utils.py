@@ -9,6 +9,7 @@
 # 被谁依赖：server.py, bucket_manager.py, dehydrator.py, decay_engine.py
 # ============================================================
 
+import json
 import os
 import re
 import sys
@@ -567,6 +568,51 @@ def now_iso() -> str:
     返回当前时间的 ISO 格式字符串。
     """
     return datetime.now().isoformat(timespec="seconds")
+
+
+X_META_MAX_BYTES = 8192
+
+
+def normalize_project_id(project_id: str | None) -> str:
+    """Normalize project_id: lowercase, trimmed. Empty string = unscoped (legacy)."""
+    if not project_id:
+        return ""
+    return str(project_id).strip().lower()
+
+
+def validate_x_meta(x_meta: dict | None) -> dict | None:
+    """Validate x_meta: JSON-serializable dict, total size ≤ 8KB."""
+    if x_meta is None:
+        return None
+    if not isinstance(x_meta, dict):
+        raise ValueError("x_meta must be a dict")
+    try:
+        encoded = json.dumps(x_meta, ensure_ascii=False)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"x_meta must be JSON-serializable: {e}") from e
+    if len(encoded.encode("utf-8")) > X_META_MAX_BYTES:
+        raise ValueError(f"x_meta exceeds maximum size of {X_META_MAX_BYTES} bytes")
+    return x_meta
+
+
+def parse_x_meta_input(value) -> dict | None:
+    """Accept x_meta as dict, JSON string, or None for API/MCP callers."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, dict):
+        return validate_x_meta(value)
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as e:
+            raise ValueError(f"x_meta invalid JSON: {e}") from e
+        if not isinstance(parsed, dict):
+            raise ValueError("x_meta must be a JSON object")
+        return validate_x_meta(parsed)
+    raise ValueError("x_meta must be a dict or JSON string")
 
 
 class MemoryImmutableError(Exception):

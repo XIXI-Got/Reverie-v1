@@ -3,6 +3,7 @@ from fastapi import APIRouter, Query, Body
 import asyncio
 
 from card_surfacing import _card_search_hit, CardSurfacing
+from routers.memories import _project_meta_fields
 from routers.deps import (
     config,
     logger,
@@ -72,6 +73,7 @@ async def breath(payload: dict = Body(...)):
                     "arousal": m.get("arousal"),
                     "last_active": m.get("last_active"),
                     "type": m.get("type"),
+                    **_project_meta_fields(m),
                 })
             return _ok({"mode": "surfacing", "hits": hits})
 
@@ -166,6 +168,8 @@ async def breath(payload: dict = Body(...)):
                     "match_mode": h.get("match_mode"),
                     "source": h.get("source"),
                     "topics": h.get("topics"),
+                    "project_id": h.get("project_id") or "",
+                    "x_meta": h.get("x_meta") if isinstance(h.get("x_meta"), dict) else {},
                 })
             return _ok({
                 "mode": "query",
@@ -210,6 +214,7 @@ async def breath(payload: dict = Body(...)):
                 "type": meta.get("type"),
                 "content_preview": preview,
                 "content": body,
+                **_project_meta_fields(meta),
             })
         return _ok({"mode": "search", "query": query, "hits": hits})
     except Exception as e:

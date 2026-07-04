@@ -571,12 +571,20 @@ async def hold(
     source_bucket: str = "",
     valence: float = -1,
     arousal: float = -1,
+    project_id: str = "",
+    x_meta_json: str = "",
 ) -> str:
-    """存储单条记忆,自动打标+合并。tags逗号分隔,importance 1-10。pinned=True创建永久钉选桶。feel=True存储你的第一人称感受(不参与普通浮现)。source_bucket=被消化的记忆桶ID(feel模式下,标记源记忆为已消化)。"""
+    """存储单条记忆,自动打标+合并。tags逗号分隔,importance 1-10。pinned=True创建永久钉选桶。feel=True存储你的第一人称感受(不参与普通浮现)。source_bucket=被消化的记忆桶ID(feel模式下,标记源记忆为已消化)。project_id=项目标识(小写规范化,用于隔离合并/去重;空=全局)。x_meta_json=JSON对象字符串,透传结构化字段(如why/session_id/outcome),不参与检索打分,最大8KB。"""
     await decay_engine.ensure_started()
     if not content or not content.strip():
         return "内容为空，无法存储。"
     await _append_and_maybe_trigger(content)
+    from utils import parse_x_meta_input
+
+    try:
+        x_meta = parse_x_meta_input(x_meta_json if x_meta_json else None)
+    except ValueError as e:
+        return f"参数错误: {e}"
     data = await memory_service.hold_data(
         content=content.strip(),
         tags=tags,
@@ -586,6 +594,8 @@ async def hold(
         source_bucket=source_bucket,
         valence=valence,
         arousal=arousal,
+        project_id=project_id,
+        x_meta=x_meta,
     )
     return format_hold_text(data)
 

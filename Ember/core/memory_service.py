@@ -21,6 +21,7 @@ from utils import (
     augment_query_with_context,
     count_tokens_approx,
     is_news_domain,
+    normalize_project_id,
     strip_wikilinks,
     within_max_idle_days,
 )
@@ -165,6 +166,8 @@ class MemoryService:
         arousal: float,
         name: str = "",
         bucket_type: str | None = None,
+        project_id: str = "",
+        x_meta: dict | None = None,
     ) -> tuple[str, bool]:
         """
         Merge into a similar bucket or create a new one.
@@ -174,14 +177,21 @@ class MemoryService:
         from dedup_engine import _extract_missing_keywords
         from name_writeback import write_back_name_if_needed
 
+        norm_pid = normalize_project_id(project_id)
+
         if self._merge_at_write_enabled():
             try:
                 existing = await self.bucket_mgr.search(
-                    content, limit=1, domain_filter=domain or None,
+                    content, limit=5, domain_filter=domain or None,
                 )
             except Exception as e:
                 logger.warning(f"Search for merge failed, creating new: {e}")
                 existing = []
+
+            existing = [
+                b for b in existing
+                if normalize_project_id((b.get("metadata") or {}).get("project_id", "")) == norm_pid
+            ]
 
             merge_threshold = self.config.get("merge_threshold", 75)
             if existing and existing[0].get("score", 0) > merge_threshold:
@@ -248,6 +258,8 @@ class MemoryService:
             "name": name or None,
             "mode": self.subjective_time.mode,
             "created_tick": self.subjective_time.current_tick_for_memory(),
+            "project_id": norm_pid,
+            "x_meta": x_meta,
         }
         if bucket_type:
             create_kwargs["bucket_type"] = bucket_type
@@ -917,6 +929,8 @@ class MemoryService:
         source_bucket: str = "",
         valence: float = -1,
         arousal: float = -1,
+        project_id: str = "",
+        x_meta: dict | None = None,
         for_chat: bool = False,
     ) -> dict:
         """Structured hold result for MCP formatters or chat (for_chat=True)."""
@@ -935,6 +949,7 @@ class MemoryService:
 
         importance = max(1, min(10, importance))
         extra_tags = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
+        norm_pid = normalize_project_id(project_id)
 
         if feel:
             feel_valence = valence if 0 <= valence <= 1 else (0.5 if for_chat else 0.5)
@@ -964,6 +979,8 @@ class MemoryService:
                 bucket_type="feel",
                 mode=self.subjective_time.mode,
                 created_tick=self.subjective_time.current_tick_for_memory(),
+                project_id=norm_pid,
+                x_meta=x_meta,
             )
             self.subjective_time.advance(1)
             bucket_obj = None
@@ -1034,6 +1051,8 @@ class MemoryService:
                 pinned=True,
                 mode=self.subjective_time.mode,
                 created_tick=self.subjective_time.current_tick_for_memory(),
+                project_id=norm_pid,
+                x_meta=x_meta,
             )
             self.subjective_time.advance(1)
             bucket_obj = None
@@ -1062,6 +1081,8 @@ class MemoryService:
             arousal=final_arousal,
             name=suggested_name,
             bucket_type="dynamic",
+            project_id=norm_pid,
+            x_meta=x_meta,
         )
         if for_chat:
             return {

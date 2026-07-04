@@ -5,7 +5,7 @@ from subjective_time import SubjectiveTimeEngine
 from name_writeback import write_back_name_if_needed
 from card_surfacing import search_cards_hybrid
 from dashboard_auth import verify_any_password
-from utils import MemoryImmutableError
+from utils import MemoryImmutableError, parse_x_meta_input, normalize_project_id
 from routers.deps import (
     config,
     logger,
@@ -22,6 +22,14 @@ from routers.deps import (
 )
 
 router = APIRouter()
+
+
+def _project_meta_fields(meta: dict) -> dict:
+    """Expose project_id and x_meta on API read responses."""
+    return {
+        "project_id": meta.get("project_id") or "",
+        "x_meta": meta.get("x_meta") if isinstance(meta.get("x_meta"), dict) else {},
+    }
 
 
 @router.post("/api/contextualize")
@@ -81,6 +89,7 @@ def _project_memory_list_item(b: dict, score: float) -> dict:
         "chunk_index": m.get("chunk_index"),
         "chunk_count": m.get("chunk_count"),
         "mode": m.get("mode", "companion"),
+        **_project_meta_fields(m),
     }
 
 
@@ -194,6 +203,7 @@ async def get_memory_detail(bucket_id: str):
             "chunk_count": m.get("chunk_count"),
             "mode": m.get("mode", "companion"),
             "relations": relations_out,
+            **_project_meta_fields(m),
         })
     except Exception as e:
         logger.exception("get_memory_detail failed")
@@ -268,7 +278,10 @@ async def set_memory_immutable(bucket_id: str, payload: dict = Body(...)):
 
 @router.post("/api/memories")
 async def create_memory(payload: dict = Body(...)):
-    """Create a new memory (equivalent to hold semantics, reuses dehydrator + BM.create)."""
+    """Create a new memory (equivalent to hold semantics, reuses dehydrator + BM.create).
+
+    Optional: project_id (normalized lowercase), x_meta (JSON object, max 8KB, pass-through only).
+    """
     try:
         content = (payload.get("content") or "").strip()
         if not content:
@@ -295,6 +308,12 @@ async def create_memory(payload: dict = Body(...)):
             fallback=subjective_time.mode,
         )
         created_tick = subjective_time.current_tick_for_memory()
+
+        try:
+            x_meta = parse_x_meta_input(payload.get("x_meta"))
+        except ValueError as e:
+            return _err(str(e), 400)
+        norm_project_id = normalize_project_id(payload.get("project_id"))
 
         # Fill missing emotion via dehydrator (zero cost if disabled in config)
         valence = provided_val
@@ -331,6 +350,8 @@ async def create_memory(payload: dict = Body(...)):
             mode=mode,
             created_tick=created_tick,
             embedding_text=embedding_text,
+            project_id=norm_project_id,
+            x_meta=x_meta,
         )
 
         subjective_time.advance(1)
@@ -358,6 +379,8 @@ async def create_memory(payload: dict = Body(...)):
                 pass
 
         return _ok({"bucket_id": bucket_id, "status": "created"})
+    except ValueError as e:
+        return _err(str(e), 400)
     except Exception as e:
         logger.exception("create_memory failed")
         return _err(f"create error: {e}", 500)

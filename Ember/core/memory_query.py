@@ -28,6 +28,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("ember.memory_query")
 
+
+def _project_meta_fields(meta: dict | None) -> dict:
+    m = meta or {}
+    return {
+        "project_id": m.get("project_id") or "",
+        "x_meta": m.get("x_meta") if isinstance(m.get("x_meta"), dict) else {},
+    }
+
 QUERY_CMD_RE = re.compile(r"^/query\s+(.+)$", re.I)
 NL_QUERY_RE = re.compile(r"^查一下\s*(.+)$")
 
@@ -184,6 +192,7 @@ async def active_memory_query(
             "match_mode": mode,
             "source": "chain",
             "topics": cc["topics"],
+            **_project_meta_fields(cc.get("metadata")),
         })
 
     # Phase 4: score buckets WITH df
@@ -213,6 +222,7 @@ async def active_memory_query(
             "match_mode": mode,
             "source": meta.get("type") or "bucket",
             "topics": meta.get("domain") or [],
+            **_project_meta_fields(meta),
         })
 
     # ── Vector pass: first-class citizen, not supplement ────────────
@@ -329,6 +339,7 @@ async def _vector_search(
                 "match_mode": "semantic",
                 "source": "chain",
                 "topics": node.get("topics") or [],
+                **_project_meta_fields({}),
             })
 
     # Buckets (non-chain)
@@ -370,6 +381,7 @@ async def _vector_search(
             "match_mode": "semantic",
             "source": meta.get("type") or "bucket",
             "topics": meta.get("domain") or [],
+            **_project_meta_fields(meta),
         })
 
     out.sort(key=lambda h: -float(h.get("score", 0)))
