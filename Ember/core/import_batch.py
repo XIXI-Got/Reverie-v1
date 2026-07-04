@@ -1,10 +1,10 @@
 # ============================================================
 # Module: Batch Importer (import_batch.py)
 # Plugin-based directory importer for third-party data exports.
-# Detects format → maps to Ember's three-layer model.
+# Detects format ?? maps to Ember's three-layer model.
 #
 # Supported formats:
-#   claude_export  — {conversations.json, memories.json, users.json}
+#   claude_export  ?? {conversations.json, memories.json, users.json}
 #
 # Extensible: add a new _DETECTORS entry for future platforms.
 # ============================================================
@@ -19,26 +19,26 @@ from typing import Any, Callable
 logger = logging.getLogger("ember.import_batch")
 
 
-# ── Format profile: what a detected export provides ──────────
+# ???? Format profile: what a detected export provides ????????????????????
 
 @dataclass
 class FormatProfile:
     format_name: str
-    source_label: str                       # e.g. "Claude 数据导出"
-    user_data: list[dict]                   # → ImpressionMemory
-    profile_text: str                       # → SummaryCard (single large context profile)
-    conversations: list[dict]               # → Chain → TopicSlicer → Card
+    source_label: str                       # e.g. "Claude ???????"
+    user_data: list[dict]                   # ?? ImpressionMemory
+    profile_text: str                       # ?? SummaryCard (single large context profile)
+    conversations: list[dict]               # ?? Chain ?? TopicSlicer ?? Card
     convo_message_key: str = "chat_messages"
     convo_sender_field: str = "sender"
     convo_text_field: str = "text"
     convo_title_field: str = "name"
     convo_summary_field: str = "summary"
     sender_map: dict[str, str] = field(default_factory=lambda: {
-        "human": "用户", "assistant": "助手",
+        "human": "???", "assistant": "????",
     })
 
 
-# ── Format detectors (pluggable) ─────────────────────────────
+# ???? Format detectors (pluggable) ??????????????????????????????????????????????????????????
 
 def _detect_claude_export(dir_path: str) -> FormatProfile | None:
     conv_path = os.path.join(dir_path, "conversations.json")
@@ -48,9 +48,9 @@ def _detect_claude_export(dir_path: str) -> FormatProfile | None:
         return None
 
     try:
-        with open(conv_path, "r", encoding="utf-8") as f:
+        with open(conv_path, "r", encoding="utf-8-sig") as f:
             convos = json.load(f)
-        with open(mem_path, "r", encoding="utf-8") as f:
+        with open(mem_path, "r", encoding="utf-8-sig") as f:
             memories = json.load(f)
     except (json.JSONDecodeError, Exception):
         return None
@@ -65,14 +65,14 @@ def _detect_claude_export(dir_path: str) -> FormatProfile | None:
     users = []
     if os.path.exists(user_path):
         try:
-            with open(user_path, "r", encoding="utf-8") as f:
+            with open(user_path, "r", encoding="utf-8-sig") as f:
                 users = json.load(f)
         except Exception:
             pass
 
     return FormatProfile(
         format_name="claude_export",
-        source_label="Claude 数据导出",
+        source_label="Claude ???????",
         user_data=users,
         profile_text=profile_text,
         conversations=convos,
@@ -93,7 +93,7 @@ def detect_format(dir_path: str) -> FormatProfile | None:
     return None
 
 
-# ── Layer mappers: Claude format → Ember data model ──────────
+# ???? Layer mappers: Claude format ?? Ember data model ????????????????????
 
 def map_user_to_impression(user: dict) -> dict:
     return {
@@ -105,22 +105,22 @@ def map_user_to_impression(user: dict) -> dict:
 def map_profile_text_to_card(text: str) -> dict:
     """Map the large context profile blob to a single SummaryCard-like dict."""
     first_line = text.split("\n", 1)[0] if text else ""
-    title = first_line.strip("* ").strip()[:80] or "个人档案"
+    title = first_line.strip("* ").strip()[:80] or "???????"
     return {
         "id": "profile_" + uuid.uuid4().hex[:8],
         "title": title,
         "summary": text[:3000],
         "content": text,
         "category": "personal",
-        "keywords": ["个人档案", "背景", "context"],
+        "keywords": ["???????", "????", "context"],
         "importance": 0.9,
     }
 
 
 def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, str]:
-    """Claude chat_messages → [sender] text blocks. Returns (title, body)."""
+    """Claude chat_messages ?? [sender] text blocks. Returns (title, body)."""
     msgs = conv.get(profile.convo_message_key, [])
-    title = str(conv.get(profile.convo_title_field, "") or "").strip()[:80] or "未命名对话"
+    title = str(conv.get(profile.convo_title_field, "") or "").strip()[:80] or "δ???????"
     sender_map = profile.sender_map
 
     lines = []
@@ -135,10 +135,10 @@ def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, s
     return title, "\n\n---\n\n".join(lines)
 
 
-# ── Batch importer ───────────────────────────────────────────
+# ???? Batch importer ??????????????????????????????????????????????????????????????????????????????????????
 
 class BatchImporter:
-    """Orchestrate full directory import: detect → map → store."""
+    """Orchestrate full directory import: detect ?? map ?? store."""
 
     def __init__(self, config: dict, api_base: str = ""):
         self.config = config
@@ -153,15 +153,15 @@ class BatchImporter:
         self.results = {"format": profile.format_name, "source": profile.source_label}
         logger.info("Batch import: detected %s from %s", profile.format_name, dir_path)
 
-        # Layer 1: User profile → ImpressionMemory
+        # Layer 1: User profile ?? ImpressionMemory
         import_result = await self._import_profile(profile)
         self.results["profile"] = import_result
 
-        # Layer 2: Context profile → SummaryCard
+        # Layer 2: Context profile ?? SummaryCard
         card_result = await self._import_context_card(profile)
         self.results["context_card"] = card_result
 
-        # Layer 3: Conversations → Chain → TopicSlicer → Cards
+        # Layer 3: Conversations ?? Chain ?? TopicSlicer ?? Cards
         convo_results = await self._import_conversations(profile, apply_slice=apply_slice)
         self.results["conversations"] = convo_results
 
@@ -238,7 +238,7 @@ class BatchImporter:
         payload = json.dumps({
             "text": body,
             "title": title[:80],
-            "memory_group_label": "记忆导入",
+            "memory_group_label": "??????",
             "apply_slice": apply_slice,
         }, ensure_ascii=False).encode("utf-8")
 
@@ -253,7 +253,7 @@ class BatchImporter:
             r = json.loads(resp.read())
             mgid = r.get("data", {}).get("memory_group_id", "?")
             status = r.get("data", {}).get("slice_status", "?")
-            logger.info("Batch import [%d]: %s → group=%s slice=%s", idx, title[:30], mgid, status)
+            logger.info("Batch import [%d]: %s ?? group=%s slice=%s", idx, title[:30], mgid, status)
             results.append({"index": idx, "title": title[:40], "status": "ok", "group_id": mgid})
             return 1, 0
         except Exception as e:
@@ -266,7 +266,7 @@ class BatchImporter:
             from import_conversation import ImportConversationPipeline
             pipeline = ImportConversationPipeline(self.config)
             r = await pipeline.import_text(body, title=title, apply_slice=apply_slice)
-            logger.info("Batch import [%d]: %s → %s", idx, title[:30], r.get("memory_group_id", "?"))
+            logger.info("Batch import [%d]: %s ?? %s", idx, title[:30], r.get("memory_group_id", "?"))
             results.append({"index": idx, "title": title[:40], "status": "ok"})
             return True
         except Exception as e:
@@ -275,7 +275,7 @@ class BatchImporter:
             return False
 
 
-# ── Standalone runner（命令行直接调用）───────────────────────
+# ???? Standalone runner?????????????????????????????????????????????????????????????
 
 async def _run_import(dir_path: str) -> None:
     from utils import load_config
