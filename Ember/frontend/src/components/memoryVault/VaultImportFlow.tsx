@@ -25,7 +25,7 @@ export function VaultImportFlow({
         <ImportMemoryPanel
           batchGroupId={batchGroupId}
           onClose={onClose}
-          onImported={res => onImported(res.memory_group_id)}
+          onImported={res => { if (res) onImported(res.memory_group_id) }}
           onRefresh={() => onImported('')}
           onViewGroup={gid => {
             onClose()
