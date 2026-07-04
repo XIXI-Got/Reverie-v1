@@ -4,16 +4,16 @@ setlocal enabledelayedexpansion
 title Ripple Memory System
 
 echo.
-echo  ¨X¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨[
-echo  ¨U        Ripple Memory System v3          ¨U
-echo  ¨U        Starting up...                    ¨U
-echo  ¨^¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨T¨a
+echo  ï¿½Xï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½[
+echo  ï¿½U        Ripple Memory System v3          ï¿½U
+echo  ï¿½U        Starting up...                    ï¿½U
+echo  ï¿½^ï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½Tï¿½a
 echo.
 
-:: ©¤©¤ Go to Ripple directory ©¤©¤
+:: ï¿½ï¿½ï¿½ï¿½ Go to Ripple directory ï¿½ï¿½ï¿½ï¿½
 cd /d "%~dp0"
 
-:: ©¤©¤ Check Python ©¤©¤
+:: ï¿½ï¿½ï¿½ï¿½ Check Python ï¿½ï¿½ï¿½ï¿½
 python --version >nul 2>&1
 if %errorlevel% neq 0 (
     echo [ERROR] Python not found. Install Python 3.12+ and try again.
@@ -21,7 +21,7 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-:: ©¤©¤ Copy .env from parent if missing ©¤©¤
+:: ï¿½ï¿½ï¿½ï¿½ Copy .env from parent if missing ï¿½ï¿½ï¿½ï¿½
 if not exist ".env" (
     if exist "..\.env" (
         echo [INFO] Copying .env from parent project...
@@ -29,9 +29,9 @@ if not exist ".env" (
     )
 )
 
-:: ©¤©¤ Frontend check ©¤©¤
+:: ï¿½ï¿½ï¿½ï¿½ Frontend check ï¿½ï¿½ï¿½ï¿½
 if not exist "frontend\dist\index.html" (
-    echo [WARN] frontend/dist not found ¡ª building frontend...
+    echo [WARN] frontend/dist not found ï¿½ï¿½ building frontend...
     cd frontend
     if exist "package.json" (
         call npm install --silent
@@ -39,7 +39,7 @@ if not exist "frontend\dist\index.html" (
     )
     cd ..
     if not exist "frontend\dist\index.html" (
-        echo [WARN] Frontend build failed ¡ª API only mode.
+        echo [WARN] Frontend build failed ï¿½ï¿½ API only mode.
     ) else (
         echo [ OK ] Frontend built.
     )
@@ -47,7 +47,14 @@ if not exist "frontend\dist\index.html" (
     echo [ OK ] Frontend found.
 )
 
-:: ©¤©¤ Start API ©¤©¤
+:: ï¿½ï¿½ï¿½ï¿½ Free port 1314 if an old API process is still running ï¿½ï¿½ï¿½ï¿½
+for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":1314.*LISTENING"') do (
+    echo [WARN] Port 1314 in use by PID %%a ï¿½ stopping old process...
+    taskkill /PID %%a /F >nul 2>&1
+)
+timeout /t 1 /nobreak >nul
+
+:: ï¿½ï¿½ï¿½ï¿½ Start API ï¿½ï¿½ï¿½ï¿½
 echo [INFO] Starting Ember API on http://localhost:1314 ...
 echo [INFO] Press Ctrl+C to stop.
 echo.

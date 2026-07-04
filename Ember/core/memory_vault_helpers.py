@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from card_store import CardStore
@@ -24,6 +25,75 @@ def _opening_snippet(chain: dict, *, max_len: int = 120) -> str:
     if len(text) > max_len:
         return text[: max_len - 1] + "…"
     return text
+
+
+_ROLE_LINE_RE = re.compile(r"^\[(?:用户|助手|user|assistant)\]\s*", re.I)
+
+
+def _strip_role_markers(text: str) -> str:
+    parts: list[str] = []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        parts.append(_ROLE_LINE_RE.sub("", line).strip())
+    return " ".join(p for p in parts if p)
+
+
+def _first_user_snippet(chain: dict, *, max_len: int = 72) -> str:
+    """First user utterance without [用户]/[助手] role tags."""
+    for node in chain.get("nodes") or []:
+        content = str(node.get("content") or "").strip()
+        if not content:
+            continue
+        for block in re.split(r"\n\n+", content):
+            block = block.strip()
+            if not block:
+                continue
+            if block.startswith("[用户]") or block.lower().startswith("[user]"):
+                text = _strip_role_markers(block)
+                if text:
+                    if len(text) > max_len:
+                        return text[: max_len - 1].rstrip() + "…"
+                    return text
+        fallback = _strip_role_markers(content.replace("\n", " "))
+        if fallback:
+            if len(fallback) > max_len:
+                return fallback[: max_len - 1].rstrip() + "…"
+            return fallback
+    return ""
+
+
+def _group_preview_text(
+    chains: list[dict],
+    card_store: CardStore,
+    *,
+    max_len: int = 72,
+) -> str:
+    """Prefer card title, else first clean user line from newest chain."""
+    for chain in chains:
+        cid = str(chain.get("id") or "")
+        cards = _cards_for_chain(card_store, cid)
+        for card in cards:
+            title = str(card.get("title") or "").strip()
+            if title:
+                if len(title) > max_len:
+                    return title[: max_len - 1].rstrip() + "…"
+                return title
+    for chain in chains:
+        snippet = _first_user_snippet(chain, max_len=max_len)
+        if snippet:
+            return snippet
+    title = str((chains[0].get("title") or "")).strip() if chains else ""
+    if title and title not in ("新对话", "会话链"):
+        if len(title) > max_len:
+            return title[: max_len - 1].rstrip() + "…"
+        return title
+    return ""
+
+
+def _group_turn_count(chains: list[dict]) -> int:
+    return sum(len(c.get("nodes") or []) for c in chains)
 
 
 def _tail_turn_nodes(chain: dict) -> list[dict]:
@@ -160,16 +230,14 @@ def enrich_group_list_item(
     chains = _ordered_group_chains(group, chain_store, filter_gid=gid)
     preview = ""
     memory_count = 0
+    card_count = 0
     if chains:
-        preview = _opening_snippet(chains[0])
+        preview = _group_preview_text(chains, card_store)
         for chain in chains:
             cid = str(chain.get("id") or "")
             cards = _cards_for_chain(card_store, cid)
+            card_count += len(cards)
             memory_count += _chain_memory_count(chain, cards)
-            # Prefer first card title as group preview over raw dialogue text
-            if not preview or preview == _opening_snippet(chains[0]):
-                if cards and cards[0].get("title"):
-                    preview = cards[0].get("title") or preview
 
     item: dict[str, Any] = {
         "id": group.get("id"),
@@ -177,6 +245,8 @@ def enrich_group_list_item(
         "source_kind": group.get("source_kind"),
         "source_ref": group.get("source_ref"),
         "chain_count": group.get("chain_count") or len(chains),
+        "turn_count": _group_turn_count(chains),
+        "card_count": card_count,
         "preview": preview,
         "memory_count": memory_count,
         "created": group.get("created"),

@@ -237,6 +237,7 @@ export const zh = {
     loadingGroups: '加载记忆组…',
     loadGroupsFailed: '加载记忆组失败',
     chainCount: '{n} 条记忆链',
+    groupStats: '{chains} 条对话 · {turns} 轮 · {cards} 张记忆卡',
     unavailable: '不可用',
     dimensionScores: '维度评分',
   },

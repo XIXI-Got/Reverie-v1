@@ -4,13 +4,26 @@ import logging, re, uuid
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
 from card_store import CardStore, LabelIndexStore, VALID_CATEGORIES
-from chain_store import ChainStore
+from chain_store import ChainStore, chain_memory_group_id
 from memory_match import extract_keywords
+from memory_group_store import group_is_immutable
 
 if TYPE_CHECKING:
     from ember_embedding import EmberEmbeddingStore
 
 logger = logging.getLogger("ember.live_bridge")
+
+# Accumulator state must survive per-request LiveCardBridge instances (one bridge
+# is constructed after each chat turn in ChatEngine.stream_reply).
+_SLICE_STATE: dict[str, dict] = {}
+
+_CATEGORY_MAP = {
+    "personal": "个人记忆",
+    "technical": "技术知识",
+    "opinion": "观点讨论",
+    "project": "技术知识",
+    "uncategorized": "未分类",
+}
 
 TOPIC_SEEDS = {
     "personal": ["感觉", "喜欢", "记得", "之前", "朋友", "家人",
@@ -52,15 +65,14 @@ class LiveCardBridge:
         self.max_chars = int(surf.get("live_slice_max_chars", 3000))
         self.keep_recent = int(surf.get("live_slice_keep_recent", 2))
         self.enabled = bool(surf.get("live_slice_enabled", True))
-        self._state = {}
 
     def _get_state(self, conv_id):
-        if conv_id not in self._state:
-            self._state[conv_id] = {
+        if conv_id not in _SLICE_STATE:
+            _SLICE_STATE[conv_id] = {
                 "acc_kw": set(), "acc_chars": 0,
                 "start_idx": None, "last_card": None,
             }
-        return self._state[conv_id]
+        return _SLICE_STATE[conv_id]
 
     async def check_and_slice(
         self, conv_id, chain_id, turn_text, turn_index,
@@ -86,6 +98,13 @@ class LiveCardBridge:
         chain = chain_store.get(chain_id)
         if not chain:
             return None
+        mg_id_resolved = memory_group_id or chain_memory_group_id(chain)
+        if mg_id_resolved and group_is_immutable(mg_id_resolved):
+            logger.info(
+                "live_slice skipped conv=%s chain=%s group=%s locked",
+                conv_id[:12], chain_id[:12], mg_id_resolved,
+            )
+            return None
         all_nodes = list(chain.get("nodes") or [])
         si = st["start_idx"]
         se = max(si, turn_index - self.keep_recent)
@@ -98,7 +117,7 @@ class LiveCardBridge:
 
         body = chain_store.format_nodes_list(chain_id, nodes, max_chars=2000)
         title = self._title(nodes)
-        category = _classify_category(acc)
+        category = _CATEGORY_MAP.get(_classify_category(acc), "未分类")
         cid = "card_" + uuid.uuid4().hex[:12]
         sg = "live:" + conv_id
         prev = st["last_card"]
@@ -109,7 +128,7 @@ class LiveCardBridge:
             "segment_index": len(card_store.cards_in_group(sg)) + 1,
             "segment_total": 0, "node_start": si, "node_end": se,
             "chain_id": chain_id, "topic_labels": list(acc)[:8],
-            "memory_group_id": memory_group_id,
+            "memory_group_id": mg_id_resolved,
             "prev_card_id": prev, "next_card_id": None,
         }
         saved = card_store.save(card)

@@ -13,9 +13,21 @@ function timeAgo(iso: string | null | undefined, justNowLabel: string): string {
 }
 
 function groupPreview(group: MemoryGroupSummary): string {
-  const raw = (group.preview || group.source_ref || '').trim()
-  if (!raw) return '—'
-  return raw.length > 140 ? `${raw.slice(0, 139)}…` : raw
+  const raw = (group.preview || '').trim()
+  if (!raw) return ''
+  return raw.length > 120 ? `${raw.slice(0, 119)}…` : raw
+}
+
+function groupStatsLine(
+  group: MemoryGroupSummary,
+  t: (key: string, vars?: Record<string, string | number>) => string,
+): string {
+  return t('memories.groupStats', {
+    chains: group.chain_count ?? 0,
+    turns: group.turn_count ?? 0,
+    cards: group.card_count ?? 0,
+    memories: group.memory_count ?? 0,
+  })
 }
 
 function MemoryGroupBar({
@@ -34,7 +46,6 @@ function MemoryGroupBar({
   onOpen: () => void
 }) {
   const { t } = useT()
-  const count = group.memory_count ?? group.chain_count ?? 0
   const hasContinuation = (group.chain_count ?? 0) > 0
 
   return (
@@ -53,11 +64,12 @@ function MemoryGroupBar({
       >
         <div className="memory-group-bar-text">
           <span className="memory-group-bar-title">{group.label}</span>
-          <span className="memory-group-bar-sep">：</span>
-          <span className="memory-group-bar-preview">{groupPreview(group)}</span>
+          <span className="memory-group-bar-stats">{groupStatsLine(group, t)}</span>
+          {groupPreview(group) && (
+            <span className="memory-group-bar-preview">{groupPreview(group)}</span>
+          )}
         </div>
         <div className="memory-group-bar-meta">
-          <span className="memory-group-bar-count">{t('common.memoriesCount', { n: count })}</span>
           <span className="memory-group-bar-time">{timeAgo(group.updated, t('memories.justNow'))}</span>
         </div>
       </div>

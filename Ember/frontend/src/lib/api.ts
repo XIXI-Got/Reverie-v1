@@ -1179,6 +1179,8 @@ export interface MemoryGroupSummary {
   source_kind?: string
   source_ref?: string
   chain_count?: number
+  turn_count?: number
+  card_count?: number
   preview?: string
   memory_count?: number
   created?: string
