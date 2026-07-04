@@ -775,6 +775,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  batchImport: (payload: { dir_path: string; apply_slice?: boolean }) =>
+    apiFetch<any>('/api/import/batch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   updateGroupStyleProfile: (groupId: string, toneAnchor: string) =>
     apiFetch<{ memory_group?: MemoryGroupSummary; style_profile?: StyleProfile | null }>(
       `/api/memory-groups/${encodeURIComponent(groupId)}/style-profile`,

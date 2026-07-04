@@ -430,6 +430,12 @@ export const en: Messages = {
     autoSlice: 'Auto-slice after import (apply_slice)',
     importing: 'Importing…',
     startImport: 'Start import',
+    batchTitle: 'Batch Import Folder',
+    batchHint: 'Paste a data export folder path, auto-detect format and import all conversations',
+    folderPath: 'Folder path',
+    folderPathPlaceholder: 'D:/AI/records/data-xxx-batch-0000',
+    batchStart: 'Batch import',
+    batchImporting: 'Importing…',
   },
   error: {
     renderFailed: 'Render error',

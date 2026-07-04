@@ -40,6 +40,10 @@ export function ImportMemoryPanel({
   const [toneAnchorEdit, setToneAnchorEdit] = useState('')
   const [savingStyle, setSavingStyle] = useState(false)
   const [styleSaveMsg, setStyleSaveMsg] = useState('')
+  const [batchDir, setBatchDir] = useState('')
+  const [batchImporting, setBatchImporting] = useState(false)
+  const [batchApplySlice, setBatchApplySlice] = useState(true)
+  const [batchMsg, setBatchMsg] = useState('')
   const [pollChainId, setPollChainId] = useState<string | null>(null)
   const [pollGroupId, setPollGroupId] = useState<string | null>(null)
 
@@ -111,6 +115,24 @@ export function ImportMemoryPanel({
       setError(e instanceof Error ? e.message : t('import.importFailed'))
     } finally {
       setImporting(false)
+    }
+  }
+
+  async function handleBatchImport() {
+    const dir = batchDir.trim()
+    if (!dir || batchImporting) return
+    setBatchImporting(true)
+    setBatchMsg('')
+    try {
+      const result = await api.batchImport({ dir_path: dir, apply_slice: batchApplySlice })
+      const total = result.conversations?.total ?? 0
+      const ok = result.conversations?.ok ?? 0
+      const fail = result.conversations?.failed ?? 0
+      setBatchMsg(`完成：${ok}/${total} 成功${fail ? `，${fail} 失败` : ''}`)
+    } catch (e: unknown) {
+      setBatchMsg(e instanceof Error ? e.message : t('common.loadFailed'))
+    } finally {
+      setBatchImporting(false)
     }
   }
 
@@ -262,6 +284,37 @@ export function ImportMemoryPanel({
         <input type="checkbox" checked={applySlice} onChange={e => setApplySlice(e.target.checked)} />
         {t('import.autoSlice')}
       </label>
+      {/* ── Batch directory import ── */}
+      <div className="import-batch-section">
+        <hr className="import-batch-divider" />
+        <h3 className="import-memory-hint" style={{ fontWeight: 600, marginBottom: '0.5rem' }}>{t('import.batchTitle')}</h3>
+        <p className="import-memory-hint" style={{ fontSize: '0.85rem' }}>{t('import.batchHint')}</p>
+        <div className="import-field-row" style={{ marginTop: '0.75rem' }}>
+          <label className="import-field" style={{ flex: 1 }}>
+            <span>{t('import.folderPath')}</span>
+            <input
+              className="import-input"
+              placeholder={t('import.folderPathPlaceholder')}
+              value={batchDir}
+              onChange={e => setBatchDir(e.target.value)}
+            />
+          </label>
+        </div>
+        <label className="import-checkbox">
+          <input type="checkbox" checked={batchApplySlice} onChange={e => setBatchApplySlice(e.target.checked)} />
+          {t('import.autoSlice')}
+        </label>
+        {batchMsg && <div className="chat-hint" style={{ marginTop: '0.5rem' }}>{batchMsg}</div>}
+        <button
+          type="button"
+          className="detail-action-btn memory-card-start-chat"
+          disabled={!batchDir.trim() || batchImporting}
+          style={{ marginTop: '0.75rem' }}
+          onClick={handleBatchImport}
+        >
+          {batchImporting ? t('import.batchImporting') : t('import.batchStart')}
+        </button>
+      </div>
       {error && <div className="chat-error">{error}</div>}
       <div className="detail-actions">
         <button

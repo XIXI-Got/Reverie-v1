@@ -428,6 +428,12 @@ export const zh = {
     autoSlice: '导入后自动切片（apply_slice）',
     importing: '导入中…',
     startImport: '开始导入',
+    batchTitle: '批量导入文件夹',
+    batchHint: '粘贴数据导出文件夹路径，自动识别格式并导入全部对话',
+    folderPath: '文件夹路径',
+    folderPathPlaceholder: 'D:/AI/记录/data-xxx-batch-0000',
+    batchStart: '批量导入',
+    batchImporting: '导入中…',
   },
   error: {
     renderFailed: '渲染出错啦',
