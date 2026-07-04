@@ -9,7 +9,7 @@ import logging
 import threading
 from typing import TYPE_CHECKING
 
-from integrity import record_bucket_id, record_card, record_write
+from integrity import record_bucket_id, record_card, record_chain, record_group, record_write
 from snapshot import commit_async
 
 if TYPE_CHECKING:
@@ -72,6 +72,41 @@ def after_card_delete(card_id: str) -> None:
         _schedule_commit(f"card delete: {card_id}")
     except Exception as e:
         logger.warning("Snapshot hook after card delete failed: %s", e)
+
+
+def after_chain_save(chain: dict) -> None:
+    cid = str(chain.get("id") or "").strip()
+    try:
+        record_chain(chain)
+    except Exception as e:
+        logger.warning("Integrity hook after chain save failed: %s", e)
+    try:
+        _schedule_commit(f"chain save: {cid}")
+    except Exception as e:
+        logger.warning("Snapshot hook after chain save failed: %s", e)
+
+
+def after_chain_delete(chain_id: str) -> None:
+    try:
+        record_write("chain", chain_id, None)
+    except Exception as e:
+        logger.warning("Integrity hook after chain delete failed: %s", e)
+    try:
+        _schedule_commit(f"chain delete: {chain_id}")
+    except Exception as e:
+        logger.warning("Snapshot hook after chain delete failed: %s", e)
+
+
+def after_group_save(group: dict) -> None:
+    gid = str(group.get("id") or "").strip()
+    try:
+        record_group(group)
+    except Exception as e:
+        logger.warning("Integrity hook after group save failed: %s", e)
+    try:
+        _schedule_commit(f"group save: {gid}")
+    except Exception as e:
+        logger.warning("Snapshot hook after group save failed: %s", e)
 
 
 async def after_batch_mutation(reason: str) -> None:

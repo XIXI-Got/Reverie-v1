@@ -69,12 +69,22 @@ class ChainStore:
         path = self._path(cid)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(chain, f, ensure_ascii=False, indent=2)
+        try:
+            from audit_hooks import after_chain_save
+            after_chain_save(dict(chain))
+        except Exception:
+            pass
         return cid
 
     def delete(self, chain_id: str) -> bool:
         path = self._path(chain_id)
         if os.path.isfile(path):
             os.remove(path)
+            try:
+                from audit_hooks import after_chain_delete
+                after_chain_delete(chain_id)
+            except Exception:
+                pass
             return True
         return False
 

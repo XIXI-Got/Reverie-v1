@@ -142,6 +142,11 @@ class MemoryGroupStore:
         group["chain_count"] = len(group["chain_ids"])
         with open(self._path(gid), "w", encoding="utf-8") as f:
             json.dump(group, f, ensure_ascii=False, indent=2)
+        try:
+            from audit_hooks import after_group_save
+            after_group_save(dict(group))
+        except Exception:
+            pass
         return gid
 
     def register_chain(self, group_id: str, chain_id: str) -> dict | None:

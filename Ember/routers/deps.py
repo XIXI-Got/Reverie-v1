@@ -14,6 +14,7 @@ from dehydrator import Dehydrator
 from decay_engine import DecayEngine
 from decay_manager import DecayManager
 from card_store import CardStore
+from memory_group_store import MemoryGroupStore
 from dedup_engine import DedupEngine
 from embedding_engine import EmbeddingEngine
 from memory_service import MemoryService
@@ -181,8 +182,14 @@ decay_engine = DecayEngine(
     config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
 )
 card_store = CardStore(config)
+memory_group_store = MemoryGroupStore(config)
 init_integrity(config)
-bind_integrity_stores(bucket_mgr, card_store)
+bind_integrity_stores(
+    bucket_mgr,
+    card_store,
+    card_store.chains,
+    memory_group_store,
+)
 
 # --- v3 Cognitive pipeline engines ---
 ember_embedding = EmberEmbeddingStore(config)
