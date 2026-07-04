@@ -8,6 +8,7 @@ type Props = {
   batchGroupId?: string | null
   onImported?: (result: ImportConversationResult) => void
   onViewGroup?: (groupId: string) => void
+  onRefresh?: () => void
 }
 
 function sliceStatusLabel(status: string | undefined, t: (key: string) => string): string {
@@ -26,6 +27,7 @@ export function ImportMemoryPanel({
   batchGroupId,
   onImported,
   onViewGroup,
+  onRefresh,
 }: Props) {
   const { t } = useT()
   const [text, setText] = useState('')
@@ -133,7 +135,9 @@ export function ImportMemoryPanel({
         }
         formData.append('apply_slice', String(batchApplySlice))
         await api.batchUpload(formData)
+        onRefresh?.()
         setBatchMsg(`完成：上传并导入了 ${batchFiles.length} 个文件`)
+        onImported?.(null as any)  // trigger parent refresh
       } else {
         // Fallback: use directory path (for local API access)
         const result = await api.batchImport({ dir_path: batchDir, apply_slice: batchApplySlice })

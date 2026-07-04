@@ -26,6 +26,7 @@ export function VaultImportFlow({
           batchGroupId={batchGroupId}
           onClose={onClose}
           onImported={res => onImported(res.memory_group_id)}
+          onRefresh={() => onImported('')}
           onViewGroup={gid => {
             onClose()
             const g = groups.find(x => x.id === gid)
