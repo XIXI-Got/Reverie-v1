@@ -58,7 +58,7 @@ async def list_memory_groups():
         from card_store import CardStore
         from chain_store import ChainStore
         from memory_group_store import MemoryGroupStore, ensure_default_live_group
-        from memory_vault_helpers import enrich_group_list_item
+        from memory_vault_helpers import enrich_group_list_item, index_cards_by_chain
 
         group_store = MemoryGroupStore(config)
         ensure_default_live_group(group_store)
@@ -67,9 +67,11 @@ async def list_memory_groups():
         groups = group_store.list_all()
 
         def _build_items() -> list[dict]:
+            all_cards = card_store.list_all()
+            cards_by_chain = index_cards_by_chain(all_cards)
             out = []
             for group in groups:
-                out.append(enrich_group_list_item(group, chain_store, card_store))
+                out.append(enrich_group_list_item(group, chain_store, cards_by_chain))
             return out
 
         items = await asyncio.to_thread(_build_items)

@@ -91,6 +91,9 @@ async def delete_conversation(conversation_id: str):
         ok = await conversation_store.delete(conversation_id)
         if not ok:
             return _err("conversation not found", 404)
+        from live_card_bridge import clear_state
+
+        clear_state(conversation_id)
         return _ok({"status": "deleted", "id": conversation_id})
     except Exception as e:
         logger.exception("delete_conversation failed")

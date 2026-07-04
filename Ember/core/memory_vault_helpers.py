@@ -64,16 +64,40 @@ def _first_user_snippet(chain: dict, *, max_len: int = 72) -> str:
     return ""
 
 
+def _sort_cards(cards: list[dict]) -> list[dict]:
+    cards.sort(
+        key=lambda c: (
+            int(c.get("timeline_order") or 0),
+            int(c.get("segment_index") or 0),
+            int(c.get("node_start") or 0),
+            str(c.get("title") or ""),
+        )
+    )
+    return cards
+
+
+def index_cards_by_chain(all_cards: list[dict]) -> dict[str, list[dict]]:
+    """Build chain_id → cards lookup for O(1) per-chain access."""
+    by_chain: dict[str, list[dict]] = {}
+    for card in all_cards:
+        cid = str(card.get("chain_id") or "").strip()
+        if cid:
+            by_chain.setdefault(cid, []).append(card)
+    for cards in by_chain.values():
+        _sort_cards(cards)
+    return by_chain
+
+
 def _group_preview_text(
     chains: list[dict],
-    card_store: CardStore,
+    cards_by_chain: dict[str, list[dict]],
     *,
     max_len: int = 72,
 ) -> str:
     """Prefer card title, else first clean user line from newest chain."""
     for chain in chains:
         cid = str(chain.get("id") or "")
-        cards = _cards_for_chain(card_store, cid)
+        cards = cards_by_chain.get(cid, [])
         for card in cards:
             title = str(card.get("title") or "").strip()
             if title:
@@ -132,20 +156,19 @@ def _format_turns(turns: list[dict]) -> list[dict[str, Any]]:
     return out
 
 
-def _cards_for_chain(card_store: CardStore, chain_id: str) -> list[dict]:
+def _cards_for_chain(
+    card_store: CardStore,
+    chain_id: str,
+    *,
+    cards_by_chain: dict[str, list[dict]] | None = None,
+) -> list[dict]:
     cid = str(chain_id or "").strip()
     if not cid:
         return []
+    if cards_by_chain is not None:
+        return list(cards_by_chain.get(cid, []))
     cards = [c for c in card_store.list_all() if str(c.get("chain_id") or "") == cid]
-    cards.sort(
-        key=lambda c: (
-            int(c.get("timeline_order") or 0),
-            int(c.get("segment_index") or 0),
-            int(c.get("node_start") or 0),
-            str(c.get("title") or ""),
-        )
-    )
-    return cards
+    return _sort_cards(cards)
 
 
 def _card_summary(card: dict) -> dict[str, Any]:
@@ -224,7 +247,7 @@ def _ordered_group_chains(
 def enrich_group_list_item(
     group: dict,
     chain_store: ChainStore,
-    card_store: CardStore,
+    cards_by_chain: dict[str, list[dict]],
 ) -> dict[str, Any]:
     gid = normalize_group_id(str(group.get("id") or ""))
     chains = _ordered_group_chains(group, chain_store, filter_gid=gid)
@@ -232,10 +255,10 @@ def enrich_group_list_item(
     memory_count = 0
     card_count = 0
     if chains:
-        preview = _group_preview_text(chains, card_store)
+        preview = _group_preview_text(chains, cards_by_chain)
         for chain in chains:
             cid = str(chain.get("id") or "")
-            cards = _cards_for_chain(card_store, cid)
+            cards = cards_by_chain.get(cid, [])
             card_count += len(cards)
             memory_count += _chain_memory_count(chain, cards)
 

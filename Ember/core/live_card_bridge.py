@@ -17,6 +17,12 @@ logger = logging.getLogger("ember.live_bridge")
 # is constructed after each chat turn in ChatEngine.stream_reply).
 _SLICE_STATE: dict[str, dict] = {}
 
+
+def clear_state(conv_id: str) -> None:
+    """Remove live-slice accumulator for a conversation (e.g. after delete)."""
+    if conv_id:
+        _SLICE_STATE.pop(str(conv_id), None)
+
 _CATEGORY_MAP = {
     "personal": "个人记忆",
     "technical": "技术知识",
