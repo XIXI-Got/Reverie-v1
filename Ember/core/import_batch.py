@@ -120,7 +120,7 @@ def map_profile_text_to_card(text: str) -> dict:
 def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, str]:
     """Claude chat_messages ?? [sender] text blocks. Returns (title, body)."""
     msgs = conv.get(profile.convo_message_key, [])
-    title = str(conv.get(profile.convo_title_field, "") or "").strip()[:80] or "¦Ä???????"
+    title = str(conv.get(profile.convo_title_field, "") or "").strip()[:80] or "Untitled"
     sender_map = profile.sender_map
 
     lines = []
