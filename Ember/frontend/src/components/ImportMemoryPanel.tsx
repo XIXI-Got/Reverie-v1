@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useT } from '../contexts/LanguageContext'
 import { api, type ImportConversationResult } from '../lib/api'
 import { useMemoryChainsQuery } from '../lib/queries'
@@ -41,9 +41,11 @@ export function ImportMemoryPanel({
   const [savingStyle, setSavingStyle] = useState(false)
   const [styleSaveMsg, setStyleSaveMsg] = useState('')
   const [batchDir, setBatchDir] = useState('')
+  const [batchFiles, setBatchFiles] = useState<File[]>([])
   const [batchImporting, setBatchImporting] = useState(false)
   const [batchApplySlice, setBatchApplySlice] = useState(true)
   const [batchMsg, setBatchMsg] = useState('')
+  const batchInputRef = useRef<HTMLInputElement>(null)
   const [pollChainId, setPollChainId] = useState<string | null>(null)
   const [pollGroupId, setPollGroupId] = useState<string | null>(null)
 
@@ -119,16 +121,27 @@ export function ImportMemoryPanel({
   }
 
   async function handleBatchImport() {
-    const dir = batchDir.trim()
-    if (!dir || batchImporting) return
+    if ((batchFiles.length === 0 && !batchDir.trim()) || batchImporting) return
     setBatchImporting(true)
     setBatchMsg('')
     try {
-      const result = await api.batchImport({ dir_path: dir, apply_slice: batchApplySlice })
-      const total = result.conversations?.total ?? 0
-      const ok = result.conversations?.ok ?? 0
-      const fail = result.conversations?.failed ?? 0
-      setBatchMsg(`完成：${ok}/${total} 成功${fail ? `，${fail} 失败` : ''}`)
+      if (batchFiles.length > 0) {
+        // Upload files directly
+        const formData = new FormData()
+        for (const f of batchFiles) {
+          formData.append('files', f, f.webkitRelativePath || f.name)
+        }
+        formData.append('apply_slice', String(batchApplySlice))
+        await api.batchUpload(formData)
+        setBatchMsg(`完成：上传并导入了 ${batchFiles.length} 个文件`)
+      } else {
+        // Fallback: use directory path (for local API access)
+        const result = await api.batchImport({ dir_path: batchDir, apply_slice: batchApplySlice })
+        const total = result.conversations?.total ?? 0
+        const ok = result.conversations?.ok ?? 0
+        const fail = result.conversations?.failed ?? 0
+        setBatchMsg(`完成：${ok}/${total} 成功${fail ? `，${fail} 失败` : ''}`)
+      }
     } catch (e: unknown) {
       setBatchMsg(e instanceof Error ? e.message : t('common.loadFailed'))
     } finally {
@@ -290,15 +303,44 @@ export function ImportMemoryPanel({
         <h3 className="import-memory-hint" style={{ fontWeight: 600, marginBottom: '0.5rem' }}>{t('import.batchTitle')}</h3>
         <p className="import-memory-hint" style={{ fontSize: '0.85rem' }}>{t('import.batchHint')}</p>
         <div className="import-field-row" style={{ marginTop: '0.75rem' }}>
-          <label className="import-field" style={{ flex: 1 }}>
-            <span>{t('import.folderPath')}</span>
-            <input
-              className="import-input"
-              placeholder={t('import.folderPathPlaceholder')}
-              value={batchDir}
-              onChange={e => setBatchDir(e.target.value)}
-            />
-          </label>
+          <button
+            type="button"
+            className="detail-action-btn"
+            style={{ flex: 1 }}
+            onClick={() => batchInputRef.current?.click()}
+          >
+            {batchFiles.length > 0
+              ? t('import.filesSelected', { n: batchFiles.length })
+              : t('import.chooseFolder')}
+          </button>
+          <input
+            ref={batchInputRef}
+            type="file"
+            // @ts-ignore webkitdirectory is widely supported
+            webkitdirectory=""
+            directory=""
+            multiple
+            style={{ display: 'none' }}
+            onChange={e => {
+              const files = Array.from(e.target.files || [])
+              setBatchFiles(files)
+              if (files.length > 0) {
+                // infer folder name from first file's relative path
+                const rel = files[0].webkitRelativePath || files[0].name
+                const folder = rel.split('/')[0] || ''
+                setBatchDir(folder)
+              }
+            }}
+          />
+          {batchFiles.length > 0 && (
+            <button
+              type="button"
+              className="detail-action-btn"
+              style={{ minWidth: 'auto', padding: '0 0.75rem' }}
+              onClick={() => { setBatchFiles([]); setBatchDir('') }}
+              title={t('common.clear')}
+            >✕</button>
+          )}
         </div>
         <label className="import-checkbox">
           <input type="checkbox" checked={batchApplySlice} onChange={e => setBatchApplySlice(e.target.checked)} />
@@ -308,7 +350,7 @@ export function ImportMemoryPanel({
         <button
           type="button"
           className="detail-action-btn memory-card-start-chat"
-          disabled={!batchDir.trim() || batchImporting}
+          disabled={(batchFiles.length === 0 && !batchDir.trim()) || batchImporting}
           style={{ marginTop: '0.75rem' }}
           onClick={handleBatchImport}
         >

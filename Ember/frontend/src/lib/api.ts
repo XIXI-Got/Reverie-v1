@@ -24,13 +24,17 @@ function parseApiError(text: string, status: number): string {
 }
 
 async function jsonFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = init?.body instanceof FormData
+  const headers: Record<string, string> = {
+    ...(await authHeader()),
+    ...(init?.headers as Record<string, string> || {}),
+  }
+  if (!isFormData) {
+    headers['Content-Type'] = 'application/json'
+  }
   const res = await fetch(`${BASE}${path}`, {
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(await authHeader()),
-      ...(init?.headers || {}),
-    },
+    headers,
     ...init,
   })
 
@@ -779,6 +783,13 @@ export const api = {
     apiFetch<any>('/api/import/batch', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  batchUpload: (formData: FormData) =>
+    apiFetch<any>('/api/import/batch/upload', {
+      method: 'POST',
+      body: formData,
+      headers: {},  // let browser set Content-Type with boundary
     }),
 
   updateGroupStyleProfile: (groupId: string, toneAnchor: string) =>

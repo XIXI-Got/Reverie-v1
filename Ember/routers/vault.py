@@ -1,7 +1,7 @@
 import asyncio
 import os
 
-from fastapi import APIRouter, Query, Body
+from fastapi import APIRouter, Query, Body, UploadFile, File
 
 from dashboard_auth import verify_any_password
 from utils import MemoryImmutableError
@@ -464,3 +464,33 @@ async def batch_import_directory(payload: dict = Body(...)):
     except Exception as e:
         logger.exception("batch_import_directory failed")
         return _err(f"batch import error: {e}", 500)
+
+
+@router.post("/api/import/batch/upload")
+async def batch_upload_files(
+    files: list[UploadFile] = File(...),
+    apply_slice: bool = Body(True),
+):
+    """Upload a folder of export files directly via multipart form."""
+    import tempfile, shutil
+    tmpdir = None
+    try:
+        if not files:
+            return _err("No files provided", 422)
+        tmpdir = tempfile.mkdtemp(prefix="ember_import_")
+        for f in files:
+            rel = (f.filename or "").replace("\\", "/")
+            dest = os.path.join(tmpdir, rel)
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest, "wb") as fh:
+                fh.write(await f.read())
+        from import_batch import BatchImporter
+        importer = BatchImporter(config)
+        result = await importer.import_directory(tmpdir, apply_slice=bool(apply_slice))
+        return _ok(result)
+    except Exception as e:
+        logger.exception("batch_upload_files failed")
+        return _err(f"batch upload error: {e}", 500)
+    finally:
+        if tmpdir and os.path.isdir(tmpdir):
+            shutil.rmtree(tmpdir, ignore_errors=True)
