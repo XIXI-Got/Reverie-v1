@@ -182,16 +182,14 @@ class MemoryService:
         if self._merge_at_write_enabled():
             try:
                 existing = await self.bucket_mgr.search(
-                    content, limit=5, domain_filter=domain or None,
+                    content,
+                    limit=5,
+                    domain_filter=domain or None,
+                    project_id=norm_pid,
                 )
             except Exception as e:
                 logger.warning(f"Search for merge failed, creating new: {e}")
                 existing = []
-
-            existing = [
-                b for b in existing
-                if normalize_project_id((b.get("metadata") or {}).get("project_id", "")) == norm_pid
-            ]
 
             merge_threshold = self.config.get("merge_threshold", 75)
             if existing and existing[0].get("score", 0) > merge_threshold:
@@ -309,11 +307,13 @@ class MemoryService:
     async def _breath(self, args: dict) -> str:
         query = (args.get("query") or "").strip()
         top_k = max(1, min(int(args.get("top_k") or 6), 12))
+        project_id = normalize_project_id(args.get("project_id"))
         self.subjective_time.advance(1)
         data = await self.breath_data(
             query,
             for_chat=True,
             top_k=top_k,
+            project_id=project_id,
         )
         return format_breath_chat_text(data)
 
@@ -332,18 +332,26 @@ class MemoryService:
         use_context: bool = True,
         for_chat: bool = False,
         top_k: int = 6,
+        project_id: str = "",
     ) -> dict:
         """Structured breath result for MCP formatters or chat (for_chat=True)."""
         max_results = min(max_results, 50)
         max_tokens = min(max_tokens, 20000)
+        norm_pid = normalize_project_id(project_id)
 
         if for_chat:
-            return await self._breath_chat_data(query, top_k=top_k)
+            return await self._breath_chat_data(query, top_k=top_k, project_id=norm_pid)
 
         if importance_min >= 1:
-            return await self._breath_importance(importance_min, max_tokens)
+            return await self._breath_importance(
+                importance_min, max_tokens, project_id=norm_pid,
+            )
 
         if not query or not query.strip():
+            if norm_pid:
+                return await self._breath_project_replay(
+                    norm_pid, max_tokens, max_results,
+                )
             return await self._breath_surfacing(max_tokens, max_results)
 
         if domain.strip().lower() == "feel":
@@ -359,9 +367,12 @@ class MemoryService:
             include_adjacent_chunks=include_adjacent_chunks,
             context_suffix=context_suffix,
             use_context=use_context,
+            project_id=norm_pid,
         )
 
-    async def _breath_chat_data(self, query: str, *, top_k: int) -> dict:
+    async def _breath_chat_data(
+        self, query: str, *, top_k: int, project_id: str = "",
+    ) -> dict:
         surf = self.config.get("surfacing", {}) or {}
         min_score = float(
             surf.get("min_retrieval_score") or surf.get("min_cosine", 0.8)
@@ -373,6 +384,7 @@ class MemoryService:
                 query,
                 limit=max(top_k, 8),
                 config=self.config,
+                project_id=project_id,
             )
             lines = []
             for h in hits:
@@ -395,6 +407,29 @@ class MemoryService:
                 "mode": "chat_query",
                 "lines": lines,
                 "empty_message": "未找到与当前话题足够相关的记忆。",
+            }
+
+        if project_id:
+            entries = self.bucket_mgr._collect_list_entries_by_project(
+                project_id, include_archive=False
+            )
+            entries = self.bucket_mgr._hydrate_buckets_content(entries)
+            scored = sorted(
+                entries,
+                key=lambda b: self.decay_engine.calculate_score(b.get("metadata", {})),
+                reverse=True,
+            )[:top_k]
+            lines = []
+            for b in scored:
+                m = b.get("metadata", {})
+                lines.append(
+                    f"[bucket_id:{b['id']}] {m.get('name', b['id'])}: "
+                    f"{(b.get('content') or '')[:200]}"
+                )
+            return {
+                "mode": "chat_project_replay",
+                "lines": lines,
+                "empty_message": f"项目「{project_id}」暂无记忆。",
             }
 
         all_b = await self.bucket_mgr.list_all(include_archive=False)
@@ -436,9 +471,17 @@ class MemoryService:
             "empty_message": "近期没有需要浮现的记忆。",
         }
 
-    async def _breath_importance(self, importance_min: int, max_tokens: int) -> dict:
+    async def _breath_importance(
+        self, importance_min: int, max_tokens: int, project_id: str = "",
+    ) -> dict:
         try:
-            all_buckets = await self.bucket_mgr.list_all(include_archive=False)
+            if project_id:
+                all_buckets = self.bucket_mgr._collect_list_entries_by_project(
+                    project_id, include_archive=False
+                )
+                all_buckets = self.bucket_mgr._hydrate_buckets_content(all_buckets)
+            else:
+                all_buckets = await self.bucket_mgr.list_all(include_archive=False)
         except Exception as e:
             return {"mode": "error", "message": f"记忆系统暂时无法访问: {e}"}
 
@@ -480,6 +523,62 @@ class MemoryService:
             "mode": "importance_min",
             "lines": lines,
             "empty_message": "没有可以展示的记忆。",
+        }
+
+    async def _breath_project_replay(
+        self, project_id: str, max_tokens: int, max_results: int,
+    ) -> dict:
+        """Empty query + project_id: all project memories sorted by decay score."""
+        try:
+            entries = self.bucket_mgr._collect_list_entries_by_project(
+                project_id, include_archive=False
+            )
+            entries = self.bucket_mgr._hydrate_buckets_content(entries)
+        except Exception as e:
+            logger.error(f"Project replay list failed / 项目回放列桶失败: {e}")
+            return {"mode": "error", "message": "记忆系统暂时无法访问。"}
+
+        if not entries:
+            return {
+                "mode": "project_replay",
+                "pinned_lines": [],
+                "dynamic_lines": [],
+                "empty_message": f"项目「{project_id}」暂无记忆。",
+            }
+
+        scored = sorted(
+            entries,
+            key=lambda b: self.decay_engine.calculate_score(b.get("metadata", {})),
+            reverse=True,
+        )[:max_results]
+
+        dynamic_lines = []
+        token_budget = max_tokens
+        for b in scored:
+            if token_budget <= 0:
+                break
+            try:
+                clean_meta = {k: v for k, v in b["metadata"].items() if k != "tags"}
+                summary = await self.dehydrator.dehydrate(
+                    strip_wikilinks(b["content"]), clean_meta
+                )
+                summary_tokens = count_tokens_approx(summary)
+                if summary_tokens > token_budget:
+                    break
+                score = self.decay_engine.calculate_score(b["metadata"])
+                dynamic_lines.append(
+                    f"[权重:{score:.2f}] [bucket_id:{b['id']}] {summary}"
+                )
+                token_budget -= summary_tokens
+            except Exception as e:
+                logger.warning(f"Project replay dehydrate failed: {e}")
+                continue
+
+        return {
+            "mode": "project_replay",
+            "pinned_lines": [],
+            "dynamic_lines": dynamic_lines,
+            "empty_message": f"项目「{project_id}」暂无记忆。",
         }
 
     async def _breath_surfacing(self, max_tokens: int, max_results: int) -> dict:
@@ -617,6 +716,7 @@ class MemoryService:
         include_adjacent_chunks: bool,
         context_suffix: list[str] | None,
         use_context: bool,
+        project_id: str = "",
     ) -> dict:
         domain_filter = [d.strip() for d in domain.split(",") if d.strip()] or None
         q_valence = valence if 0 <= valence <= 1 else None
@@ -657,6 +757,7 @@ class MemoryService:
                     limit=max(max_results, 20),
                     domain_filter=domain_filter,
                     config=self.config,
+                    project_id=project_id,
                 )
             else:
                 matches = await self.bucket_mgr.hybrid_search(
@@ -667,6 +768,7 @@ class MemoryService:
                     query_arousal=q_arousal,
                     alpha=bm25_w,
                     gamma=rec_g,
+                    project_id=project_id,
                 )
         except Exception as e:
             logger.error(f"Surfacing search failed / 检索失败: {e}")
@@ -685,6 +787,7 @@ class MemoryService:
                         eq_matches = await self.bucket_mgr.search_for_surfacing(
                             eq_ctx, limit=max(max_results, 20),
                             domain_filter=domain_filter, config=self.config,
+                            project_id=project_id,
                         )
                     else:
                         eq_matches = await self.bucket_mgr.hybrid_search(
@@ -692,6 +795,7 @@ class MemoryService:
                             domain_filter=domain_filter,
                             query_valence=q_valence, query_arousal=q_arousal,
                             alpha=bm25_w, gamma=rec_g,
+                            project_id=project_id,
                         )
                     for b in eq_matches:
                         bid = b.get("id", "")
@@ -861,7 +965,7 @@ class MemoryService:
                 logger.warning(f"Failed to dehydrate search result / 检索结果脱水失败: {e}")
                 continue
 
-        if len(matches) < 3 and random.random() < 0.4:
+        if len(matches) < 3 and random.random() < 0.4 and not project_id:
             try:
                 all_buckets = await self.bucket_mgr.list_all(include_archive=False)
                 matched_ids = {b["id"] for b in matches}

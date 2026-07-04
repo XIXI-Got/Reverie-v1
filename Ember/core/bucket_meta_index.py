@@ -288,6 +288,27 @@ class BucketMetaIndex:
         conn.close()
         return [self._row_to_bucket(row) for row in rows]
 
+    def list_entries_by_project_id(
+        self, project_id: str, *, include_archive: bool = False
+    ) -> list[dict]:
+        """Return light bucket entries for one project via idx_bucket_meta_project_id."""
+        norm_pid = (project_id or "").strip().lower()
+        if not norm_pid:
+            return self.list_entries(include_archive=include_archive)
+        conn = self._connect()
+        if include_archive:
+            rows = conn.execute(
+                "SELECT * FROM bucket_meta WHERE project_id = ?",
+                (norm_pid,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM bucket_meta WHERE project_id = ? AND is_archived = 0",
+                (norm_pid,),
+            ).fetchall()
+        conn.close()
+        return [self._row_to_bucket(row) for row in rows]
+
     def row_count(self, *, include_archive: bool = False) -> int:
         conn = self._connect()
         if include_archive:

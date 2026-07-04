@@ -33,6 +33,12 @@ def format_breath_text(data: dict) -> str:
             parts.append("=== 浮现记忆 ===\n" + "\n---\n".join(dynamic))
         return "\n\n".join(parts)
 
+    if mode == "project_replay":
+        dynamic = data.get("dynamic_lines") or []
+        if not dynamic:
+            return data.get("empty_message", "项目暂无记忆。")
+        return "=== 项目记忆回放 ===\n" + "\n---\n".join(dynamic)
+
     if mode == "feel":
         if data.get("error_message"):
             return data["error_message"]
@@ -57,6 +63,12 @@ def format_breath_text(data: dict) -> str:
         lines = data.get("lines") or []
         return "\n".join(lines) if lines else data.get(
             "empty_message", "近期没有需要浮现的记忆。"
+        )
+
+    if mode == "chat_project_replay":
+        lines = data.get("lines") or []
+        return "\n".join(lines) if lines else data.get(
+            "empty_message", "项目暂无记忆。"
         )
 
     return data.get("message", "未知 breath 模式。")

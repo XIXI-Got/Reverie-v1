@@ -913,6 +913,8 @@ def _card_search_hit(card: dict, score: float, source: str) -> dict:
         "timestamp": str(card.get("updated") or card.get("created") or ""),
         "score": float(score),
         "source": source,
+        "memory_group_id": card.get("memory_group_id"),
+        "chain_id": card.get("chain_id"),
     }
 
 

@@ -4,6 +4,7 @@ import asyncio
 
 from card_surfacing import _card_search_hit, CardSurfacing
 from routers.memories import _project_meta_fields
+from utils import normalize_project_id
 from routers.deps import (
     config,
     logger,
@@ -32,6 +33,7 @@ async def breath(payload: dict = Body(...)):
         subjective_time.advance(1)
 
         query = (payload.get("query") or "").strip()
+        project_id = normalize_project_id(payload.get("project_id"))
         domain = payload.get("domain")
         if isinstance(domain, str):
             domain = [d.strip() for d in domain.split(",") if d.strip()] or None
@@ -47,6 +49,31 @@ async def breath(payload: dict = Body(...)):
         # (Frontend can manage its own recent-turn context if desired.)
 
         if not query:
+            if project_id:
+                entries = bucket_mgr._collect_list_entries_by_project(
+                    project_id, include_archive=False
+                )
+                scored = sorted(
+                    entries,
+                    key=lambda b: decay_engine.calculate_score(b.get("metadata", {})),
+                    reverse=True,
+                )[:top_k]
+                hits = []
+                for b in scored:
+                    m = b.get("metadata", {})
+                    hits.append({
+                        "id": b["id"],
+                        "name": m.get("name"),
+                        "domain": m.get("domain", []),
+                        "score": round(decay_engine.calculate_score(m), 4),
+                        "valence": m.get("valence"),
+                        "arousal": m.get("arousal"),
+                        "last_active": m.get("last_active"),
+                        "type": m.get("type"),
+                        **_project_meta_fields(m),
+                    })
+                return _ok({"mode": "project_replay", "project_id": project_id, "hits": hits})
+
             # surfacing mode (weight pool)
             all_b = await bucket_mgr.list_all(include_archive=False)
             unresolved = [
@@ -112,6 +139,7 @@ async def breath(payload: dict = Body(...)):
                     embedding_engine,
                     limit=top_k,
                     match_mode=match_mode,
+                    project_id=project_id,
                 )
 
                 # Merge expanded queries
@@ -122,6 +150,7 @@ async def breath(payload: dict = Body(...)):
                             eq_hits = await active_memory_query(
                                 eq, config, bucket_mgr, embedding_engine,
                                 limit=top_k, match_mode=match_mode,
+                                project_id=project_id,
                             )
                             for h in eq_hits:
                                 bid = h.get("id", "")
@@ -188,6 +217,7 @@ async def breath(payload: dict = Body(...)):
             limit=top_k,
             domain_filter=domain,
             config=req_cfg,
+            project_id=project_id,
         )
         matches = [
             m for m in matches
@@ -226,6 +256,7 @@ async def query_memories_get(
     keyword: str = Query(..., min_length=1),
     limit: int = Query(30, ge=1, le=100),
     match_mode: str | None = Query(None),
+    project_id: str | None = Query(None, description="Filter to project (normalized lowercase)"),
 ):
     """Active memory scan: titles + chain nodes + summaries (user-initiated only)."""
     try:
@@ -238,6 +269,7 @@ async def query_memories_get(
             embedding_engine,
             limit=limit,
             match_mode=match_mode,
+            project_id=normalize_project_id(project_id),
         )
         return _ok({
             "keyword": keyword.strip(),
@@ -266,6 +298,7 @@ async def query_memories_post(payload: dict = Body(...)):
             embedding_engine,
             limit=limit,
             match_mode=payload.get("match_mode"),
+            project_id=normalize_project_id(payload.get("project_id")),
         )
         return _ok({
             "keyword": keyword,

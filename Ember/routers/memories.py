@@ -4,6 +4,9 @@ from network_graph import load_chain_memory_buckets
 from subjective_time import SubjectiveTimeEngine
 from name_writeback import write_back_name_if_needed
 from card_surfacing import search_cards_hybrid
+from memory_group_store import normalize_group_id
+from memory_scope import card_group_id
+from chain_store import ChainStore
 from dashboard_auth import verify_any_password
 from utils import MemoryImmutableError, parse_x_meta_input, normalize_project_id
 from routers.deps import (
@@ -100,6 +103,7 @@ async def list_memories(
     limit: int = Query(50, ge=1, le=200),
     cursor: str | None = Query(None, description="Pagination cursor from previous response"),
     include_archive: bool = Query(False),
+    project_id: str | None = Query(None, description="Filter by project_id (T6 index path)"),
 ):
     """List memories with optional filters. Cursor-paginated; omit cursor for first page."""
     try:
@@ -109,9 +113,10 @@ async def list_memories(
         if domain:
             domain_filter = [d.strip() for d in domain.split(",") if d.strip()]
 
+        norm_pid = normalize_project_id(project_id)
         extra_buckets = None
         chains_cfg = config.get("chains", {}) or {}
-        if chains_cfg.get("enabled", True) and not include_archive:
+        if chains_cfg.get("enabled", True) and not include_archive and not norm_pid:
             extra_buckets = await load_chain_memory_buckets(bucket_mgr, config)
 
         page = await bucket_mgr.list_paginated(
@@ -122,6 +127,7 @@ async def list_memories(
             interest_min=interest_min,
             extra_buckets=extra_buckets,
             score_fn=decay_engine.calculate_score,
+            project_id=norm_pid,
         )
 
         out = []
@@ -562,7 +568,13 @@ async def recall(limit: int = Query(8, ge=1, le=30)):
 
 
 @router.get("/api/cards/search")
-async def search_cards(q: str = Query("", description="Search query")):
+async def search_cards(
+    q: str = Query("", description="Search query"),
+    memory_group_id: str = Query(
+        "",
+        description="Filter cards by memory group (buckets use project_id; cards use memory_group_id)",
+    ),
+):
     """Search CardStore memory cards (text + optional embedding)."""
     try:
         hits = await search_cards_hybrid(
@@ -571,6 +583,17 @@ async def search_cards(q: str = Query("", description="Search query")):
             ember_embedding=ember_embedding,
             limit=20,
         )
+        filter_gid = normalize_group_id(memory_group_id) if memory_group_id else ""
+        if filter_gid:
+            chain_store = ChainStore(config)
+            hits = [
+                h for h in hits
+                if normalize_group_id(str(h.get("memory_group_id") or "")) == filter_gid
+                or card_group_id(
+                    {"id": h.get("id"), "chain_id": h.get("chain_id"), "memory_group_id": h.get("memory_group_id")},
+                    chain_store,
+                ) == filter_gid
+            ]
         cards = [
             {
                 "id": h["id"],
@@ -581,6 +604,7 @@ async def search_cards(q: str = Query("", description="Search query")):
                 "timestamp": h.get("timestamp") or "",
                 "score": round(float(h["score"]), 4),
                 "source": h.get("source") or "card",
+                "memory_group_id": h.get("memory_group_id"),
             }
             for h in hits
         ]

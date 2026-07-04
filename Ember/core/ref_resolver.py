@@ -54,12 +54,19 @@ def bucket_matches_ref(meta: dict, slug: str) -> bool:
 async def resolve_ref_buckets(
     bucket_mgr: "BucketManager",
     refs: list[str],
+    project_id: str = "",
 ) -> list[dict]:
     """Load full bucket dicts for each ref slug (deduped by bucket id)."""
     if not refs:
         return []
+    norm_pid = (project_id or "").strip().lower()
     try:
-        all_b = await bucket_mgr.list_all(include_archive=False)
+        if norm_pid:
+            all_b = bucket_mgr._collect_list_entries_by_project(
+                norm_pid, include_archive=False
+            )
+        else:
+            all_b = await bucket_mgr.list_all(include_archive=False)
     except Exception as e:
         logger.warning(f"resolve_ref_buckets list failed: {e}")
         return []
@@ -92,16 +99,19 @@ async def surfacing_search_with_refs(
     query: str,
     limit: int,
     config: dict,
+    domain_filter: list[str] | None = None,
+    project_id: str = "",
 ) -> list[dict]:
     """
     Ref-first surfacing:
     1. If query mentions ref:xxx → return those buckets only.
     2. Else vector search with high cosine threshold (no fragment/tag triggers).
     """
+    norm_pid = (project_id or "").strip().lower()
     refs = extract_ref_mentions(query)
     if refs:
         chains_cfg = config.get("chains", {}) or {}
-        if chains_cfg.get("enabled", True):
+        if chains_cfg.get("enabled", True) and not norm_pid:
             try:
                 from chain_surfacing import ChainSurfacing
                 cs = ChainSurfacing(config)
@@ -110,7 +120,7 @@ async def surfacing_search_with_refs(
                     return chain_hits[:limit]
             except Exception as e:
                 logger.warning(f"chain ref surfacing failed, fallback buckets: {e}")
-        resolved = await resolve_ref_buckets(bucket_mgr, refs)
+        resolved = await resolve_ref_buckets(bucket_mgr, refs, project_id=norm_pid)
         return resolved[:limit]
 
     surf = config.get("surfacing", {}) or {}
@@ -127,6 +137,8 @@ async def surfacing_search_with_refs(
             cosine_bypass=float(surf.get("cosine_bypass", 0.85)),
             recency_weight=float(surf.get("recency_weight", 0.05)),
             use_tag_gate=bool(surf.get("use_tag_gate", False)),
+            domain_filter=domain_filter,
+            project_id=norm_pid,
         )
     else:
         retrieval_cfg = config.get("retrieval", {}) or {}
@@ -135,6 +147,8 @@ async def surfacing_search_with_refs(
             limit=max(limit, 8),
             alpha=float(retrieval_cfg.get("bm25_weight", 0.3)),
             gamma=float(retrieval_cfg.get("recency_gamma", 0.1)),
+            domain_filter=domain_filter,
+            project_id=norm_pid,
         )
 
     return [

@@ -797,6 +797,38 @@ class BucketManager:
     #   time      = e^(-0.02 × days) (recent memories first)
     #   importance = importance / 10
     # ---------------------------------------------------------
+    def _collect_list_entries_by_project(
+        self, project_id: str, *, include_archive: bool = False
+    ) -> list[dict]:
+        """Load light bucket entries for one project; prefer T6 index (no full vault scan)."""
+        norm_pid = normalize_project_id(project_id)
+        if not norm_pid:
+            return self._collect_list_entries(include_archive=include_archive)
+
+        all_file_paths = self._iter_bucket_file_paths(include_archive=True)
+        if self.meta_index and not self.meta_index.is_stale(
+            all_file_paths, include_archive=True
+        ):
+            entries = self.meta_index.list_entries_by_project_id(
+                norm_pid, include_archive=include_archive
+            )
+            logger.debug(
+                "list_by_project: %d entries from bucket_meta index "
+                "(project_id=%s, archive=%s)",
+                len(entries),
+                norm_pid,
+                include_archive,
+            )
+            return entries
+
+        entries = self._collect_list_entries(include_archive=include_archive)
+        return [
+            e
+            for e in entries
+            if normalize_project_id((e.get("metadata") or {}).get("project_id"))
+            == norm_pid
+        ]
+
     async def search(
         self,
         query: str,
@@ -804,6 +836,7 @@ class BucketManager:
         domain_filter: list[str] = None,
         query_valence: float = None,
         query_arousal: float = None,
+        project_id: str = "",
     ) -> list[dict]:
         """
         Multi-dimensional indexed search for memory buckets.
@@ -812,13 +845,23 @@ class BucketManager:
         domain_filter: pre-filter by domain (None = search all)
         query_valence/arousal: emotion coordinates for resonance scoring
         """
+        norm_pid = normalize_project_id(project_id)
         if not query or not query.strip():
             return []
 
         limit = limit or self.max_results
-        all_buckets = await self.list_all(include_archive=False)
+        if norm_pid:
+            all_buckets = self._collect_list_entries_by_project(
+                norm_pid, include_archive=False
+            )
+        else:
+            all_buckets = await self.list_all(include_archive=False)
         if not all_buckets:
             return []
+
+        project_ids: set[str] | None = (
+            {b["id"] for b in all_buckets} if norm_pid else None
+        )
 
         # --- Layer 1: domain pre-filter (fast scope reduction) ---
         # --- 第一层：主题域预筛（快速缩小范围）---
@@ -842,6 +885,8 @@ class BucketManager:
                 vector_results = await self.embedding_engine.search_similar(query, top_k=50)
                 if vector_results:
                     vector_ids = {bid for bid, _ in vector_results}
+                    if project_ids is not None:
+                        vector_ids &= project_ids
                     emb_candidates = [b for b in candidates if b["id"] in vector_ids]
                     if emb_candidates:  # only replace if there's non-empty overlap
                         candidates = emb_candidates
@@ -963,18 +1008,31 @@ class BucketManager:
         recency_weight: float | None = None,
         domain_filter: list[str] | None = None,
         use_tag_gate: bool = True,
+        project_id: str = "",
     ) -> list[dict]:
         if not query or not str(query).strip():
             return []
         if not self.embedding_engine or not getattr(self.embedding_engine, "enabled", False):
             logger.warning("vector_primary_search: embedding disabled, falling back to hybrid")
-            return await self.hybrid_search(query, limit=limit, domain_filter=domain_filter)
+            return await self.hybrid_search(
+                query, limit=limit, domain_filter=domain_filter, project_id=project_id,
+            )
 
         limit = limit or self.max_results
         min_cos = float(min_cosine if min_cosine is not None else 0.8)
         tag_fuzz = int(tag_coarse_fuzz if tag_coarse_fuzz is not None else 28)
         bypass = float(cosine_bypass if cosine_bypass is not None else 0.70)
         rec_w = float(recency_weight if recency_weight is not None else 0.08)
+
+        norm_pid = normalize_project_id(project_id)
+        if norm_pid:
+            all_buckets = self._collect_list_entries_by_project(
+                norm_pid, include_archive=False
+            )
+        else:
+            all_buckets = await self.list_all(include_archive=False)
+        bucket_map = {b["id"]: b for b in all_buckets}
+        project_ids = set(bucket_map.keys()) if norm_pid else None
 
         vec_hits = await self.embedding_engine.search_similar(
             query,
@@ -984,12 +1042,12 @@ class BucketManager:
         if not vec_hits:
             return []
 
-        all_buckets = await self.list_all(include_archive=False)
-        bucket_map = {b["id"]: b for b in all_buckets}
         domain_set = {d.lower() for d in domain_filter} if domain_filter else None
 
         results: list[dict] = []
         for bid, cosine in vec_hits:
+            if project_ids is not None and bid not in project_ids:
+                continue
             bucket = bucket_map.get(bid)
             if not bucket:
                 continue
@@ -1016,6 +1074,8 @@ class BucketManager:
             results.append(bb)
 
         results.sort(key=lambda x: x.get("retrieval_score", 0.0), reverse=True)
+        if norm_pid:
+            results = self._hydrate_buckets_content(results)
         return results[:limit]
 
     async def search_for_surfacing(
@@ -1024,11 +1084,24 @@ class BucketManager:
         limit: int = None,
         domain_filter: list[str] | None = None,
         config: dict | None = None,
+        project_id: str = "",
     ) -> list[dict]:
         """Unified path-B: v2 chain/topic index first, then ref/vector fallback."""
         cfg = config or {}
         surf = cfg.get("surfacing", {}) or {}
         limit = limit or int(surf.get("max_per_message", 3))
+        norm_pid = normalize_project_id(project_id)
+
+        if norm_pid:
+            from ref_resolver import surfacing_search_with_refs
+            return await surfacing_search_with_refs(
+                self,
+                query,
+                limit=max(limit, 8),
+                config=cfg,
+                domain_filter=domain_filter,
+                project_id=norm_pid,
+            )
 
         chains_cfg = cfg.get("chains", {}) or {}
         if chains_cfg.get("enabled", True):
@@ -1040,7 +1113,7 @@ class BucketManager:
 
         from ref_resolver import surfacing_search_with_refs
         return await surfacing_search_with_refs(
-            self, query, limit=max(limit, 8), config=cfg
+            self, query, limit=max(limit, 8), config=cfg, domain_filter=domain_filter,
         )
 
     # ---------------------------------------------------------
@@ -1060,6 +1133,7 @@ class BucketManager:
         query_arousal: float = None,
         alpha: float | None = None,
         gamma: float | None = None,
+        project_id: str = "",
     ) -> list[dict]:
         """
         Phase 7 optimized retrieval path.
@@ -1072,9 +1146,19 @@ class BucketManager:
         alpha = alpha if alpha is not None else float(self.retrieval_cfg.get("bm25_weight", 0.3))
         gamma = gamma if gamma is not None else float(self.retrieval_cfg.get("recency_gamma", 0.1))
 
-        all_buckets = await self.list_all(include_archive=False)
+        norm_pid = normalize_project_id(project_id)
+        if norm_pid:
+            all_buckets = self._collect_list_entries_by_project(
+                norm_pid, include_archive=False
+            )
+        else:
+            all_buckets = await self.list_all(include_archive=False)
         if not all_buckets:
             return []
+
+        project_ids: set[str] | None = (
+            {b["id"] for b in all_buckets} if norm_pid else None
+        )
 
         # domain pre-filter (reuse logic)
         if domain_filter:
@@ -1092,6 +1176,8 @@ class BucketManager:
                 vec_hits = await self.embedding_engine.search_similar(query, top_k=80)
                 if vec_hits:
                     vids = {bid for bid, _ in vec_hits}
+                    if project_ids is not None:
+                        vids &= project_ids
                     emb_cand = [b for b in candidates if b.get("id") in vids]
                     if emb_cand:
                         candidates = emb_cand
@@ -1108,6 +1194,10 @@ class BucketManager:
                 # fetch more than candidates to be safe
                 vecs = await self.embedding_engine.search_similar(query, top_k=max(100, len(candidates)))
                 cosine_map = {bid: float(sim) for bid, sim in (vecs or [])}
+                if project_ids is not None:
+                    cosine_map = {
+                        bid: sim for bid, sim in cosine_map.items() if bid in project_ids
+                    }
             except Exception as e:
                 logger.warning(f"[Phase7] cosine fetch failed in hybrid: {e}")
 
@@ -1486,6 +1576,7 @@ class BucketManager:
         bucket_type: str | None = None,
         extra_buckets: list[dict] | None = None,
         score_fn: Callable[[dict], float] | None = None,
+        project_id: str = "",
     ) -> dict:
         """
         Cursor-paginated bucket listing.
@@ -1503,7 +1594,15 @@ class BucketManager:
         entries: list[dict] = []
         seen_ids: set[str] = set()
 
-        for bucket in self._collect_list_entries(include_archive=include_archive):
+        norm_pid = normalize_project_id(project_id)
+        if norm_pid:
+            source_entries = self._collect_list_entries_by_project(
+                norm_pid, include_archive=include_archive
+            )
+        else:
+            source_entries = self._collect_list_entries(include_archive=include_archive)
+
+        for bucket in source_entries:
             bid = bucket["id"]
             if bid in seen_ids:
                 continue
