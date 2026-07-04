@@ -458,7 +458,7 @@ async def batch_import_directory(payload: dict = Body(...)):
         apply_slice = bool(payload.get("apply_slice", True))
 
         from import_batch import BatchImporter
-        importer = BatchImporter(config, api_base=f"http://localhost:{os.environ.get('API_PORT','8080')}")
+        importer = BatchImporter(config)  # use pipeline directly (no HTTP back-call)
         result = await importer.import_directory(dir_path, apply_slice=apply_slice)
         return _ok(result)
     except Exception as e:
