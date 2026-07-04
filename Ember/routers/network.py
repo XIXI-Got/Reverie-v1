@@ -270,6 +270,18 @@ async def force_live_slice(payload: dict = Body(default={})):
         if not chain:
             return _err("no live chain found for this conversation", 404)
 
+        from chain_store import chain_memory_group_id
+        from memory_group_store import group_is_immutable
+
+        mg_id = str(payload.get("memory_group_id", chain.get("memory_group_id", "")))
+        mg_resolved = mg_id or chain_memory_group_id(chain)
+        if mg_resolved and group_is_immutable(mg_resolved):
+            logger.info(
+                "live-slice skipped conv=%s chain=%s group=%s locked",
+                conv_id[:12], chain_id[:12], mg_resolved,
+            )
+            return _ok({"skipped": True, "reason": "memory group locked"})
+
         nodes = chain.get("nodes") or []
         if len(nodes) < 2:
             return _err("need at least 2 turns to slice", 422)
@@ -283,7 +295,6 @@ async def force_live_slice(payload: dict = Body(default={})):
         import uuid
         cid = "card_" + uuid.uuid4().hex[:12]
         sg = "live:" + conv_id
-        mg_id = str(payload.get("memory_group_id", chain.get("memory_group_id", "")))
 
         card = {
             "id": cid, "title": title, "summary": body, "content": body,
@@ -291,7 +302,7 @@ async def force_live_slice(payload: dict = Body(default={})):
             "segment_index": 1, "segment_total": 1,
             "node_start": 1, "node_end": len(nodes),
             "chain_id": chain_id, "topic_labels": [],
-            "memory_group_id": mg_id,
+            "memory_group_id": mg_resolved,
             "timeline_order": 1,
         }
         saved = card_store.save(card)

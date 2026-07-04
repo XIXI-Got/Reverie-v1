@@ -9,10 +9,11 @@ import json
 import logging
 import os
 import re
+import time
 import uuid
 from typing import Any
 
-from utils import load_config, now_iso
+from utils import load_config, now_iso, MemoryImmutableError
 
 logger = logging.getLogger("reverie.memory_groups")
 
@@ -62,6 +63,49 @@ def normalize_group_id(group_id: str) -> str:
         return re.sub(r"[^\w\-]", "", raw)
     safe = re.sub(r"[^\w\-]", "", raw)
     return f"mg_{safe}" if safe else ""
+
+
+_GROUP_IMMUTABLE_CACHE: dict[str, tuple[bool, float]] = {}
+_GROUP_IMMUTABLE_CACHE_TTL = 5.0
+
+
+def invalidate_group_immutable_cache(group_id: str | None = None) -> None:
+    if group_id:
+        _GROUP_IMMUTABLE_CACHE.pop(normalize_group_id(group_id), None)
+    else:
+        _GROUP_IMMUTABLE_CACHE.clear()
+
+
+def group_is_immutable(
+    group_id: str,
+    store: "MemoryGroupStore | None" = None,
+) -> bool:
+    gid = normalize_group_id(group_id)
+    if not gid:
+        return False
+    now = time.monotonic()
+    cached = _GROUP_IMMUTABLE_CACHE.get(gid)
+    if cached is not None and now - cached[1] < _GROUP_IMMUTABLE_CACHE_TTL:
+        return cached[0]
+    store = store or MemoryGroupStore()
+    group = store.get(gid)
+    locked = bool(group and group.get("immutable"))
+    _GROUP_IMMUTABLE_CACHE[gid] = (locked, now)
+    return locked
+
+
+def _group_core_snapshot(group: dict) -> tuple:
+    return (
+        str(group.get("label") or ""),
+        str(group.get("source_kind") or "") or None,
+        str(group.get("source_ref") or "") or None,
+        str(group.get("source_hash") or "") or None,
+        tuple(str(x).strip() for x in (group.get("chain_ids") or []) if str(x).strip()),
+        json.dumps(group.get("style_profile"), sort_keys=True, default=str)
+        if group.get("style_profile") is not None
+        else None,
+        bool(group.get("immutable")),
+    )
 
 
 class MemoryGroupStore:
@@ -128,6 +172,12 @@ class MemoryGroupStore:
         gid = normalize_group_id(str(group.get("id") or ""))
         if not gid:
             raise ValueError("memory group id required")
+        existing = self.get(gid)
+        if existing and existing.get("immutable"):
+            if group.get("immutable") is False:
+                group = {**existing, "immutable": False}
+            elif _group_core_snapshot(existing) != _group_core_snapshot({**existing, **group, "id": gid}):
+                raise MemoryImmutableError(gid, item_type="group")
         group["id"] = gid
         group["schema_version"] = GROUP_SCHEMA
         group["updated"] = now_iso()
@@ -142,6 +192,7 @@ class MemoryGroupStore:
         group["chain_count"] = len(group["chain_ids"])
         with open(self._path(gid), "w", encoding="utf-8") as f:
             json.dump(group, f, ensure_ascii=False, indent=2)
+        invalidate_group_immutable_cache(gid)
         try:
             from audit_hooks import after_group_save
             after_group_save(dict(group))
@@ -154,6 +205,8 @@ class MemoryGroupStore:
         cid = str(chain_id or "").strip()
         if not gid or not cid:
             return None
+        if group_is_immutable(gid, self):
+            raise MemoryImmutableError(gid, item_type="group")
         group = self.get(gid)
         if not group:
             return None
@@ -169,6 +222,8 @@ class MemoryGroupStore:
         cid = str(chain_id or "").strip()
         if not gid or not cid:
             return None
+        if group_is_immutable(gid, self):
+            raise MemoryImmutableError(gid, item_type="group")
         group = self.get(gid)
         if not group:
             return None
@@ -182,6 +237,8 @@ class MemoryGroupStore:
         gid = normalize_group_id(group_id)
         if not gid:
             return None
+        if group_is_immutable(gid, self):
+            raise MemoryImmutableError(gid, item_type="group")
         group = self.get(gid)
         if not group:
             return None

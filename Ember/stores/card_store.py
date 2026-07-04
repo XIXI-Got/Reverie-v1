@@ -15,7 +15,8 @@ import threading
 import uuid
 from typing import Any
 
-from chain_store import ChainStore
+from chain_store import ChainStore, chain_memory_group_id
+from memory_group_store import group_is_immutable, normalize_group_id
 from utils import cross_process_file_lock, load_config, now_iso, MemoryImmutableError
 
 logger = logging.getLogger("ember.cards")
@@ -77,11 +78,30 @@ class CardStore:
     def list_all(self) -> list[dict]:
         return [c for cid in self.list_ids() if (c := self.get(cid))]
 
+    def _resolve_group_id(self, card: dict) -> str:
+        gid = normalize_group_id(str(card.get("memory_group_id") or ""))
+        if gid:
+            return gid
+        chain_id = str(card.get("chain_id") or "")
+        if chain_id:
+            chain = self.chains.get(chain_id)
+            if chain:
+                return chain_memory_group_id(chain)
+        return ""
+
+    def _assert_group_mutable(self, card: dict) -> None:
+        gid = self._resolve_group_id(card)
+        if gid and group_is_immutable(gid):
+            raise MemoryImmutableError(gid, item_type="group")
+
     def save(self, card: dict) -> str:
         cid = card.get("id") or uuid.uuid4().hex[:12]
         existing = self.get(cid)
         if existing and existing.get("immutable"):
             raise MemoryImmutableError(str(cid), item_type="card")
+        self._assert_group_mutable(card)
+        if existing:
+            self._assert_group_mutable(existing)
         card["id"] = cid
         card["schema_version"] = CARD_SCHEMA
         card["updated"] = now_iso()
@@ -115,6 +135,8 @@ class CardStore:
         existing = self.get(card_id)
         if existing and existing.get("immutable"):
             raise MemoryImmutableError(str(card_id), item_type="card")
+        if existing:
+            self._assert_group_mutable(existing)
         with _write_lock:
             with cross_process_file_lock(path):
                 if os.path.isfile(path):

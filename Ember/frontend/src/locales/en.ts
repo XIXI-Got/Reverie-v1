@@ -240,6 +240,7 @@ export const en: Messages = {
     loadGroupsFailed: 'Failed to load groups',
     chainCount: '{n} chain(s)',
     groupStats: '{chains} chats · {turns} turns · {cards} cards',
+    groupLocked: 'Group locked',
     unavailable: 'Unavailable',
     dimensionScores: 'Dimension scores',
   },

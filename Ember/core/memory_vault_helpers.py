@@ -251,6 +251,7 @@ def enrich_group_list_item(
         "memory_count": memory_count,
         "created": group.get("created"),
         "updated": group.get("updated"),
+        "immutable": bool(group.get("immutable")),
     }
     sp = group.get("style_profile")
     if isinstance(sp, dict) and str(sp.get("tone_anchor") or "").strip():

@@ -1,8 +1,11 @@
 import asyncio
+import os
 
 from fastapi import APIRouter, Query, Body
 
-from routers.deps import config, logger, _ok, _err, ember_embedding
+from dashboard_auth import verify_any_password
+from utils import MemoryImmutableError
+from routers.deps import config, logger, _ok, _err, ember_embedding, ember_store
 
 router = APIRouter()
 @router.post("/api/import/conversation")
@@ -120,6 +123,8 @@ async def update_memory_group_style_profile(group_id: str, payload: dict = Body(
             "memory_group": updated,
             "style_profile": updated.get("style_profile") if updated else profile,
         })
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
     except Exception as e:
         logger.exception("update_memory_group_style_profile failed")
         return _err(f"update style profile error: {e}", 500)
@@ -200,6 +205,8 @@ async def slice_imported_chain(chain_id: str, payload: dict = Body(default={})):
             "slice_status": "pending",
             "message": "切片已启动，请稍后刷新",
         })
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
     except Exception as e:
         logger.exception("slice_imported_chain failed")
         return _err(f"slice chain error: {e}", 500)
@@ -218,11 +225,68 @@ async def delete_memory_group_imported_chain(group_id: str):
                 "message": "该组没有可删除的导入对话",
             })
         return _ok(result)
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
     except ValueError as e:
         return _err(str(e), 422)
     except Exception as e:
         logger.exception("delete_memory_group_imported_chain failed")
         return _err(f"delete imported chain error: {e}", 500)
+
+@router.post("/api/memory-groups/{group_id}/immutable")
+async def set_memory_group_immutable(group_id: str, payload: dict = Body(...)):
+    """Lock or unlock a memory group. Requires dashboard password re-verification."""
+    try:
+        from memory_group_store import (
+            MemoryGroupStore,
+            is_default_live_group,
+            normalize_group_id,
+        )
+
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return _err("memory group id required", 422)
+        if is_default_live_group(gid):
+            return _err("默认 live 组不允许锁定", 400)
+
+        password = str(payload.get("password") or "")
+        if not verify_any_password(password, config):
+            return _err("invalid password", 401)
+
+        on = bool(payload.get("on", True))
+        store = MemoryGroupStore(config)
+        group = store.get(gid)
+        if not group:
+            return _err("memory group not found", 404)
+
+        current = bool(group.get("immutable"))
+        if on == current:
+            return _ok({"memory_group_id": gid, "immutable": on, "status": "unchanged"})
+
+        group["immutable"] = on
+        store.save(group)
+
+        if not on:
+            try:
+                from ember_types import EventLogEntry
+
+                entry = EventLogEntry(
+                    user_id="dashboard",
+                    message=f"immutable_unlock:{gid}",
+                    reply=f"Memory group {gid} immutable flag cleared",
+                    category="personal",
+                    importance=0.8,
+                )
+                await ember_store.save_event(entry)
+            except Exception as e:
+                logger.warning("EventStore log for group immutable unlock failed: %s", e)
+
+        return _ok({"memory_group_id": gid, "immutable": on, "status": "updated"})
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
+    except Exception as e:
+        logger.exception("set_memory_group_immutable failed")
+        return _err(f"immutable error: {e}", 500)
 
 @router.get("/api/memory-chains")
 async def list_memory_chains(group_id: str = Query("", description="Filter by memory group id")):
@@ -398,6 +462,3 @@ async def batch_import_directory(payload: dict = Body(...)):
     except Exception as e:
         logger.exception("batch_import_directory failed")
         return _err(f"batch import error: {e}", 500)
-
-
-import os

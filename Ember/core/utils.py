@@ -621,13 +621,15 @@ def parse_x_meta_input(value) -> dict | None:
 
 
 class MemoryImmutableError(Exception):
-    """Raised when a write targets an immutable memory bucket or card."""
+    """Raised when a write targets an immutable memory bucket, card, or group."""
 
     def __init__(self, item_id: str, item_type: str = "bucket"):
         self.item_id = item_id
         self.item_type = item_type
         if item_type == "card":
             msg = f"Memory card {item_id} is immutable and cannot be modified or deleted"
+        elif item_type == "group":
+            msg = f"Memory group {item_id} is locked and cannot be modified or deleted"
         else:
             msg = f"Memory bucket {item_id} is immutable and cannot be modified or deleted"
         super().__init__(msg)

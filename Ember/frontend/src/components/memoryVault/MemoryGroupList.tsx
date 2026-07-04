@@ -63,7 +63,14 @@ function MemoryGroupBar({
         }}
       >
         <div className="memory-group-bar-text">
-          <span className="memory-group-bar-title">{group.label}</span>
+          <span className="memory-group-bar-title">
+            {group.immutable && (
+              <span className="memory-group-lock-icon" title={t('memories.groupLocked')} aria-hidden>
+                🔒
+              </span>
+            )}
+            {group.label}
+          </span>
           <span className="memory-group-bar-stats">{groupStatsLine(group, t)}</span>
           {groupPreview(group) && (
             <span className="memory-group-bar-preview">{groupPreview(group)}</span>

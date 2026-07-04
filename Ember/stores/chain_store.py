@@ -13,13 +13,25 @@ import re
 import uuid
 from typing import Any
 
-from utils import load_config, now_iso
+from utils import load_config, now_iso, MemoryImmutableError
+from memory_group_store import group_is_immutable, normalize_group_id
 
 logger = logging.getLogger("ember.chains")
 
 CHAIN_SCHEMA = "chain-v1"
 
 ROUND_IN_CONTENT_RE = re.compile(r"第\s*(\d+)\s*轮")
+
+
+def chain_memory_group_id(chain: dict) -> str:
+    mg = chain.get("memory_group") or {}
+    return normalize_group_id(str(mg.get("id") or chain.get("memory_group_id") or ""))
+
+
+def _assert_chain_group_mutable(chain: dict) -> None:
+    gid = chain_memory_group_id(chain)
+    if gid and group_is_immutable(gid):
+        raise MemoryImmutableError(gid, item_type="group")
 
 
 def _chains_dir(config: dict | None = None) -> str:
@@ -60,6 +72,7 @@ class ChainStore:
             return None
 
     def save(self, chain: dict) -> str:
+        _assert_chain_group_mutable(chain)
         cid = chain.get("id") or uuid.uuid4().hex[:12]
         chain["id"] = cid
         chain["schema_version"] = CHAIN_SCHEMA
@@ -77,6 +90,9 @@ class ChainStore:
         return cid
 
     def delete(self, chain_id: str) -> bool:
+        existing = self.get(chain_id)
+        if existing:
+            _assert_chain_group_mutable(existing)
         path = self._path(chain_id)
         if os.path.isfile(path):
             os.remove(path)

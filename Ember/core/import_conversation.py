@@ -12,9 +12,9 @@ import re
 from typing import Any
 
 from chain_store import ChainStore
-from memory_group_store import MemoryGroupStore, normalize_group_id
+from memory_group_store import MemoryGroupStore, normalize_group_id, group_is_immutable
 from topic_slicer import TopicSlicer
-from utils import load_config, now_iso
+from utils import load_config, now_iso, MemoryImmutableError
 
 logger = logging.getLogger("ember.import_conversation")
 
@@ -397,6 +397,8 @@ class ImportConversationPipeline:
         group = self.groups.get(gid)
         if not group:
             raise ValueError("memory group not found")
+        if group_is_immutable(gid, self.groups):
+            raise MemoryImmutableError(gid, item_type="group")
 
         chain_ids = list(dict.fromkeys(
             str(x).strip()

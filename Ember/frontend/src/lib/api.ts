@@ -1186,6 +1186,7 @@ export interface MemoryGroupSummary {
   created?: string
   updated?: string
   style_profile?: StyleProfile | null
+  immutable?: boolean
 }
 
 /** Shared bucket for in-app chat without explicit import binding. */

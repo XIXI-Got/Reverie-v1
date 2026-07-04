@@ -19,9 +19,9 @@ if TYPE_CHECKING:
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
 
 from card_store import CardStore, LabelIndexStore, VALID_CATEGORIES, slugify_label
-from chain_store import ChainStore
+from chain_store import ChainStore, chain_memory_group_id
 from env_config import resolve_api_key
-from utils import load_config, now_iso
+from utils import load_config, now_iso, MemoryImmutableError
 
 logger = logging.getLogger("ember.topic_slicer")
 
@@ -523,6 +523,12 @@ class TopicSlicer:
 
         if not apply:
             return result
+
+        chain_mg = chain_memory_group_id(chain)
+        if chain_mg:
+            from memory_group_store import group_is_immutable
+            if group_is_immutable(chain_mg):
+                raise MemoryImmutableError(chain_mg, item_type="group")
 
         id_by_key: dict[tuple[str, int], str] = {}
         saved_ids: list[str] = []
