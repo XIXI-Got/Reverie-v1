@@ -24,9 +24,11 @@ def _import_cfg(config: dict) -> dict:
 
 
 def parse_deepseek_chat(text: str) -> list[dict]:
-    """Parse DeepSeek 对话.txt style export → turn dicts."""
+    """Parse DeepSeek chat export style with toleration for damaged Chinese. Fixed for batch import."""
     turns: list[dict] = []
-    rounds = re.split(r"\n---+\n", text or "")
+    rounds = re.split(r"\n===.+\n", text or "")
+    if len(rounds) < 2:
+        rounds = re.split(r"\n---+\n", text or "")
     round_num = 0
 
     for block in rounds:
@@ -34,61 +36,40 @@ def parse_deepseek_chat(text: str) -> list[dict]:
         if not block:
             continue
         round_num += 1
-
-        if "已按顺序提取" in block or "以下是完整标注" in block:
+        if "," in block or "," in block:
             continue
-
         lines = block.split("\n")
         current_role: str | None = None
         current_lines: list[str] = []
-        skip_thinking = False
-
-        def flush() -> None:
-            nonlocal current_lines, skip_thinking, current_role
-            if current_lines and not skip_thinking and current_role:
-                content = "\n".join(current_lines).strip()
-                if content:
-                    turns.append({
-                        "role": current_role,
-                        "content": content,
-                        "round": round_num,
-                    })
-            current_lines = []
-            skip_thinking = False
-
         for line in lines:
-            line = line.rstrip()
-            if not line:
-                flush()
-                continue
-
-            if re.match(r"^我[：:]", line) or re.match(r"^我\s*[：:]", line):
-                flush()
-                current_role = "user"
-                content = re.sub(r"^我\s*[：:]\s*", "", line)
-                if content:
-                    current_lines.append(content)
-            elif re.match(r"^DeepSeek[：:]", line, re.I):
-                flush()
-                current_role = "assistant"
-                content = re.sub(r"^DeepSeek\s*[：:]\s*", "", line, flags=re.I)
-                if content:
-                    current_lines.append(content)
-            elif re.match(r"^已思考[：:]", line):
-                skip_thinking = True
-                current_lines = []
-                current_role = None
-            elif "本回答由 AI 生成" in line:
-                continue
-            elif skip_thinking:
-                continue
+            role_match = re.match(r"^\[(.+?)\]\s*(.*)", line)
+            if role_match:
+                if current_lines and current_role:
+                    content = "\n".join(current_lines).strip()
+                    if content:
+                        turns.append({"role": current_role, "content": content, "round": round_num})
+                role = role_match.group(1).strip()
+                if role in ("assistant", "user", "助手", "用户", "human", "ai", "助手", "用户", "human", "ai"):
+                    current_role = role
+                    rest = role_match.group(2).strip()
+                    current_lines = [rest] if rest else []
+                else:
+                    current_role = None
             elif current_role:
                 current_lines.append(line)
+        if current_lines and current_role:
+            content = "\n".join(current_lines).strip()
+            if content:
+                turns.append({"role": current_role, "content": content, "round": round_num})
 
-        flush()
-
-    return turns
-
+    # Merge consecutive same-role blocks (user-user or assistant-assistant)
+    merged: list[dict] = []
+    for turn in turns:
+        if merged and merged[-1]["role"] == turn["role"]:
+            merged[-1]["content"] += "\n" + turn["content"]
+        else:
+            merged.append(turn)
+    return merged
 
 def merge_turns_into_rounds(turns: list[dict]) -> list[dict]:
     """Merge user/assistant turns sharing the same round into one exchange."""
@@ -113,7 +94,7 @@ def merge_turns_into_rounds(turns: list[dict]) -> list[dict]:
         out.append({
             "round": rnd,
             "user": block.get("user", ""),
-            "assistant": block.get("assistant", ""),
+                   "assistant": block.get("assistant", ""),
         })
     return out
 

@@ -14,7 +14,17 @@ from __future__ import annotations
 import json, logging, os, sys, uuid
 from dataclasses import dataclass, field
 from datetime import datetime
+import json, logging, os, sys, uuid
+from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Callable
+
+_script_dir = os.path.dirname(os.path.abspath(__file__))
+_project_dir = os.path.dirname(_script_dir)
+for _d in ["core", "stores", "wander"]:
+    _p = os.path.join(_project_dir, _d)
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
 
 # Ensure Ember subdirectories are importable regardless of how this module is loaded
 _script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -42,7 +52,7 @@ class FormatProfile:
     convo_title_field: str = "name"
     convo_summary_field: str = "summary"
     sender_map: dict[str, str] = field(default_factory=lambda: {
-        "human": "???", "assistant": "????",
+        "human": "用户", "assistant": "助手",
     })
 
 
@@ -140,7 +150,7 @@ def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, s
             continue
         lines.append(f"[{sender}] {text}")
 
-    return title, "\n\n---\n\n".join(lines)
+    return title, "\n\n===EMBER===\n\n".join(lines)
 
 
 # ???? Batch importer ??????????????????????????????????????????????????????????????????????????????????????
