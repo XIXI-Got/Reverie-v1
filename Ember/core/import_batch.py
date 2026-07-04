@@ -1,0 +1,291 @@
+# ============================================================
+# Module: Batch Importer (import_batch.py)
+# Plugin-based directory importer for third-party data exports.
+# Detects format → maps to Ember's three-layer model.
+#
+# Supported formats:
+#   claude_export  — {conversations.json, memories.json, users.json}
+#
+# Extensible: add a new _DETECTORS entry for future platforms.
+# ============================================================
+
+from __future__ import annotations
+
+import json, logging, os, uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Callable
+
+logger = logging.getLogger("ember.import_batch")
+
+
+# ── Format profile: what a detected export provides ──────────
+
+@dataclass
+class FormatProfile:
+    format_name: str
+    source_label: str                       # e.g. "Claude 数据导出"
+    user_data: list[dict]                   # → ImpressionMemory
+    profile_text: str                       # → SummaryCard (single large context profile)
+    conversations: list[dict]               # → Chain → TopicSlicer → Card
+    convo_message_key: str = "chat_messages"
+    convo_sender_field: str = "sender"
+    convo_text_field: str = "text"
+    convo_title_field: str = "name"
+    convo_summary_field: str = "summary"
+    sender_map: dict[str, str] = field(default_factory=lambda: {
+        "human": "用户", "assistant": "助手",
+    })
+
+
+# ── Format detectors (pluggable) ─────────────────────────────
+
+def _detect_claude_export(dir_path: str) -> FormatProfile | None:
+    conv_path = os.path.join(dir_path, "conversations.json")
+    mem_path = os.path.join(dir_path, "memories.json")
+    user_path = os.path.join(dir_path, "users.json")
+    if not os.path.exists(conv_path) or not os.path.exists(mem_path):
+        return None
+
+    try:
+        with open(conv_path, "r", encoding="utf-8") as f:
+            convos = json.load(f)
+        with open(mem_path, "r", encoding="utf-8") as f:
+            memories = json.load(f)
+    except (json.JSONDecodeError, Exception):
+        return None
+
+    if not isinstance(convos, list) or not isinstance(memories, list):
+        return None
+
+    profile_text = ""
+    if memories:
+        profile_text = str(memories[0].get("conversations_memory", ""))
+
+    users = []
+    if os.path.exists(user_path):
+        try:
+            with open(user_path, "r", encoding="utf-8") as f:
+                users = json.load(f)
+        except Exception:
+            pass
+
+    return FormatProfile(
+        format_name="claude_export",
+        source_label="Claude 数据导出",
+        user_data=users,
+        profile_text=profile_text,
+        conversations=convos,
+    )
+
+
+_DETECTORS: list[Callable[[str], FormatProfile | None]] = [
+    _detect_claude_export,
+]
+
+
+def detect_format(dir_path: str) -> FormatProfile | None:
+    """Auto-detect export format by examining directory contents."""
+    for detector in _DETECTORS:
+        profile = detector(dir_path)
+        if profile:
+            return profile
+    return None
+
+
+# ── Layer mappers: Claude format → Ember data model ──────────
+
+def map_user_to_impression(user: dict) -> dict:
+    return {
+        "full_name": str(user.get("full_name", "")),
+        "email": str(user.get("email_address", "")),
+    }
+
+
+def map_profile_text_to_card(text: str) -> dict:
+    """Map the large context profile blob to a single SummaryCard-like dict."""
+    first_line = text.split("\n", 1)[0] if text else ""
+    title = first_line.strip("* ").strip()[:80] or "个人档案"
+    return {
+        "id": "profile_" + uuid.uuid4().hex[:8],
+        "title": title,
+        "summary": text[:3000],
+        "content": text,
+        "category": "personal",
+        "keywords": ["个人档案", "背景", "context"],
+        "importance": 0.9,
+    }
+
+
+def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, str]:
+    """Claude chat_messages → [sender] text blocks. Returns (title, body)."""
+    msgs = conv.get(profile.convo_message_key, [])
+    title = str(conv.get(profile.convo_title_field, "") or "").strip()[:80] or "未命名对话"
+    sender_map = profile.sender_map
+
+    lines = []
+    for m in msgs:
+        sender_raw = str(m.get(profile.convo_sender_field, "unknown"))
+        sender = sender_map.get(sender_raw, sender_raw)
+        text = str(m.get(profile.convo_text_field, "") or "").strip()
+        if not text:
+            continue
+        lines.append(f"[{sender}] {text}")
+
+    return title, "\n\n---\n\n".join(lines)
+
+
+# ── Batch importer ───────────────────────────────────────────
+
+class BatchImporter:
+    """Orchestrate full directory import: detect → map → store."""
+
+    def __init__(self, config: dict, api_base: str = ""):
+        self.config = config
+        self.api_base = api_base
+        self.results: dict[str, Any] = {}
+
+    async def import_directory(self, dir_path: str, *, apply_slice: bool = True) -> dict:
+        profile = detect_format(dir_path)
+        if not profile:
+            return {"error": "unrecognized_format", "message": "No compatible export format found in directory"}
+
+        self.results = {"format": profile.format_name, "source": profile.source_label}
+        logger.info("Batch import: detected %s from %s", profile.format_name, dir_path)
+
+        # Layer 1: User profile → ImpressionMemory
+        import_result = await self._import_profile(profile)
+        self.results["profile"] = import_result
+
+        # Layer 2: Context profile → SummaryCard
+        card_result = await self._import_context_card(profile)
+        self.results["context_card"] = card_result
+
+        # Layer 3: Conversations → Chain → TopicSlicer → Cards
+        convo_results = await self._import_conversations(profile, apply_slice=apply_slice)
+        self.results["conversations"] = convo_results
+
+        return self.results
+
+    async def _import_profile(self, profile: FormatProfile) -> dict:
+        if not profile.user_data:
+            return {"status": "skipped", "reason": "no user data"}
+        try:
+            from impression_store import ImpressionStore
+            store = ImpressionStore(self.config)
+            user = profile.user_data[0]
+            name = user.get("full_name", user.get("email_address", "unknown"))
+            impression = await store.get_impression(name)
+            if not impression:
+                from ember_types import ImpressionMemory
+                impression = ImpressionMemory(
+                    user_id=name,
+                    occupation=name,
+                    communication_style="casual",
+                )
+            # Update with import data
+            info = map_user_to_impression(user)
+            if info.get("full_name"):
+                impression.occupation = info["full_name"]
+            await store.save_impression(impression)
+            logger.info("Batch import: saved impression for %s", name)
+            return {"status": "ok", "user_id": name}
+        except Exception as e:
+            logger.warning("Batch import: profile failed: %s", e)
+            return {"status": "error", "error": str(e)}
+
+    async def _import_context_card(self, profile: FormatProfile) -> dict:
+        if not profile.profile_text.strip():
+            return {"status": "skipped", "reason": "no profile text"}
+        try:
+            from card_store import CardStore
+            card_data = map_profile_text_to_card(profile.profile_text)
+            store = CardStore(self.config)
+            saved_id = store.save(card_data)
+            logger.info("Batch import: saved context profile card %s", saved_id)
+            return {"status": "ok", "card_id": saved_id}
+        except Exception as e:
+            logger.warning("Batch import: context card failed: %s", e)
+            return {"status": "error", "error": str(e)}
+
+    async def _import_conversations(self, profile: FormatProfile, *, apply_slice: bool) -> dict:
+        results = []
+        ok, fail, skip = 0, 0, 0
+
+        for i, conv in enumerate(profile.conversations):
+            title, body = map_conversation_to_text(conv, profile)
+            if not body.strip():
+                skip += 1
+                results.append({"index": i, "title": title, "status": "skipped", "reason": "empty"})
+                continue
+
+            if self.api_base:
+                ok_count, fail_count = await self._import_via_api(body, title, apply_slice, i, results)
+                ok += ok_count
+                fail += fail_count
+            else:
+                # Direct import via pipeline
+                local_ok = await self._import_via_pipeline(body, title, apply_slice, i, results)
+                if local_ok:
+                    ok += 1
+                else:
+                    fail += 1
+
+        return {"total": len(profile.conversations), "ok": ok, "failed": fail, "skipped": skip, "items": results}
+
+    async def _import_via_api(self, body: str, title: str, apply_slice: bool, idx: int, results: list) -> tuple[int, int]:
+        import urllib.request
+        payload = json.dumps({
+            "text": body,
+            "title": title[:80],
+            "memory_group_label": "记忆导入",
+            "apply_slice": apply_slice,
+        }, ensure_ascii=False).encode("utf-8")
+
+        try:
+            req = urllib.request.Request(
+                f"{self.api_base}/api/import/conversation",
+                data=payload,
+                headers={"Content-Type": "application/json; charset=utf-8"},
+                method="POST",
+            )
+            resp = urllib.request.urlopen(req, timeout=120)
+            r = json.loads(resp.read())
+            mgid = r.get("data", {}).get("memory_group_id", "?")
+            status = r.get("data", {}).get("slice_status", "?")
+            logger.info("Batch import [%d]: %s → group=%s slice=%s", idx, title[:30], mgid, status)
+            results.append({"index": idx, "title": title[:40], "status": "ok", "group_id": mgid})
+            return 1, 0
+        except Exception as e:
+            logger.warning("Batch import [%d]: API fail: %s", idx, e)
+            results.append({"index": idx, "title": title[:40], "status": "error", "error": str(e)[:100]})
+            return 0, 1
+
+    async def _import_via_pipeline(self, body: str, title: str, apply_slice: bool, idx: int, results: list) -> bool:
+        try:
+            from import_conversation import ImportConversationPipeline
+            pipeline = ImportConversationPipeline(self.config)
+            r = await pipeline.import_text(body, title=title, apply_slice=apply_slice)
+            logger.info("Batch import [%d]: %s → %s", idx, title[:30], r.get("memory_group_id", "?"))
+            results.append({"index": idx, "title": title[:40], "status": "ok"})
+            return True
+        except Exception as e:
+            logger.warning("Batch import [%d]: pipeline fail: %s", idx, e)
+            results.append({"index": idx, "title": title[:40], "status": "error", "error": str(e)[:100]})
+            return False
+
+
+# ── Standalone runner（命令行直接调用）───────────────────────
+
+async def _run_import(dir_path: str) -> None:
+    from utils import load_config
+    config = load_config()
+    importer = BatchImporter(config)
+    r = await importer.import_directory(dir_path)
+    print(json.dumps(r, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    import asyncio, sys
+    path = sys.argv[1] if len(sys.argv) > 1 else "."
+    asyncio.run(_run_import(path))

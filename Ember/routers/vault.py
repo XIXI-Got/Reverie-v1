@@ -372,3 +372,32 @@ async def get_card(card_id: str):
     except Exception as e:
         logger.exception("get_card failed")
         return _err(f"get card error: {e}", 500)
+
+
+@router.post("/api/import/batch")
+async def batch_import_directory(payload: dict = Body(...)):
+    """
+    Import an entire export directory (auto-detect format).
+    Supports: claude_export ({conversations.json, memories.json, users.json}).
+
+    Body: {"dir_path": "D:/AI/记录/batch-xxx", "apply_slice": true}
+    """
+    try:
+        dir_path = str(payload.get("dir_path") or "").strip()
+        if not dir_path:
+            return _err("dir_path is required", 422)
+        if not os.path.isdir(dir_path):
+            return _err(f"Directory not found: {dir_path}", 404)
+
+        apply_slice = bool(payload.get("apply_slice", True))
+
+        from import_batch import BatchImporter
+        importer = BatchImporter(config, api_base=f"http://localhost:{os.environ.get('API_PORT','8080')}")
+        result = await importer.import_directory(dir_path, apply_slice=apply_slice)
+        return _ok(result)
+    except Exception as e:
+        logger.exception("batch_import_directory failed")
+        return _err(f"batch import error: {e}", 500)
+
+
+import os
