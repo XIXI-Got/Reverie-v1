@@ -381,6 +381,10 @@ class DecayEngine:
         if metadata.get("pinned") or metadata.get("protected"):
             return 999.0
 
+        # --- Active decisions (unresolved): exempt from decay like pinned ---
+        if metadata.get("type") == "decision" and not metadata.get("resolved", False):
+            return 999.0
+
         # --- Permanent buckets never decay ---
         if metadata.get("type") == "permanent":
             return 999.0
@@ -479,12 +483,16 @@ class DecayEngine:
                 continue
             if meta.get("immutable"):
                 continue
+            # Active decisions stay in dynamic/ until explicitly resolved
+            if meta.get("type") == "decision" and not meta.get("resolved", False):
+                continue
 
             checked += 1
 
             # --- Auto-resolve: imp≤4 + >30 days old + not resolved → auto resolve ---
             # --- 自动结案：重要度≤4 + 超过30天 + 未解决 → 自动 resolve ---
-            if not meta.get("resolved", False):
+            # Decision buckets never auto-resolve; only trace(resolved=1) retires them.
+            if not meta.get("resolved", False) and meta.get("type") != "decision":
                 imp = int(meta.get("importance", 5))
                 last_active_str = meta.get("last_active", meta.get("created", ""))
                 try:

@@ -527,8 +527,9 @@ async def breath(
     importance_min: int = -1,
     include_adjacent_chunks: bool = False,
     use_context: bool = True,
+    project_id: str = "",
 ) -> str:
-    """检索/浮现记忆。不传query或传空=自动浮现,有query=关键词检索。max_tokens控制返回总token上限(默认10000)。domain逗号分隔,valence/arousal 0~1(-1忽略)。max_results控制返回数量上限(默认20,最大50)。importance_min>=1时按重要度批量拉取(不走语义搜索,按importance降序返回最多20条)。include_adjacent_chunks=true 时若命中 chunk 会自动带上同 parent_id 的相邻 chunk（前后各 adjacent_window 个），结果中用 [chunk:parent#idx] 标注来源。
+    """检索/浮现记忆。不传query或传空=自动浮现,有query=关键词检索。project_id=项目标识(小写规范化);传project_id时硬过滤仅返回该项目记忆;空query+project_id=项目上下文回放(按衰减分排序)。max_tokens控制返回总token上限(默认10000)。domain逗号分隔,valence/arousal 0~1(-1忽略)。max_results控制返回数量上限(默认20,最大50)。importance_min>=1时按重要度批量拉取(不走语义搜索,按importance降序返回最多20条)。include_adjacent_chunks=true 时若命中 chunk 会自动带上同 parent_id 的相邻 chunk（前后各 adjacent_window 个），结果中用 [chunk:parent#idx] 标注来源。
 Phase 7 增强：有 query 时默认启用上下文感知（拼接 buffer 最近 3 轮，权重低于主 query，可用 use_context=false 单次关闭）；内部采用 BM25+cosine 加权融合 + 时间激活因子重排（config: retrieval.* 控制），排序优于旧版直接合并。"""
     await decay_engine.ensure_started()
 
@@ -549,6 +550,7 @@ Phase 7 增强：有 query 时默认启用上下文感知（拼接 buffer 最近
         context_suffix=context_suffix,
         use_context=use_context,
         for_chat=False,
+        project_id=project_id,
     )
 
     webhook = data.get("webhook")
@@ -574,7 +576,9 @@ async def hold(
     project_id: str = "",
     x_meta_json: str = "",
 ) -> str:
-    """存储单条记忆,自动打标+合并。tags逗号分隔,importance 1-10。pinned=True创建永久钉选桶。feel=True存储你的第一人称感受(不参与普通浮现)。source_bucket=被消化的记忆桶ID(feel模式下,标记源记忆为已消化)。project_id=项目标识(小写规范化,用于隔离合并/去重;空=全局)。x_meta_json=JSON对象字符串,透传结构化字段(如why/session_id/outcome),不参与检索打分,最大8KB。"""
+    """存储单条记忆,自动打标+合并。tags逗号分隔,importance 1-10。pinned=True创建永久钉选桶。feel=True存储你的第一人称感受(不参与普通浮现)。source_bucket=被消化的记忆桶ID(feel模式下,标记源记忆为已消化)。project_id=项目标识(小写规范化,用于隔离合并/去重;空=全局)。x_meta_json=JSON对象字符串,透传结构化字段,不参与检索打分,最大8KB。
+
+    决策记忆(type=decision,存于dynamic/): 通过API传bucket_type=decision创建; frontmatter设resolved=false表示仍有效(still_valid,无独立字段)。x_meta约定: why(理由), alternatives(备选方案数组), outcome(结果,后续trace更新), session_id(来源会话)。失效时用trace(bucket_id, resolved=1); outcome更新用bucket update的x_meta。未resolved的decision桶衰减周期不归档。"""
     await decay_engine.ensure_started()
     if not content or not content.strip():
         return "内容为空，无法存储。"

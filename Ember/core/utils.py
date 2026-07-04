@@ -581,7 +581,12 @@ def normalize_project_id(project_id: str | None) -> str:
 
 
 def validate_x_meta(x_meta: dict | None) -> dict | None:
-    """Validate x_meta: JSON-serializable dict, total size ≤ 8KB."""
+    """Validate x_meta: JSON-serializable dict, total size ≤ 8KB.
+
+    Pass-through slot for structured fields (not indexed, not scored).
+    Decision memories (type=decision) convention: why, alternatives, outcome,
+    session_id. Validity uses frontmatter ``resolved`` (false = still_valid).
+    """
     if x_meta is None:
         return None
     if not isinstance(x_meta, dict):

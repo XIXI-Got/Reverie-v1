@@ -80,6 +80,9 @@ class BucketManager:
         "inspiration", "openness", "novelty",
     })
     COUNT_SCORE_KEYS = frozenset({"feedback_count", "retrieval_count", "version"})
+    VALID_BUCKET_TYPES = frozenset({
+        "dynamic", "permanent", "feel", "knowledge", "chunk", "decision",
+    })
 
     def __init__(self, config: dict, embedding_engine=None):
         # --- Read storage paths from config / 从配置中读取存储路径 ---
@@ -194,13 +197,37 @@ class BucketManager:
         Create a new memory bucket, return bucket ID.
         创建一个新的记忆桶，返回桶 ID。
 
+        bucket_type must be one of VALID_BUCKET_TYPES. ``decision`` stores under
+        dynamic/ (same as dynamic) and marks structured project decisions.
+
         pinned/protected=True: bucket won't be merged, decayed, or have importance changed.
         Importance is locked to 10 for pinned/protected buckets.
         pinned/protected 桶不参与合并与衰减，importance 强制锁定为 10。
 
         custom_scores: 维度评分 dict（interest/inspiration/openness/certainty/novelty）。
         See SCHEMA.md §2.7 for fields and defaults.
+
+        Decision memories (type=decision) store structured fields in x_meta only
+        (no new frontmatter keys). Convention::
+
+            type: decision
+            project_id: <agent project>
+            resolved: false          # false = still_valid; true = superseded
+            x_meta:
+              why: "<rationale>"
+              alternatives: ["<option B>", ...]
+              outcome: ""             # fill later via trace / update
+              session_id: "<session>"
+
+        ``still_valid`` is not a separate field: ``resolved=false`` means the
+        decision is still in effect; flip with trace(resolved=1) when obsolete.
         """
+        bucket_type = str(bucket_type or "dynamic").strip().lower()
+        if bucket_type not in self.VALID_BUCKET_TYPES:
+            raise ValueError(
+                f"Invalid bucket_type {bucket_type!r}; "
+                f"must be one of {sorted(self.VALID_BUCKET_TYPES)}"
+            )
         bucket_id = generate_bucket_id()
         bucket_name = sanitize_name(name) if name else bucket_id
         # feel buckets are allowed to have empty domain; others default to ["未分类"]

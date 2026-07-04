@@ -256,6 +256,10 @@ core/network_graph.py
 
 ## 附录：整体验收回归清单（全部工单合入后）
 
+### 决策记忆（type=decision，P2）
+
+Agent 写入结构化决策时 `bucket_type=decision`（存 `dynamic/`，不新开目录）。结构化字段放 `x_meta`，不扩展 frontmatter 白名单：`why`（理由）、`alternatives`（备选数组）、`outcome`（结果，后续 trace/update 填写）、`session_id`（来源会话）。有效性复用 `resolved`：`resolved=false` 即 still_valid（决策仍生效），`trace(resolved=1)` 标记失效；未 resolved 的 decision 桶在衰减周期中豁免归档（同 pinned），resolved 后按正常衰减归档。
+
 1. 首装流程：设密码 → 登录 → 改密码 → 登出。
 2. 聊天：新建会话 → 流式回复 → 记忆浮现注入 → 事件落 EventStore。
 3. 导入：粘贴对话 → 切片 → 卡片出现在 Vault → `ember_embeddings.db` 有 card 向量。
