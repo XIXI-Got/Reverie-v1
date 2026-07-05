@@ -213,6 +213,50 @@ async def slice_imported_chain(chain_id: str, payload: dict = Body(default={})):
         logger.exception("slice_imported_chain failed")
         return _err(f"slice chain error: {e}", 500)
 
+@router.post("/api/import/slice/backfill")
+async def backfill_import_slices(payload: dict = Body(default={})):
+    """Queue serial background slice for all pending/failed import chains."""
+    try:
+        from chain_store import ChainStore
+        from import_conversation import ImportConversationPipeline, find_backfill_slice_targets
+
+        group_id = payload.get("group_id")
+        group_id_s = str(group_id).strip() if group_id else None
+        raw_statuses = payload.get("statuses")
+        if raw_statuses is None:
+            statuses = {"pending", "failed"}
+        elif isinstance(raw_statuses, list):
+            statuses = {str(s) for s in raw_statuses if str(s).strip()}
+        else:
+            return _err("statuses must be a list", 422)
+        if not statuses:
+            return _err("statuses must not be empty", 422)
+
+        chains = ChainStore(config)
+        targets = await asyncio.to_thread(
+            find_backfill_slice_targets, chains, statuses, group_id_s
+        )
+        chain_ids = [cid for cid, _title, _n, _st in targets]
+        if not chain_ids:
+            return _ok({"queued": 0, "chain_ids": []})
+
+        pipeline = ImportConversationPipeline(config, ember_embedding=ember_embedding)
+
+        async def _run_serial_backfill() -> None:
+            for cid in chain_ids:
+                try:
+                    await pipeline.run_slice_now(cid)
+                except Exception:
+                    logger.exception("backfill slice failed chain=%s", cid)
+
+        asyncio.create_task(_run_serial_backfill())
+        return _ok({"queued": len(chain_ids), "chain_ids": chain_ids})
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
+    except Exception as e:
+        logger.exception("backfill_import_slices failed")
+        return _err(f"slice backfill error: {e}", 500)
+
 @router.delete("/api/memory-groups/{group_id}/imported-chain")
 async def delete_memory_group_imported_chain(group_id: str):
     """Delete imported dialogue chain(s) and sliced cards in a group so it can be re-imported."""
