@@ -780,13 +780,13 @@ export const api = {
     }),
 
   batchImport: (payload: { dir_path: string; apply_slice?: boolean }) =>
-    apiFetch<any>('/api/import/batch', {
+    apiFetch<BatchImportResult>('/api/import/batch', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   batchUpload: (formData: FormData) =>
-    apiFetch<any>('/api/import/batch/upload', {
+    apiFetch<BatchImportResult>('/api/import/batch/upload', {
       method: 'POST',
       body: formData,
       headers: {},  // let browser set Content-Type with boundary
@@ -1297,6 +1297,28 @@ export interface MemorySegmentSummary {
   topic_labels?: string[]
   card_titles?: string[]
   cards?: MemorySegmentCardSummary[]
+}
+
+export interface BatchImportConversationItem {
+  index: number
+  title: string
+  status: 'ok' | 'error' | 'skipped'
+  error?: string
+  reason?: string
+  group_id?: string
+}
+
+export interface BatchImportConversationsResult {
+  total?: number
+  ok?: number
+  failed?: number
+  skipped?: number
+  items?: BatchImportConversationItem[]
+}
+
+export interface BatchImportResult {
+  conversations?: BatchImportConversationsResult
+  context_card?: { status: string; card_id?: string; error?: string }
 }
 
 export interface ImportConversationPayload {

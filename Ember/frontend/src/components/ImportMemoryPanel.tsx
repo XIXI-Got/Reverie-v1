@@ -134,9 +134,21 @@ export function ImportMemoryPanel({
           formData.append('files', f, f.webkitRelativePath || f.name)
         }
         formData.append('apply_slice', String(batchApplySlice))
-        await api.batchUpload(formData)
+        const result = await api.batchUpload(formData)
+        const c = result.conversations ?? {}
+        let msg = `导入完成：成功 ${c.ok ?? 0} / 失败 ${c.failed ?? 0} / 跳过 ${c.skipped ?? 0}`
+        if ((c.failed ?? 0) > 0) {
+          const failedItems = (c.items ?? [])
+            .filter(item => item.status === 'error')
+            .slice(0, 5)
+          if (failedItems.length > 0) {
+            msg += '\n' + failedItems
+              .map(item => `· ${item.title}${item.error ? `: ${item.error}` : ''}`)
+              .join('\n')
+          }
+        }
         onRefresh?.()
-        setBatchMsg(`完成：上传并导入了 ${batchFiles.length} 个文件`)
+        setBatchMsg(msg)
         onImported?.(null as any)  // trigger parent refresh
       } else {
         // Fallback: use directory path (for local API access)
