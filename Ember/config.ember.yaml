@@ -480,6 +480,24 @@ surfacing:
       - 在吗
 
 # ============================================================
+# Import conversation settings / 导入对话设置
+# ============================================================
+import:
+  keep_recent_turns: 2          # 保留最近N轮不做切片（保持尾端对话原生可续写）
+  slice_if_turns_gt: 2          # 超过N轮即触发卡片切片（原默认5，太高的阈值导致短对话无卡片）
+
+# ============================================================
+# Topic Slicing / LLM 对话切片设置
+# ============================================================
+topic_slicing:
+  model: "deepseek-chat"        # deepseek-chat 比 v4-pro 更快更便宜
+  base_url: "https://api.deepseek.com/v1"
+  thinking_enabled: false       # 关闭 thinking mode，切片不需要深度推理
+  timeout_seconds: 300
+  max_nodes_per_card: 6         # 每张卡片最多包含几个节点
+  auto_split_oversized: true    # 超大卡片自动拆分
+
+# ============================================================
 # M1: Git snapshots of buckets_dir memory content
 # ============================================================
 snapshot:

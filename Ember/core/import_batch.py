@@ -1,32 +1,23 @@
 # ============================================================
 # Module: Batch Importer (import_batch.py)
 # Plugin-based directory importer for third-party data exports.
-# Detects format ?? maps to Ember's three-layer model.
+# Detects format and maps to Ember's three-layer model.
 #
 # Supported formats:
-#   claude_export  ?? {conversations.json, memories.json, users.json}
+#   claude_export — {conversations.json, memories.json, users.json}
 #
 # Extensible: add a new _DETECTORS entry for future platforms.
 # ============================================================
 
 from __future__ import annotations
 
-import json, logging, os, sys, uuid
+import json
+import logging
+import os
+import sys
 from dataclasses import dataclass, field
-from datetime import datetime
-import json, logging, os, sys, uuid
-from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any, Callable
 
-_script_dir = os.path.dirname(os.path.abspath(__file__))
-_project_dir = os.path.dirname(_script_dir)
-for _d in ["core", "stores", "wander"]:
-    _p = os.path.join(_project_dir, _d)
-    if os.path.isdir(_p) and _p not in sys.path:
-        sys.path.insert(0, _p)
-
-# Ensure Ember subdirectories are importable regardless of how this module is loaded
 _script_dir = os.path.dirname(os.path.abspath(__file__))
 _project_dir = os.path.dirname(_script_dir)
 for _d in ["core", "stores", "wander"]:
@@ -41,15 +32,15 @@ PROFILE_GROUP_ID = "mg_import_profile"
 PROFILE_GROUP_LABEL = "导入档案"
 
 
-# ???? Format profile: what a detected export provides ????????????????????
+# --- Format profile: what a detected export provides ---
 
 @dataclass
 class FormatProfile:
     format_name: str
-    source_label: str                       # e.g. "Claude ???????"
-    user_data: list[dict]                   # ?? ImpressionMemory
-    profile_text: str                       # ?? SummaryCard (single large context profile)
-    conversations: list[dict]               # ?? Chain ?? TopicSlicer ?? Card
+    source_label: str                       # e.g. "Claude 官方导出"
+    user_data: list[dict]                   # → ImpressionMemory
+    profile_text: str                       # → SummaryCard (single large context profile)
+    conversations: list[dict]               # → Chain → TopicSlicer → Card
     convo_message_key: str = "chat_messages"
     convo_sender_field: str = "sender"
     convo_text_field: str = "text"
@@ -60,7 +51,7 @@ class FormatProfile:
     })
 
 
-# ???? Format detectors (pluggable) ??????????????????????????????????????????????????????????
+# --- Format detectors (pluggable) ---
 
 def _detect_claude_export(dir_path: str) -> FormatProfile | None:
     conv_path = os.path.join(dir_path, "conversations.json")
@@ -94,7 +85,7 @@ def _detect_claude_export(dir_path: str) -> FormatProfile | None:
 
     return FormatProfile(
         format_name="claude_export",
-        source_label="Claude ???????",
+        source_label="Claude 官方导出",
         user_data=users,
         profile_text=profile_text,
         conversations=convos,
@@ -115,7 +106,7 @@ def detect_format(dir_path: str) -> FormatProfile | None:
     return None
 
 
-# ???? Layer mappers: Claude format ?? Ember data model ????????????????????
+# --- Layer mappers: Claude format → Ember data model ---
 
 def map_user_to_impression(user: dict) -> dict:
     return {
@@ -190,7 +181,7 @@ def map_conversation_to_rounds(conv: dict, profile: FormatProfile) -> tuple[str,
 
 
 def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, str]:
-    """Claude chat_messages ?? [sender] text blocks. Returns (title, body)."""
+    """Claude chat_messages → [sender] text blocks. Returns (title, body)."""
     msgs = conv.get(profile.convo_message_key, [])
     title = str(conv.get(profile.convo_title_field, "") or "").strip()[:80] or "Untitled"
     sender_map = profile.sender_map
@@ -207,14 +198,13 @@ def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, s
     return title, "\n\n===EMBER===\n\n".join(lines)
 
 
-# ???? Batch importer ??????????????????????????????????????????????????????????????????????????????????????
+# --- Batch importer ---
 
 class BatchImporter:
-    """Orchestrate full directory import: detect ?? map ?? store."""
+    """Orchestrate full directory import: detect → map → store."""
 
-    def __init__(self, config: dict, api_base: str = "", *, ember_embedding=None):
+    def __init__(self, config: dict, *, ember_embedding=None):
         self.config = config
-        self.api_base = api_base
         self.ember_embedding = ember_embedding
         self.results: dict[str, Any] = {}
 
@@ -274,15 +264,15 @@ class BatchImporter:
         self.results = {"format": profile.format_name, "source": profile.source_label}
         logger.info("Batch import: detected %s from %s", profile.format_name, dir_path)
 
-        # Layer 1: User profile ?? ImpressionMemory
+        # Layer 1: User profile → ImpressionMemory
         import_result = await self._import_profile(profile)
         self.results["profile"] = import_result
 
-        # Layer 2: Context profile ?? SummaryCard
+        # Layer 2: Context profile → SummaryCard
         card_result = await self._import_context_card(profile)
         self.results["context_card"] = card_result
 
-        # Layer 3: Conversations ?? Chain ?? TopicSlicer ?? Cards
+        # Layer 3: Conversations → Chain → TopicSlicer → Cards
         convo_results = await self._import_conversations(profile, apply_slice=apply_slice)
         self.results["conversations"] = convo_results
 
@@ -387,48 +377,15 @@ class BatchImporter:
                 results.append({"index": i, "title": title, "status": "skipped", "reason": "empty"})
                 continue
 
-            if self.api_base:
-                ok_count, fail_count = await self._import_via_api(body, title, apply_slice, i, results)
-                ok += ok_count
-                fail += fail_count
+            local_ok = await self._import_via_pipeline(
+                rounds, title, apply_slice, i, results, source_ref=conv_uuid or None,
+            )
+            if local_ok:
+                ok += 1
             else:
-                local_ok = await self._import_via_pipeline(
-                    rounds, title, apply_slice, i, results, source_ref=conv_uuid or None,
-                )
-                if local_ok:
-                    ok += 1
-                else:
-                    fail += 1
+                fail += 1
 
         return {"total": len(profile.conversations), "ok": ok, "failed": fail, "skipped": skip, "items": results}
-
-    async def _import_via_api(self, body: str, title: str, apply_slice: bool, idx: int, results: list) -> tuple[int, int]:
-        import urllib.request
-        payload = json.dumps({
-            "text": body,
-            "title": title[:80],
-            "memory_group_label": "??????",
-            "apply_slice": apply_slice,
-        }, ensure_ascii=False).encode("utf-8")
-
-        try:
-            req = urllib.request.Request(
-                f"{self.api_base}/api/import/conversation",
-                data=payload,
-                headers={"Content-Type": "application/json; charset=utf-8"},
-                method="POST",
-            )
-            resp = urllib.request.urlopen(req, timeout=120)
-            r = json.loads(resp.read())
-            mgid = r.get("data", {}).get("memory_group_id", "?")
-            status = r.get("data", {}).get("slice_status", "?")
-            logger.info("Batch import [%d]: %s ?? group=%s slice=%s", idx, title[:30], mgid, status)
-            results.append({"index": idx, "title": title[:40], "status": "ok", "group_id": mgid})
-            return 1, 0
-        except Exception as e:
-            logger.warning("Batch import [%d]: API fail: %s", idx, e)
-            results.append({"index": idx, "title": title[:40], "status": "error", "error": str(e)[:100]})
-            return 0, 1
 
     async def _import_via_pipeline(
         self,
@@ -450,7 +407,7 @@ class BatchImporter:
                 apply_slice=apply_slice,
                 source_ref=source_ref,
             )
-            logger.info("Batch import [%d]: %s ?? %s", idx, title[:30], r.get("memory_group_id", "?"))
+            logger.info("Batch import [%d]: %s → %s", idx, title[:30], r.get("memory_group_id", "?"))
             results.append({
                 "index": idx,
                 "title": title[:40],
@@ -465,7 +422,7 @@ class BatchImporter:
             return False
 
 
-# ???? Standalone runner?????????????????????????????????????????????????????????????
+# --- Standalone runner ---
 
 async def _run_import(dir_path: str) -> None:
     from utils import load_config
