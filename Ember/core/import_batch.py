@@ -135,6 +135,56 @@ def map_profile_text_to_card(text: str) -> dict:
     }
 
 
+def map_conversation_to_rounds(conv: dict, profile: FormatProfile) -> tuple[str, list[dict]]:
+    """Map Claude chat_messages directly to user/assistant dialogue rounds."""
+    msgs = conv.get(profile.convo_message_key, [])
+    title = str(conv.get(profile.convo_title_field, "") or "").strip()[:80] or "Untitled"
+
+    _sender_to_role = {"human": "user", "assistant": "assistant"}
+    merged_turns: list[dict] = []
+    for m in msgs:
+        sender_raw = str(m.get(profile.convo_sender_field, "unknown"))
+        role = _sender_to_role.get(sender_raw)
+        if not role:
+            continue
+        text = str(m.get(profile.convo_text_field, "") or "").strip()
+        if not text:
+            continue
+        turn: dict = {"role": role, "content": text}
+        created_at = m.get("created_at")
+        if created_at:
+            turn["created_at"] = created_at
+        if merged_turns and merged_turns[-1]["role"] == role:
+            merged_turns[-1]["content"] += "\n" + text
+        else:
+            merged_turns.append(turn)
+
+    rounds: list[dict] = []
+    round_num = 0
+    i = 0
+    while i < len(merged_turns):
+        round_num += 1
+        rnd: dict = {"round": round_num, "user": "", "assistant": ""}
+        t = merged_turns[i]
+        if t["role"] == "user":
+            rnd["user"] = t["content"]
+            if t.get("created_at"):
+                rnd["created_at"] = t["created_at"]
+            i += 1
+            if i < len(merged_turns) and merged_turns[i]["role"] == "assistant":
+                rnd["assistant"] = merged_turns[i]["content"]
+                i += 1
+        elif t["role"] == "assistant":
+            rnd["assistant"] = t["content"]
+            if t.get("created_at"):
+                rnd["created_at"] = t["created_at"]
+            i += 1
+        if rnd["user"] or rnd["assistant"]:
+            rounds.append(rnd)
+
+    return title, rounds
+
+
 def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, str]:
     """Claude chat_messages ?? [sender] text blocks. Returns (title, body)."""
     msgs = conv.get(profile.convo_message_key, [])
@@ -231,8 +281,8 @@ class BatchImporter:
         ok, fail, skip = 0, 0, 0
 
         for i, conv in enumerate(profile.conversations):
-            title, body = map_conversation_to_text(conv, profile)
-            if not body.strip():
+            title, rounds = map_conversation_to_rounds(conv, profile)
+            if not rounds or not any(r.get("user") or r.get("assistant") for r in rounds):
                 skip += 1
                 results.append({"index": i, "title": title, "status": "skipped", "reason": "empty"})
                 continue
@@ -242,8 +292,7 @@ class BatchImporter:
                 ok += ok_count
                 fail += fail_count
             else:
-                # Direct import via pipeline
-                local_ok = await self._import_via_pipeline(body, title, apply_slice, i, results)
+                local_ok = await self._import_via_pipeline(rounds, title, apply_slice, i, results)
                 if local_ok:
                     ok += 1
                 else:
@@ -279,11 +328,16 @@ class BatchImporter:
             results.append({"index": idx, "title": title[:40], "status": "error", "error": str(e)[:100]})
             return 0, 1
 
-    async def _import_via_pipeline(self, body: str, title: str, apply_slice: bool, idx: int, results: list) -> bool:
+    async def _import_via_pipeline(self, rounds: list[dict], title: str, apply_slice: bool, idx: int, results: list) -> bool:
         try:
             from import_conversation import ImportConversationPipeline
             pipeline = ImportConversationPipeline(self.config)
-            r = await pipeline.import_text(body, title=title, apply_slice=apply_slice)
+            r = await pipeline.import_rounds(
+                rounds,
+                title=title,
+                source="import:claude-export",
+                apply_slice=apply_slice,
+            )
             logger.info("Batch import [%d]: %s ?? %s", idx, title[:30], r.get("memory_group_id", "?"))
             results.append({"index": idx, "title": title[:40], "status": "ok"})
             return True

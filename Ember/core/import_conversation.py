@@ -23,6 +23,12 @@ def _import_cfg(config: dict) -> dict:
     return config.get("import", {}) or {}
 
 
+_ROLE_ALIASES = {
+    "用户": "user", "human": "user", "user": "user", "我": "user",
+    "助手": "assistant", "ai": "assistant", "assistant": "assistant",
+}
+
+
 def parse_deepseek_chat(text: str) -> list[dict]:
     """Parse DeepSeek chat export style with toleration for damaged Chinese. Fixed for batch import."""
     turns: list[dict] = []
@@ -36,7 +42,9 @@ def parse_deepseek_chat(text: str) -> list[dict]:
         if not block:
             continue
         round_num += 1
-        if "," in block or "," in block:
+        # Skip CSV-like metadata lines (only if the block has no role markers at all)
+        first_line = block.split("\n", 1)[0].strip()
+        if ("," in first_line or "，" in first_line) and not re.match(r"^\[(.+?)\]", first_line):
             continue
         lines = block.split("\n")
         current_role: str | None = None
@@ -48,8 +56,10 @@ def parse_deepseek_chat(text: str) -> list[dict]:
                     content = "\n".join(current_lines).strip()
                     if content:
                         turns.append({"role": current_role, "content": content, "round": round_num})
-                role = role_match.group(1).strip()
-                if role in ("assistant", "user", "助手", "用户", "human", "ai", "助手", "用户", "human", "ai"):
+                raw_role = role_match.group(1).strip()
+                lookup_key = raw_role.lower() if raw_role.isascii() else raw_role
+                role = _ROLE_ALIASES.get(lookup_key)
+                if role:
                     current_role = role
                     rest = role_match.group(2).strip()
                     current_lines = [rest] if rest else []
@@ -174,9 +184,9 @@ class ImportConversationPipeline:
         turns = parse_deepseek_chat(text)
         return merge_turns_into_rounds(turns)
 
-    async def import_text(
+    async def import_rounds(
         self,
-        text: str,
+        rounds: list[dict],
         *,
         title: str | None = None,
         source: str = "import:deepseek-txt",
@@ -185,17 +195,17 @@ class ImportConversationPipeline:
         memory_group_label: str | None = None,
         memory_group_id: str | None = None,
         source_ref: str | None = None,
+        text: str | None = None,
     ) -> dict[str, Any]:
         """
-        Parse → save chain → slice older turns if long enough.
+        Save pre-parsed dialogue rounds → chain → optional topic slice.
 
         Tail ``keep_recent_turns`` nodes stay full text on the chain (not card-sliced).
         Never creates a chat conversation.
         """
-        rounds = self.parse_text(text)
         nodes = rounds_to_chain_nodes(rounds)
         if not nodes:
-            raise ValueError("no dialogue rounds parsed from import text")
+            raise ValueError("no dialogue rounds parsed from import")
 
         turn_count = len(nodes)
         needs_slice = turn_count > self.slice_if_turns_gt
@@ -252,9 +262,16 @@ class ImportConversationPipeline:
         chain_id = self.chains.save(chain)
         self.groups.register_chain(group_ref["id"], chain_id)
 
+        style_text = text
+        if not style_text:
+            style_text = "\n\n".join(
+                f"[用户] {r.get('user', '')}\n\n[助手] {r.get('assistant', '')}".strip()
+                for r in rounds
+                if r.get("user") or r.get("assistant")
+            )
         await self._maybe_attach_style_profile(
             group_ref["id"],
-            text=text,
+            text=style_text,
             rounds=rounds,
         )
         group_doc = self.groups.get(group_ref["id"]) or group_doc
@@ -295,6 +312,32 @@ class ImportConversationPipeline:
             )
         )
         return result
+
+    async def import_text(
+        self,
+        text: str,
+        *,
+        title: str | None = None,
+        source: str = "import:deepseek-txt",
+        apply_slice: bool = True,
+        use_slice_cache: bool = False,
+        memory_group_label: str | None = None,
+        memory_group_id: str | None = None,
+        source_ref: str | None = None,
+    ) -> dict[str, Any]:
+        """Parse chat text then delegate to :meth:`import_rounds`."""
+        rounds = self.parse_text(text)
+        return await self.import_rounds(
+            rounds,
+            title=title,
+            source=source,
+            apply_slice=apply_slice,
+            use_slice_cache=use_slice_cache,
+            memory_group_label=memory_group_label,
+            memory_group_id=memory_group_id,
+            source_ref=source_ref,
+            text=text,
+        )
 
     async def _run_slice_job(
         self,
