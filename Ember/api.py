@@ -160,7 +160,7 @@ app.add_middleware(
 
 # Paths under /api/ that must stay reachable without an authenticated session.
 _AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
-_AUTH_EXEMPT_PATHS = {"/api/health", "/api/config", "/api/status", "/api/cards/search", "/api/live-slice", "/api/import/batch"}
+_AUTH_EXEMPT_PATHS = {"/api/health", "/api/config", "/api/status"}
 
 
 @app.middleware("http")

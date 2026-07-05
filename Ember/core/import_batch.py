@@ -286,19 +286,13 @@ class BatchImporter:
             store = ImpressionStore(self.config)
             user = profile.user_data[0]
             name = user.get("full_name", user.get("email_address", "unknown"))
-            impression = await store.get_impression(name)
-            if not impression:
-                from ember_types import ImpressionMemory
-                impression = ImpressionMemory(
-                    user_id=name,
-                    occupation=name,
-                    communication_style="casual",
-                )
-            # Update with import data
             info = map_user_to_impression(user)
+            data: dict = {}
             if info.get("full_name"):
-                impression.occupation = info["full_name"]
-            await store.save_impression(impression)
+                data["occupation"] = info["full_name"]
+            if not await store.get_impression(name):
+                data.setdefault("communication_style", "casual")
+            await store.update_impression(name, data)
             logger.info("Batch import: saved impression for %s", name)
             return {"status": "ok", "user_id": name}
         except Exception as e:
