@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, type MemoryGroupContinuation, type MemoryGroupSummary } from '../lib/api'
 import { chainsHavePendingSlice, queryKeys, useMemoryGroupVaultQuery, useMemoryGroupsQuery } from '../lib/queries'
@@ -53,6 +53,24 @@ export function MemoryVaultPage({ initialGroupId }: Props) {
   } = useMemoryGroupVaultQuery(activeGroupId)
 
   const sliceBackfillBusy = chainsHavePendingSlice(vault?.chains)
+
+  const collectionSuggestions = useMemo(() => {
+    const names = new Set<string>()
+    for (const group of groups) {
+      const collection = (group.collection || '').trim()
+      if (collection) names.add(collection)
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+  }, [groups])
+
+  async function handleCollectionUpdated() {
+    await queryClient.invalidateQueries({ queryKey: queryKeys.memoryGroups })
+    if (view.kind === 'group') {
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.memoryGroupVault(view.groupId),
+      })
+    }
+  }
 
   useEffect(() => {
     return () => {
@@ -231,6 +249,7 @@ export function MemoryVaultPage({ initialGroupId }: Props) {
           groupLabel={view.label}
           filter={filter}
           domainsExpanded={domainsExpanded}
+          collectionSuggestions={collectionSuggestions}
           onFilterChange={setFilter}
           onToggleDomainsExpanded={setDomainsExpanded}
           onBack={() => {
@@ -240,6 +259,7 @@ export function MemoryVaultPage({ initialGroupId }: Props) {
           onSelectCard={setCardDetailId}
           onRetrySlice={retrySlice}
           onBackfillSlice={() => runSliceBackfill(view.groupId)}
+          onCollectionUpdated={handleCollectionUpdated}
           slicing={slicing}
           backfillLoading={backfillLoading}
           sliceBackfillBusy={sliceBackfillBusy}

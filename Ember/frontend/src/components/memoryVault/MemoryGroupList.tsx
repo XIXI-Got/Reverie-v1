@@ -1,5 +1,50 @@
+import { useCallback, useMemo, useState } from 'react'
 import type { MemoryGroupContinuation, MemoryGroupSummary, MemoryVaultTurn } from '../../lib/api'
 import { useT } from '../../contexts/LanguageContext'
+
+const COLLECTION_EXPANDED_KEY = 'ember.vault.collectionExpanded'
+
+function loadCollectionExpanded(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(COLLECTION_EXPANDED_KEY)
+    return raw ? JSON.parse(raw) as Record<string, boolean> : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveCollectionExpanded(state: Record<string, boolean>) {
+  try {
+    localStorage.setItem(COLLECTION_EXPANDED_KEY, JSON.stringify(state))
+  } catch {
+    /* ignore quota errors */
+  }
+}
+
+function normalizeCollection(value: string | undefined): string {
+  return (value || '').trim()
+}
+
+function partitionGroups(groups: MemoryGroupSummary[]) {
+  const uncategorized: MemoryGroupSummary[] = []
+  const byCollection = new Map<string, MemoryGroupSummary[]>()
+
+  for (const group of groups) {
+    const collection = normalizeCollection(group.collection)
+    if (!collection) {
+      uncategorized.push(group)
+    } else {
+      const list = byCollection.get(collection) || []
+      list.push(group)
+      byCollection.set(collection, list)
+    }
+  }
+
+  const collections = Array.from(byCollection.entries()).sort(([a], [b]) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }),
+  )
+  return { uncategorized, collections }
+}
 
 function timeAgo(iso: string | null | undefined, justNowLabel: string): string {
   if (!iso) return '—'
@@ -128,6 +173,93 @@ function ContinuationBlock({ title, turns }: { title?: string; turns: MemoryVaul
   )
 }
 
+function GroupBarList({
+  groups,
+  expandedGroupId,
+  expandLoading,
+  continuationCache,
+  onToggleExpand,
+  onOpenGroup,
+}: {
+  groups: MemoryGroupSummary[]
+  expandedGroupId: string | null
+  expandLoading: boolean
+  continuationCache: Record<string, MemoryGroupContinuation>
+  onToggleExpand: (group: MemoryGroupSummary, e: React.MouseEvent) => void
+  onOpenGroup: (group: MemoryGroupSummary) => void
+}) {
+  return (
+    <>
+      {groups.map(g => (
+        <MemoryGroupBar
+          key={g.id}
+          group={g}
+          expanded={expandedGroupId === g.id}
+          expanding={expandLoading && expandedGroupId === g.id}
+          continuation={continuationCache[g.id] ?? null}
+          onToggleExpand={e => onToggleExpand(g, e)}
+          onOpen={() => onOpenGroup(g)}
+        />
+      ))}
+    </>
+  )
+}
+
+function CollectionSection({
+  name,
+  groups,
+  expanded,
+  onToggleSection,
+  expandedGroupId,
+  expandLoading,
+  continuationCache,
+  onToggleExpand,
+  onOpenGroup,
+}: {
+  name: string
+  groups: MemoryGroupSummary[]
+  expanded: boolean
+  onToggleSection: () => void
+  expandedGroupId: string | null
+  expandLoading: boolean
+  continuationCache: Record<string, MemoryGroupContinuation>
+  onToggleExpand: (group: MemoryGroupSummary, e: React.MouseEvent) => void
+  onOpenGroup: (group: MemoryGroupSummary) => void
+}) {
+  const { t } = useT()
+
+  return (
+    <div className={`memory-collection-section${expanded ? ' open' : ''}`}>
+      <button
+        type="button"
+        className="memory-collection-section-header"
+        aria-expanded={expanded}
+        onClick={onToggleSection}
+      >
+        <span className={`memory-collection-section-chevron${expanded ? ' open' : ''}`} aria-hidden>
+          ▶
+        </span>
+        <span className="memory-collection-section-title">{name}</span>
+        <span className="memory-collection-section-count">
+          {t('memories.collectionGroupCount', { n: groups.length })}
+        </span>
+      </button>
+      {expanded && (
+        <div className="memory-collection-section-body">
+          <GroupBarList
+            groups={groups}
+            expandedGroupId={expandedGroupId}
+            expandLoading={expandLoading}
+            continuationCache={continuationCache}
+            onToggleExpand={onToggleExpand}
+            onOpenGroup={onOpenGroup}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function MemoryGroupList({
   groups,
   loading,
@@ -155,6 +287,22 @@ export function MemoryGroupList({
 }) {
   const { t } = useT()
   const backfillBusy = backfillLoading || backfillPolling
+  const [sectionExpanded, setSectionExpanded] = useState<Record<string, boolean>>(loadCollectionExpanded)
+
+  const { uncategorized, collections } = useMemo(() => partitionGroups(groups), [groups])
+
+  const toggleSection = useCallback((name: string) => {
+    setSectionExpanded(prev => {
+      const next = { ...prev, [name]: !prev[name] }
+      saveCollectionExpanded(next)
+      return next
+    })
+  }, [])
+
+  const isSectionOpen = useCallback(
+    (name: string) => sectionExpanded[name] ?? false,
+    [sectionExpanded],
+  )
 
   return (
     <>
@@ -183,15 +331,33 @@ export function MemoryGroupList({
         <div className="loading-text">{t('memories.noGroups')}</div>
       ) : (
         <div className="memory-group-bar-list">
-          {groups.map(g => (
-            <MemoryGroupBar
-              key={g.id}
-              group={g}
-              expanded={expandedGroupId === g.id}
-              expanding={expandLoading && expandedGroupId === g.id}
-              continuation={continuationCache[g.id] ?? null}
-              onToggleExpand={e => onToggleExpand(g, e)}
-              onOpen={() => onOpenGroup(g)}
+          {uncategorized.length > 0 && (
+            <div className="memory-collection-uncategorized">
+              <div className="memory-collection-section-label">
+                {t('memories.uncategorizedSection')}
+              </div>
+              <GroupBarList
+                groups={uncategorized}
+                expandedGroupId={expandedGroupId}
+                expandLoading={expandLoading}
+                continuationCache={continuationCache}
+                onToggleExpand={onToggleExpand}
+                onOpenGroup={onOpenGroup}
+              />
+            </div>
+          )}
+          {collections.map(([name, sectionGroups]) => (
+            <CollectionSection
+              key={name}
+              name={name}
+              groups={sectionGroups}
+              expanded={isSectionOpen(name)}
+              onToggleSection={() => toggleSection(name)}
+              expandedGroupId={expandedGroupId}
+              expandLoading={expandLoading}
+              continuationCache={continuationCache}
+              onToggleExpand={onToggleExpand}
+              onOpenGroup={onOpenGroup}
             />
           ))}
         </div>

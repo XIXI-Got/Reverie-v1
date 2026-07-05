@@ -4,6 +4,7 @@ import type {
   MemoryVaultCard,
   MemoryVaultChain,
 } from '../../lib/api'
+import { api } from '../../lib/api'
 import { useT } from '../../contexts/LanguageContext'
 
 const CATEGORY_LABEL_KEYS: Record<string, string> = {
@@ -191,12 +192,14 @@ export function GroupVaultView({
   groupLabel,
   filter,
   domainsExpanded,
+  collectionSuggestions,
   onFilterChange,
   onToggleDomainsExpanded,
   onBack,
   onSelectCard,
   onRetrySlice,
   onBackfillSlice,
+  onCollectionUpdated,
   slicing,
   backfillLoading,
   sliceBackfillBusy,
@@ -206,17 +209,27 @@ export function GroupVaultView({
   groupLabel: string
   filter: VaultFilter
   domainsExpanded: boolean
+  collectionSuggestions?: string[]
   onFilterChange: (f: VaultFilter) => void
   onToggleDomainsExpanded: (expanded: boolean) => void
   onBack: () => void
   onSelectCard: (id: string) => void
   onRetrySlice: (chainId: string) => void
   onBackfillSlice: () => void
+  onCollectionUpdated?: () => void | Promise<void>
   slicing: string | null
   backfillLoading?: boolean
   sliceBackfillBusy?: boolean
 }) {
   const { t } = useT()
+  const [collectionEdit, setCollectionEdit] = useState('')
+  const [savingCollection, setSavingCollection] = useState(false)
+  const [collectionMsg, setCollectionMsg] = useState('')
+
+  useEffect(() => {
+    setCollectionEdit((vault?.group.collection || '').trim())
+    setCollectionMsg('')
+  }, [vault?.group.id, vault?.group.collection])
   const domains = useMemo(() => {
     const set = new Set<string>()
     for (const chain of vault?.chains || []) {
@@ -252,6 +265,26 @@ export function GroupVaultView({
     )
   }, [vault, filter])
 
+  const collectionDirty = useMemo(() => {
+    const current = (vault?.group.collection || '').trim()
+    return collectionEdit.trim() !== current
+  }, [vault?.group.collection, collectionEdit])
+
+  async function handleSaveCollection() {
+    if (!vault || savingCollection || !collectionDirty) return
+    setSavingCollection(true)
+    setCollectionMsg('')
+    try {
+      await api.patchGroupCollection(vault.group.id, collectionEdit.trim())
+      setCollectionMsg(t('common.saved'))
+      await onCollectionUpdated?.()
+    } catch (e: unknown) {
+      setCollectionMsg(e instanceof Error ? e.message : t('common.saveFailed'))
+    } finally {
+      setSavingCollection(false)
+    }
+  }
+
   if (loading && !vault) {
     return (
       <>
@@ -280,6 +313,41 @@ export function GroupVaultView({
         <div className="memory-vault-group-sub">
           {t('common.memoriesCount', { n: vault.group.memory_count ?? 0 })}
           {vault.group.source_ref ? ` · ${vault.group.source_ref}` : ''}
+        </div>
+        <div className="memory-vault-collection-row">
+          <label className="memory-vault-collection-field">
+            <span className="memory-vault-collection-label">{t('memories.collection')}</span>
+            <input
+              className="import-input memory-vault-collection-input"
+              list="memory-vault-collection-suggestions"
+              value={collectionEdit}
+              placeholder={t('memories.collectionPlaceholder')}
+              onChange={e => {
+                setCollectionEdit(e.target.value)
+                setCollectionMsg('')
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void handleSaveCollection()
+                }
+              }}
+            />
+            <datalist id="memory-vault-collection-suggestions">
+              {(collectionSuggestions || []).map(name => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+          </label>
+          <button
+            type="button"
+            className="detail-action-btn"
+            disabled={!collectionDirty || savingCollection}
+            onClick={() => { void handleSaveCollection() }}
+          >
+            {savingCollection ? t('import.savingStyle') : t('common.save')}
+          </button>
+          {collectionMsg && <span className="memory-vault-collection-msg">{collectionMsg}</span>}
         </div>
         <button
           type="button"

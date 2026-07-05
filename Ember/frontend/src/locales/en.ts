@@ -248,6 +248,10 @@ export const en: Messages = {
     backfillNoTargets: 'No chains waiting to slice',
     backfillComplete: 'Slice backfill complete',
     backfillInProgress: 'Backfill in progress…',
+    uncategorizedSection: 'Uncategorized',
+    collection: 'Collection',
+    collectionPlaceholder: 'Collection name (empty = uncategorized)',
+    collectionGroupCount: '{n} group(s)',
   },
   memoryCard: {
     loadFailed: 'Failed to load memory card',
@@ -441,6 +445,8 @@ export const en: Messages = {
     folderPathPlaceholder: 'D:/AI/records/data-xxx-batch-0000',
     batchStart: 'Batch import',
     batchImporting: 'Importing…',
+    collection: 'Collection (optional)',
+    collectionPlaceholder: 'e.g. Claude export',
   },
   error: {
     renderFailed: 'Render error',

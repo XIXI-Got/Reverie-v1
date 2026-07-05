@@ -246,6 +246,10 @@ export const zh = {
     backfillNoTargets: '没有待切片的链',
     backfillComplete: '切片补跑已完成',
     backfillInProgress: '补切片进行中…',
+    uncategorizedSection: '未归类',
+    collection: '集合',
+    collectionPlaceholder: '集合名称（留空为未归类）',
+    collectionGroupCount: '{n} 组',
   },
   memoryCard: {
     loadFailed: '加载记忆卡失败',
@@ -439,6 +443,8 @@ export const zh = {
     folderPathPlaceholder: 'D:/AI/记录/data-xxx-batch-0000',
     batchStart: '批量导入',
     batchImporting: '导入中…',
+    collection: '集合（可选）',
+    collectionPlaceholder: '如 Claude 导出',
   },
   error: {
     renderFailed: '渲染出错啦',

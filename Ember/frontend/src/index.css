@@ -3752,6 +3752,112 @@ body {
   margin-top: 4px;
 }
 
+.memory-collection-uncategorized {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.memory-collection-section-label {
+  font-size: 0.78rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-4);
+  padding: 2px 4px 0;
+}
+
+.memory-collection-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--memory-card-border);
+  border-radius: var(--r-card, 10px);
+  background: linear-gradient(180deg, var(--memory-card-bg-start) 0%, var(--memory-card-bg-end) 100%);
+  overflow: hidden;
+}
+
+.memory-collection-section-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.memory-collection-section-header:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.memory-collection-section-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  font-size: 0.72rem;
+  color: var(--text-4);
+  transition: transform var(--dur) var(--ease);
+}
+
+.memory-collection-section-chevron.open {
+  transform: rotate(90deg);
+}
+
+.memory-collection-section-title {
+  flex: 1;
+  font-weight: 500;
+}
+
+.memory-collection-section-count {
+  font-size: 0.82rem;
+  color: var(--text-4);
+}
+
+.memory-collection-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 10px 10px;
+}
+
+.memory-vault-collection-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+
+.memory-vault-collection-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: min(100%, 240px);
+}
+
+.memory-vault-collection-label {
+  font-size: 0.85rem;
+  color: var(--text-4);
+  white-space: nowrap;
+}
+
+.memory-vault-collection-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.memory-vault-collection-msg {
+  font-size: 0.82rem;
+  color: var(--text-4);
+}
+
 .memory-group-bar {
   --vault-card-width: min(280px, calc((100% - 48px) / 3));
   display: grid;

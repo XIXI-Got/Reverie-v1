@@ -33,6 +33,7 @@ export function ImportMemoryPanel({
   const [text, setText] = useState('')
   const [title, setTitle] = useState('')
   const [groupLabel, setGroupLabel] = useState('')
+  const [collection, setCollection] = useState('')
   const [sourceRef, setSourceRef] = useState('')
   const [applySlice, setApplySlice] = useState(true)
   const [importing, setImporting] = useState(false)
@@ -46,6 +47,7 @@ export function ImportMemoryPanel({
   const [batchFiles, setBatchFiles] = useState<File[]>([])
   const [batchImporting, setBatchImporting] = useState(false)
   const [batchApplySlice, setBatchApplySlice] = useState(true)
+  const [batchCollection, setBatchCollection] = useState('')
   const [batchMsg, setBatchMsg] = useState('')
   const batchInputRef = useRef<HTMLInputElement>(null)
   const [pollChainId, setPollChainId] = useState<string | null>(null)
@@ -98,6 +100,7 @@ export function ImportMemoryPanel({
         ...(groupLabel.trim() ? { memory_group_label: groupLabel.trim() } : {}),
         ...(batchGroupId ? { memory_group_id: batchGroupId } : {}),
         ...(sourceRef.trim() ? { source_ref: sourceRef.trim() } : {}),
+        ...(collection.trim() ? { collection: collection.trim() } : {}),
         apply_slice: applySlice,
       })
       setResult(res)
@@ -134,6 +137,9 @@ export function ImportMemoryPanel({
           formData.append('files', f, f.webkitRelativePath || f.name)
         }
         formData.append('apply_slice', String(batchApplySlice))
+        if (batchCollection.trim()) {
+          formData.append('collection', batchCollection.trim())
+        }
         const result = await api.batchUpload(formData)
         const c = result.conversations ?? {}
         let msg = `导入完成：成功 ${c.ok ?? 0} / 失败 ${c.failed ?? 0} / 跳过 ${c.skipped ?? 0}`
@@ -152,7 +158,11 @@ export function ImportMemoryPanel({
         onImported?.(null as any)  // trigger parent refresh
       } else {
         // Fallback: use directory path (for local API access)
-        const result = await api.batchImport({ dir_path: batchDir, apply_slice: batchApplySlice })
+        const result = await api.batchImport({
+          dir_path: batchDir,
+          apply_slice: batchApplySlice,
+          ...(batchCollection.trim() ? { collection: batchCollection.trim() } : {}),
+        })
         const total = result.conversations?.total ?? 0
         const ok = result.conversations?.ok ?? 0
         const fail = result.conversations?.failed ?? 0
@@ -309,6 +319,15 @@ export function ImportMemoryPanel({
         <span>{t('import.sourceFilename')}</span>
         <input className="import-input" value={sourceRef} onChange={e => setSourceRef(e.target.value)} />
       </label>
+      <label className="import-field">
+        <span>{t('import.collection')}</span>
+        <input
+          className="import-input"
+          placeholder={t('import.collectionPlaceholder')}
+          value={collection}
+          onChange={e => setCollection(e.target.value)}
+        />
+      </label>
       <label className="import-checkbox">
         <input type="checkbox" checked={applySlice} onChange={e => setApplySlice(e.target.checked)} />
         {t('import.autoSlice')}
@@ -361,6 +380,15 @@ export function ImportMemoryPanel({
         <label className="import-checkbox">
           <input type="checkbox" checked={batchApplySlice} onChange={e => setBatchApplySlice(e.target.checked)} />
           {t('import.autoSlice')}
+        </label>
+        <label className="import-field" style={{ marginTop: '0.5rem' }}>
+          <span>{t('import.collection')}</span>
+          <input
+            className="import-input"
+            placeholder={t('import.collectionPlaceholder')}
+            value={batchCollection}
+            onChange={e => setBatchCollection(e.target.value)}
+          />
         </label>
         {batchMsg && <div className="chat-hint" style={{ marginTop: '0.5rem' }}>{batchMsg}</div>}
         <button

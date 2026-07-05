@@ -743,8 +743,21 @@ export const api = {
       }),
     }),
 
-  listMemoryGroups: () =>
-    apiFetch<{ groups: MemoryGroupSummary[] }>('/api/memory-groups'),
+  listMemoryGroups: (opts?: { collection?: string }) => {
+    const qs = opts?.collection
+      ? `?collection=${encodeURIComponent(opts.collection)}`
+      : ''
+    return apiFetch<{ groups: MemoryGroupSummary[] }>(`/api/memory-groups${qs}`)
+  },
+
+  patchGroupCollection: (groupId: string, collection: string) =>
+    apiFetch<{ memory_group: MemoryGroupSummary }>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ collection }),
+      },
+    ),
 
   getDefaultLiveGroup: () =>
     apiFetch<MemoryGroupSummary>('/api/memory-groups/default-live'),
@@ -779,7 +792,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  batchImport: (payload: { dir_path: string; apply_slice?: boolean }) =>
+  batchImport: (payload: { dir_path: string; apply_slice?: boolean; collection?: string }) =>
     apiFetch<BatchImportResult>('/api/import/batch', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -1213,6 +1226,7 @@ export interface MemoryGroupSummary {
   updated?: string
   style_profile?: StyleProfile | null
   immutable?: boolean
+  collection?: string
 }
 
 /** Shared bucket for in-app chat without explicit import binding. */
@@ -1337,6 +1351,7 @@ export interface ImportConversationPayload {
   memory_group_id?: string
   source_ref?: string
   apply_slice?: boolean
+  collection?: string
 }
 
 export interface SliceBackfillResult {
