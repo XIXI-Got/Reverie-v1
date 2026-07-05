@@ -19,6 +19,34 @@ from utils import load_config, now_iso, MemoryImmutableError
 logger = logging.getLogger("ember.import_conversation")
 
 
+def find_backfill_slice_targets(
+    chains: ChainStore,
+    statuses: set[str] | list[str],
+    group_id: str | None = None,
+) -> list[tuple[str, str, int, str]]:
+    """Import chains whose slice_status is in *statuses* (pending/failed backfill)."""
+    status_set = set(statuses)
+    out: list[tuple[str, str, int, str]] = []
+    for ch in chains.list_all():
+        cid = str(ch.get("id") or "")
+        if not cid or cid.startswith("live_"):
+            continue
+        if not str(ch.get("source") or "").startswith("import"):
+            continue
+        if group_id and str(ch.get("memory_group_id") or "") != group_id:
+            continue
+        meta = ch.get("import_meta") or {}
+        st = str(meta.get("slice_status") or "")
+        if st in status_set:
+            out.append((
+                cid,
+                str(ch.get("title") or "")[:40],
+                len(ch.get("nodes") or []),
+                st,
+            ))
+    return out
+
+
 def _import_cfg(config: dict) -> dict:
     return config.get("import", {}) or {}
 
