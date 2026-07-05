@@ -36,6 +36,10 @@ for _d in ["core", "stores", "wander"]:
 
 logger = logging.getLogger("ember.import_batch")
 
+PROFILE_CARD_ID = "profile_claude_export"
+PROFILE_GROUP_ID = "mg_import_profile"
+PROFILE_GROUP_LABEL = "导入档案"
+
 
 # ???? Format profile: what a detected export provides ????????????????????
 
@@ -123,14 +127,14 @@ def map_user_to_impression(user: dict) -> dict:
 def map_profile_text_to_card(text: str) -> dict:
     """Map the large context profile blob to a single SummaryCard-like dict."""
     first_line = text.split("\n", 1)[0] if text else ""
-    title = first_line.strip("* ").strip()[:80] or "???????"
+    title = first_line.strip("* ").strip()[:80] or "用户画像"
     return {
-        "id": "profile_" + uuid.uuid4().hex[:8],
+        "id": PROFILE_CARD_ID,
         "title": title,
         "summary": text[:3000],
         "content": text,
-        "category": "personal",
-        "keywords": ["???????", "????", "context"],
+        "category": "个人记忆",
+        "keywords": ["用户画像", "导入", "context"],
         "importance": 0.9,
     }
 
@@ -208,10 +212,59 @@ def map_conversation_to_text(conv: dict, profile: FormatProfile) -> tuple[str, s
 class BatchImporter:
     """Orchestrate full directory import: detect ?? map ?? store."""
 
-    def __init__(self, config: dict, api_base: str = ""):
+    def __init__(self, config: dict, api_base: str = "", *, ember_embedding=None):
         self.config = config
         self.api_base = api_base
+        self.ember_embedding = ember_embedding
         self.results: dict[str, Any] = {}
+
+    def _find_group_by_source_ref(self, source_ref: str) -> dict | None:
+        ref = (source_ref or "").strip()
+        if not ref:
+            return None
+        from memory_group_store import MemoryGroupStore
+        for group in MemoryGroupStore(self.config).list_all():
+            if str(group.get("source_ref") or "").strip() == ref:
+                return group
+        return None
+
+    async def _ensure_profile_archive_group(self) -> dict:
+        from memory_group_store import MemoryGroupStore
+        from chain_store import ChainStore
+        from utils import now_iso
+
+        group_store = MemoryGroupStore(self.config)
+        group = group_store.get(PROFILE_GROUP_ID)
+        if not group:
+            group = group_store.create(
+                PROFILE_GROUP_LABEL,
+                source_kind="import:profile",
+                group_id=PROFILE_GROUP_ID,
+            )
+
+        chain_ids = list(group.get("chain_ids") or [])
+        if not chain_ids:
+            chain_store = ChainStore(self.config)
+            group_ref = group_store.chain_group_payload(group)
+            chain = {
+                "title": PROFILE_GROUP_LABEL,
+                "source": "import:profile",
+                "created": now_iso(),
+                "summary": PROFILE_GROUP_LABEL,
+                "nodes": [{
+                    "index": 1,
+                    "topics": [],
+                    "content": "",
+                    "source": "import",
+                    "source_round": 1,
+                }],
+                "memory_group": group_ref,
+                "memory_group_id": PROFILE_GROUP_ID,
+            }
+            chain_id = chain_store.save(chain)
+            group_store.register_chain(PROFILE_GROUP_ID, chain_id)
+            group = group_store.get(PROFILE_GROUP_ID) or group
+        return group
 
     async def import_directory(self, dir_path: str, *, apply_slice: bool = True) -> dict:
         profile = detect_format(dir_path)
@@ -267,11 +320,45 @@ class BatchImporter:
             return {"status": "skipped", "reason": "no profile text"}
         try:
             from card_store import CardStore
+            from chain_store import ChainStore
+
+            group = await self._ensure_profile_archive_group()
+            chain_ids = list(group.get("chain_ids") or [])
+            chain_id = chain_ids[0] if chain_ids else None
+
             card_data = map_profile_text_to_card(profile.profile_text)
+            card_data["memory_group_id"] = PROFILE_GROUP_ID
+            card_data["segment_group"] = PROFILE_GROUP_LABEL
+            card_data["segment_index"] = 1
+            card_data["segment_total"] = 1
+            card_data["node_start"] = 1
+            card_data["node_end"] = 1
+            if chain_id:
+                card_data["chain_id"] = chain_id
+                chain_store = ChainStore(self.config)
+                chain = chain_store.get(chain_id)
+                if chain:
+                    nodes = list(chain.get("nodes") or [])
+                    if nodes:
+                        nodes[0]["content"] = profile.profile_text
+                        chain["nodes"] = nodes
+                        chain_store.save(chain)
+
             store = CardStore(self.config)
             saved_id = store.save(card_data)
+
+            if self.ember_embedding:
+                try:
+                    labels = ", ".join(str(k) for k in (card_data.get("keywords") or []))
+                    embed_text = f"{card_data.get('title', '')}\n{card_data.get('summary', '')}\n{labels}"
+                    ok = await self.ember_embedding.generate_and_store(saved_id, "card", embed_text)
+                    if not ok:
+                        logger.warning("Batch import: profile card embedding failed for %s", saved_id)
+                except Exception as e:
+                    logger.warning("Batch import: profile card embedding failed: %s", e)
+
             logger.info("Batch import: saved context profile card %s", saved_id)
-            return {"status": "ok", "card_id": saved_id}
+            return {"status": "ok", "card_id": saved_id, "memory_group_id": PROFILE_GROUP_ID}
         except Exception as e:
             logger.warning("Batch import: context card failed: %s", e)
             return {"status": "error", "error": str(e)}
@@ -281,7 +368,20 @@ class BatchImporter:
         ok, fail, skip = 0, 0, 0
 
         for i, conv in enumerate(profile.conversations):
+            conv_uuid = str(conv.get("uuid") or "").strip()
             title, rounds = map_conversation_to_rounds(conv, profile)
+
+            if conv_uuid and self._find_group_by_source_ref(conv_uuid):
+                skip += 1
+                results.append({
+                    "index": i,
+                    "title": title,
+                    "status": "skipped",
+                    "reason": "already_imported",
+                    "source_ref": conv_uuid,
+                })
+                continue
+
             if not rounds or not any(r.get("user") or r.get("assistant") for r in rounds):
                 skip += 1
                 results.append({"index": i, "title": title, "status": "skipped", "reason": "empty"})
@@ -292,7 +392,9 @@ class BatchImporter:
                 ok += ok_count
                 fail += fail_count
             else:
-                local_ok = await self._import_via_pipeline(rounds, title, apply_slice, i, results)
+                local_ok = await self._import_via_pipeline(
+                    rounds, title, apply_slice, i, results, source_ref=conv_uuid or None,
+                )
                 if local_ok:
                     ok += 1
                 else:
@@ -328,18 +430,34 @@ class BatchImporter:
             results.append({"index": idx, "title": title[:40], "status": "error", "error": str(e)[:100]})
             return 0, 1
 
-    async def _import_via_pipeline(self, rounds: list[dict], title: str, apply_slice: bool, idx: int, results: list) -> bool:
+    async def _import_via_pipeline(
+        self,
+        rounds: list[dict],
+        title: str,
+        apply_slice: bool,
+        idx: int,
+        results: list,
+        *,
+        source_ref: str | None = None,
+    ) -> bool:
         try:
             from import_conversation import ImportConversationPipeline
-            pipeline = ImportConversationPipeline(self.config)
+            pipeline = ImportConversationPipeline(self.config, ember_embedding=self.ember_embedding)
             r = await pipeline.import_rounds(
                 rounds,
                 title=title,
                 source="import:claude-export",
                 apply_slice=apply_slice,
+                source_ref=source_ref,
             )
             logger.info("Batch import [%d]: %s ?? %s", idx, title[:30], r.get("memory_group_id", "?"))
-            results.append({"index": idx, "title": title[:40], "status": "ok"})
+            results.append({
+                "index": idx,
+                "title": title[:40],
+                "status": "ok",
+                "memory_group_id": r.get("memory_group_id"),
+                "source_ref": source_ref,
+            })
             return True
         except Exception as e:
             logger.warning("Batch import [%d]: pipeline fail: %s", idx, e)

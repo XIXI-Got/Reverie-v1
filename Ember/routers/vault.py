@@ -458,7 +458,7 @@ async def batch_import_directory(payload: dict = Body(...)):
         apply_slice = bool(payload.get("apply_slice", True))
 
         from import_batch import BatchImporter
-        importer = BatchImporter(config)  # use pipeline directly (no HTTP back-call)
+        importer = BatchImporter(config, ember_embedding=ember_embedding)
         result = await importer.import_directory(dir_path, apply_slice=apply_slice)
         return _ok(result)
     except Exception as e:
@@ -485,7 +485,7 @@ async def batch_upload_files(
             with open(dest, "wb") as fh:
                 fh.write(await f.read())
         from import_batch import BatchImporter
-        importer = BatchImporter(config)
+        importer = BatchImporter(config, ember_embedding=ember_embedding)
         result = await importer.import_directory(tmpdir, apply_slice=bool(apply_slice))
         return _ok(result)
     except Exception as e:
