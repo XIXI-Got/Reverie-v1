@@ -94,9 +94,17 @@ def group_is_immutable(
     return locked
 
 
+def _normalize_collection(value: str | None) -> str:
+    """Empty string means uncategorized (no separate entity)."""
+    return str(value or "").strip()
+
+
 def _group_core_snapshot(group: dict) -> tuple:
+    # collection is organizational metadata; we treat it like label for immutable
+    # groups — both are in the core snapshot, so locked groups reject changes to either.
     return (
         str(group.get("label") or ""),
+        _normalize_collection(group.get("collection")),
         str(group.get("source_kind") or "") or None,
         str(group.get("source_ref") or "") or None,
         str(group.get("source_hash") or "") or None,
@@ -149,6 +157,7 @@ class MemoryGroupStore:
         source_ref: str | None = None,
         source_hash: str | None = None,
         group_id: str | None = None,
+        collection: str | None = None,
     ) -> dict:
         gid = normalize_group_id(group_id) if group_id else f"mg_{uuid.uuid4().hex[:12]}"
         now = now_iso()
@@ -156,6 +165,7 @@ class MemoryGroupStore:
             "id": gid,
             "schema_version": GROUP_SCHEMA,
             "label": (label or "").strip() or gid,
+            "collection": _normalize_collection(collection),
             "source_kind": (source_kind or "").strip() or None,
             "source_ref": (source_ref or "").strip() or None,
             "source_hash": (source_hash or "").strip() or None,
@@ -167,6 +177,18 @@ class MemoryGroupStore:
         }
         self.save(doc)
         return doc
+
+    def set_collection(self, group_id: str, collection: str | None) -> dict | None:
+        """Update collection tag only (organizational metadata)."""
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return None
+        group = self.get(gid)
+        if not group:
+            return None
+        group["collection"] = _normalize_collection(collection)
+        self.save(group)
+        return group
 
     def save(self, group: dict) -> str:
         gid = normalize_group_id(str(group.get("id") or ""))
@@ -180,6 +202,8 @@ class MemoryGroupStore:
                 raise MemoryImmutableError(gid, item_type="group")
         group["id"] = gid
         group["schema_version"] = GROUP_SCHEMA
+        if "collection" in group:
+            group["collection"] = _normalize_collection(group.get("collection"))
         group["updated"] = now_iso()
         if not group.get("created"):
             group["created"] = group["updated"]

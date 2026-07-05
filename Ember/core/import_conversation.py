@@ -224,6 +224,7 @@ class ImportConversationPipeline:
         memory_group_id: str | None = None,
         source_ref: str | None = None,
         text: str | None = None,
+        collection: str | None = None,
     ) -> dict[str, Any]:
         """
         Save pre-parsed dialogue rounds → chain → optional topic slice.
@@ -254,6 +255,7 @@ class ImportConversationPipeline:
                     source_kind=source,
                     source_ref=source_ref,
                     group_id=existing_gid,
+                    collection=collection,
                 )
             elif (group_doc.get("chain_ids") or group_doc.get("chain_count", 0)):
                 raise ValueError(
@@ -264,6 +266,7 @@ class ImportConversationPipeline:
                 group_label,
                 source_kind=source,
                 source_ref=source_ref,
+                collection=collection,
             )
         group_ref = self.groups.chain_group_payload(group_doc)
 
@@ -352,6 +355,7 @@ class ImportConversationPipeline:
         memory_group_label: str | None = None,
         memory_group_id: str | None = None,
         source_ref: str | None = None,
+        collection: str | None = None,
     ) -> dict[str, Any]:
         """Parse chat text then delegate to :meth:`import_rounds`."""
         rounds = self.parse_text(text)
@@ -365,6 +369,7 @@ class ImportConversationPipeline:
             memory_group_id=memory_group_id,
             source_ref=source_ref,
             text=text,
+            collection=collection,
         )
 
     async def _run_slice_job(

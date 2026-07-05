@@ -49,6 +49,7 @@ class FormatProfile:
     sender_map: dict[str, str] = field(default_factory=lambda: {
         "human": "用户", "assistant": "助手",
     })
+    default_collection: str = ""
 
 
 # --- Format detectors (pluggable) ---
@@ -89,6 +90,7 @@ def _detect_claude_export(dir_path: str) -> FormatProfile | None:
         user_data=users,
         profile_text=profile_text,
         conversations=convos,
+        default_collection="Claude 导出",
     )
 
 
@@ -207,6 +209,7 @@ class BatchImporter:
         self.config = config
         self.ember_embedding = ember_embedding
         self.results: dict[str, Any] = {}
+        self._batch_collection: str | None = None
 
     def _find_group_by_source_ref(self, source_ref: str) -> dict | None:
         ref = (source_ref or "").strip()
@@ -218,7 +221,7 @@ class BatchImporter:
                 return group
         return None
 
-    async def _ensure_profile_archive_group(self) -> dict:
+    async def _ensure_profile_archive_group(self, *, collection: str | None = None) -> dict:
         from memory_group_store import MemoryGroupStore
         from chain_store import ChainStore
         from utils import now_iso
@@ -230,7 +233,13 @@ class BatchImporter:
                 PROFILE_GROUP_LABEL,
                 source_kind="import:profile",
                 group_id=PROFILE_GROUP_ID,
+                collection=collection,
             )
+        elif collection is not None:
+            coll = str(collection or "").strip()
+            if coll and str(group.get("collection") or "").strip() != coll:
+                group["collection"] = coll
+                group_store.save(group)
 
         chain_ids = list(group.get("chain_ids") or [])
         if not chain_ids:
@@ -256,12 +265,26 @@ class BatchImporter:
             group = group_store.get(PROFILE_GROUP_ID) or group
         return group
 
-    async def import_directory(self, dir_path: str, *, apply_slice: bool = True) -> dict:
+    async def import_directory(
+        self,
+        dir_path: str,
+        *,
+        apply_slice: bool = True,
+        collection: str | None = None,
+    ) -> dict:
         profile = detect_format(dir_path)
         if not profile:
             return {"error": "unrecognized_format", "message": "No compatible export format found in directory"}
 
+        batch_collection = (
+            str(collection).strip()
+            if collection is not None
+            else str(profile.default_collection or "").strip()
+        ) or None
+        self._batch_collection = batch_collection
         self.results = {"format": profile.format_name, "source": profile.source_label}
+        if batch_collection:
+            self.results["collection"] = batch_collection
         logger.info("Batch import: detected %s from %s", profile.format_name, dir_path)
 
         # Layer 1: User profile → ImpressionMemory
@@ -306,7 +329,7 @@ class BatchImporter:
             from card_store import CardStore
             from chain_store import ChainStore
 
-            group = await self._ensure_profile_archive_group()
+            group = await self._ensure_profile_archive_group(collection=self._batch_collection)
             chain_ids = list(group.get("chain_ids") or [])
             chain_id = chain_ids[0] if chain_ids else None
 
@@ -372,7 +395,9 @@ class BatchImporter:
                 continue
 
             local_ok = await self._import_via_pipeline(
-                rounds, title, apply_slice, i, results, source_ref=conv_uuid or None,
+                rounds, title, apply_slice, i, results,
+                source_ref=conv_uuid or None,
+                collection=self._batch_collection,
             )
             if local_ok:
                 ok += 1
@@ -390,6 +415,7 @@ class BatchImporter:
         results: list,
         *,
         source_ref: str | None = None,
+        collection: str | None = None,
     ) -> bool:
         try:
             from import_conversation import ImportConversationPipeline
@@ -400,6 +426,7 @@ class BatchImporter:
                 source="import:claude-export",
                 apply_slice=apply_slice,
                 source_ref=source_ref,
+                collection=collection,
             )
             logger.info("Batch import [%d]: %s → %s", idx, title[:30], r.get("memory_group_id", "?"))
             results.append({

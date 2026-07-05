@@ -265,6 +265,7 @@ def enrich_group_list_item(
     item: dict[str, Any] = {
         "id": group.get("id"),
         "label": group.get("label") or group.get("id"),
+        "collection": str(group.get("collection") or "").strip(),
         "source_kind": group.get("source_kind"),
         "source_ref": group.get("source_ref"),
         "chain_count": group.get("chain_count") or len(chains),

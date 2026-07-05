@@ -33,6 +33,8 @@ async def import_conversation(payload: dict = Body(default={})):
         mg_id_s = mg_id if isinstance(mg_id, str) else None
         source_ref = payload.get("source_ref")
         source_ref_s = source_ref if isinstance(source_ref, str) else None
+        collection_raw = payload.get("collection")
+        collection_s = collection_raw if isinstance(collection_raw, str) else None
         result = await pipeline.import_text(
             text,
             title=title_s,
@@ -41,6 +43,7 @@ async def import_conversation(payload: dict = Body(default={})):
             memory_group_label=mg_label_s,
             memory_group_id=mg_id_s,
             source_ref=source_ref_s,
+            collection=collection_s,
         )
         if result.get("slice_status") in ("pending", "running"):
             result.setdefault("message", "链已创建，记忆段正在后台切片中")
@@ -52,7 +55,7 @@ async def import_conversation(payload: dict = Body(default={})):
         return _err(f"import conversation error: {e}", 500)
 
 @router.get("/api/memory-groups")
-async def list_memory_groups():
+async def list_memory_groups(collection: str = Query("", description="Filter by collection tag")):
     """Memory provenance groups (import batches / source archives)."""
     try:
         from card_store import CardStore
@@ -65,12 +68,17 @@ async def list_memory_groups():
         chain_store = ChainStore(config)
         card_store = CardStore(config)
         groups = group_store.list_all()
+        filter_collection = collection.strip()
 
         def _build_items() -> list[dict]:
             all_cards = card_store.list_all()
             cards_by_chain = index_cards_by_chain(all_cards)
             out = []
             for group in groups:
+                if filter_collection:
+                    group_coll = str(group.get("collection") or "").strip()
+                    if group_coll != filter_collection:
+                        continue
                 out.append(enrich_group_list_item(group, chain_store, cards_by_chain))
             return out
 
@@ -80,6 +88,45 @@ async def list_memory_groups():
     except Exception as e:
         logger.exception("list_memory_groups failed")
         return _err(f"list memory groups error: {e}", 500)
+
+@router.patch("/api/memory-groups/{group_id}")
+async def update_memory_group_collection(group_id: str, payload: dict = Body(default={})):
+    """Update collection tag only (organizational metadata). Other fields are rejected."""
+    try:
+        from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
+
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return _err("memory group id required", 422)
+        if is_default_live_group(gid):
+            return _err("本地对话组不支持修改 collection", 422)
+
+        allowed = {"collection"}
+        extra = set(payload.keys()) - allowed
+        if extra:
+            return _err(f"only collection may be updated; rejected: {', '.join(sorted(extra))}", 422)
+        if "collection" not in payload:
+            return _err("collection is required", 422)
+
+        collection_raw = payload.get("collection")
+        if collection_raw is not None and not isinstance(collection_raw, str):
+            return _err("collection must be a string", 422)
+
+        store = MemoryGroupStore(config)
+        group = store.get(gid)
+        if not group:
+            return _err("memory group not found", 404)
+
+        updated = store.set_collection(gid, collection_raw if isinstance(collection_raw, str) else "")
+        return _ok({
+            "memory_group_id": gid,
+            "collection": str((updated or {}).get("collection") or "").strip(),
+        })
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
+    except Exception as e:
+        logger.exception("update_memory_group_collection failed")
+        return _err(f"update collection error: {e}", 500)
 
 @router.patch("/api/memory-groups/{group_id}/style-profile")
 async def update_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
@@ -500,10 +547,14 @@ async def batch_import_directory(payload: dict = Body(...)):
             return _err(f"Directory not found: {dir_path}", 404)
 
         apply_slice = bool(payload.get("apply_slice", True))
+        collection_raw = payload.get("collection")
+        collection_s = collection_raw if isinstance(collection_raw, str) else None
 
         from import_batch import BatchImporter
         importer = BatchImporter(config, ember_embedding=ember_embedding)
-        result = await importer.import_directory(dir_path, apply_slice=apply_slice)
+        result = await importer.import_directory(
+            dir_path, apply_slice=apply_slice, collection=collection_s,
+        )
         return _ok(result)
     except Exception as e:
         logger.exception("batch_import_directory failed")
@@ -514,6 +565,7 @@ async def batch_import_directory(payload: dict = Body(...)):
 async def batch_upload_files(
     files: list[UploadFile] = File(...),
     apply_slice: bool = Body(True),
+    collection: str | None = Body(None),
 ):
     """Upload a folder of export files directly via multipart form."""
     import tempfile, shutil
@@ -530,7 +582,9 @@ async def batch_upload_files(
                 fh.write(await f.read())
         from import_batch import BatchImporter
         importer = BatchImporter(config, ember_embedding=ember_embedding)
-        result = await importer.import_directory(tmpdir, apply_slice=bool(apply_slice))
+        result = await importer.import_directory(
+            tmpdir, apply_slice=bool(apply_slice), collection=collection,
+        )
         return _ok(result)
     except Exception as e:
         logger.exception("batch_upload_files failed")
