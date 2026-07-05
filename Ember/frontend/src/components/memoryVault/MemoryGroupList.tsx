@@ -137,6 +137,9 @@ export function MemoryGroupList({
   onToggleExpand,
   onOpenGroup,
   onImportClick,
+  onBackfillClick,
+  backfillLoading,
+  backfillPolling,
 }: {
   groups: MemoryGroupSummary[]
   loading: boolean
@@ -146,8 +149,12 @@ export function MemoryGroupList({
   onToggleExpand: (group: MemoryGroupSummary, e: React.MouseEvent) => void
   onOpenGroup: (group: MemoryGroupSummary) => void
   onImportClick: () => void
+  onBackfillClick: () => void
+  backfillLoading?: boolean
+  backfillPolling?: boolean
 }) {
   const { t } = useT()
+  const backfillBusy = backfillLoading || backfillPolling
 
   return (
     <>
@@ -155,6 +162,14 @@ export function MemoryGroupList({
         <button type="button" className="filter-btn active">{t('common.all')}</button>
         <button type="button" className="filter-btn filter-btn-seed" onClick={onImportClick}>
           {t('memories.importMemory')}
+        </button>
+        <button
+          type="button"
+          className="filter-btn"
+          disabled={backfillBusy}
+          onClick={onBackfillClick}
+        >
+          {backfillPolling ? t('memories.backfillInProgress') : t('memories.backfillSlice')}
         </button>
       </div>
 

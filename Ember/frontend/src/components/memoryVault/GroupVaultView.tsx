@@ -196,7 +196,10 @@ export function GroupVaultView({
   onBack,
   onSelectCard,
   onRetrySlice,
+  onBackfillSlice,
   slicing,
+  backfillLoading,
+  sliceBackfillBusy,
 }: {
   vault: MemoryGroupVault | null
   loading: boolean
@@ -208,7 +211,10 @@ export function GroupVaultView({
   onBack: () => void
   onSelectCard: (id: string) => void
   onRetrySlice: (chainId: string) => void
+  onBackfillSlice: () => void
   slicing: string | null
+  backfillLoading?: boolean
+  sliceBackfillBusy?: boolean
 }) {
   const { t } = useT()
   const domains = useMemo(() => {
@@ -275,6 +281,14 @@ export function GroupVaultView({
           {t('common.memoriesCount', { n: vault.group.memory_count ?? 0 })}
           {vault.group.source_ref ? ` · ${vault.group.source_ref}` : ''}
         </div>
+        <button
+          type="button"
+          className="filter-btn memory-vault-backfill-btn"
+          disabled={backfillLoading || sliceBackfillBusy}
+          onClick={onBackfillSlice}
+        >
+          {sliceBackfillBusy ? t('memories.backfillInProgress') : t('memories.backfillSlice')}
+        </button>
       </div>
 
       <div className="filter-bar vault-filter-bar">

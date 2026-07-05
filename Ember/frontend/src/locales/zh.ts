@@ -241,6 +241,11 @@ export const zh = {
     groupLocked: '记忆组已锁定',
     unavailable: '不可用',
     dimensionScores: '维度评分',
+    backfillSlice: '补切片',
+    backfillQueued: '已排队 {n} 条链',
+    backfillNoTargets: '没有待切片的链',
+    backfillComplete: '切片补跑已完成',
+    backfillInProgress: '补切片进行中…',
   },
   memoryCard: {
     loadFailed: '加载记忆卡失败',

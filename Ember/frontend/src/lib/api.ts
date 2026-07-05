@@ -821,6 +821,15 @@ export const api = {
       },
     ),
 
+  sliceBackfill: (groupId?: string, statuses?: string[]) =>
+    apiFetch<SliceBackfillResult>('/api/import/slice/backfill', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(groupId ? { group_id: groupId } : {}),
+        ...(statuses?.length ? { statuses } : {}),
+      }),
+    }),
+
   createSeededConversationFromSegments: (segmentGroups: string[], title?: string) =>
     apiFetch<ConversationDetail>('/api/conversations', {
       method: 'POST',
@@ -1328,6 +1337,11 @@ export interface ImportConversationPayload {
   memory_group_id?: string
   source_ref?: string
   apply_slice?: boolean
+}
+
+export interface SliceBackfillResult {
+  queued: number
+  chain_ids: string[]
 }
 
 export interface ImportConversationResult {

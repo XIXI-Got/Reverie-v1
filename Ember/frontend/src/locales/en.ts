@@ -243,6 +243,11 @@ export const en: Messages = {
     groupLocked: 'Group locked',
     unavailable: 'Unavailable',
     dimensionScores: 'Dimension scores',
+    backfillSlice: 'Backfill slices',
+    backfillQueued: 'Queued {n} chain(s)',
+    backfillNoTargets: 'No chains waiting to slice',
+    backfillComplete: 'Slice backfill complete',
+    backfillInProgress: 'Backfill in progress…',
   },
   memoryCard: {
     loadFailed: 'Failed to load memory card',

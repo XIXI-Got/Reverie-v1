@@ -34,7 +34,9 @@ export const queryKeys = {
     ['memory-group-continuation', groupId] as const,
 }
 
-function vaultHasPendingSlice(chains: MemoryChainSummary[] | undefined): boolean {
+export function chainsHavePendingSlice(
+  chains: Array<{ slice_status?: string }> | undefined,
+): boolean {
   return (chains || []).some(
     ch => ch.slice_status === 'pending' || ch.slice_status === 'running',
   )
@@ -139,7 +141,7 @@ export function useMemoryGroupVaultQuery(groupId: string | null | undefined) {
     queryFn: () => api.getMemoryGroupVault(groupId!),
     enabled: !!groupId,
     refetchInterval: query =>
-      vaultHasPendingSlice(query.state.data?.chains) ? 4_000 : false,
+      chainsHavePendingSlice(query.state.data?.chains) ? 4_000 : false,
   })
 }
 

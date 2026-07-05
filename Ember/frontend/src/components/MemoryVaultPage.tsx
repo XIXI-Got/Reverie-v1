@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, type MemoryGroupContinuation, type MemoryGroupSummary } from '../lib/api'
-import { queryKeys, useMemoryGroupVaultQuery, useMemoryGroupsQuery } from '../lib/queries'
+import { chainsHavePendingSlice, queryKeys, useMemoryGroupVaultQuery, useMemoryGroupsQuery } from '../lib/queries'
 import { MemoryCardDetail } from './MemoryCardDetail'
 import { setLastMemoryGroupId } from '../lib/memoryGroupPrefs'
 import { useT } from '../contexts/LanguageContext'
@@ -31,6 +31,10 @@ export function MemoryVaultPage({ initialGroupId }: Props) {
   const [filter, setFilter] = useState<VaultFilter>('all')
   const [domainsExpanded, setDomainsExpanded] = useState(false)
   const [slicing, setSlicing] = useState<string | null>(null)
+  const [backfillLoading, setBackfillLoading] = useState(false)
+  const [backfillPolling, setBackfillPolling] = useState(false)
+  const [info, setInfo] = useState('')
+  const backfillPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const {
     data: groups = [],
@@ -47,6 +51,49 @@ export function MemoryVaultPage({ initialGroupId }: Props) {
     isError: vaultError,
     error: vaultQueryError,
   } = useMemoryGroupVaultQuery(activeGroupId)
+
+  const sliceBackfillBusy = chainsHavePendingSlice(vault?.chains)
+
+  useEffect(() => {
+    return () => {
+      if (backfillPollRef.current) clearInterval(backfillPollRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!backfillPolling) {
+      if (backfillPollRef.current) {
+        clearInterval(backfillPollRef.current)
+        backfillPollRef.current = null
+      }
+      return
+    }
+
+    async function pollBackfillProgress() {
+      await refetchGroups()
+      try {
+        const data = await api.listMemoryChains()
+        if (!chainsHavePendingSlice(data.chains)) {
+          setBackfillPolling(false)
+          setInfo(t('memories.backfillComplete'))
+        }
+      } catch {
+        /* keep polling */
+      }
+    }
+
+    void pollBackfillProgress()
+    backfillPollRef.current = setInterval(() => {
+      void pollBackfillProgress()
+    }, 15_000)
+
+    return () => {
+      if (backfillPollRef.current) {
+        clearInterval(backfillPollRef.current)
+        backfillPollRef.current = null
+      }
+    }
+  }, [backfillPolling, refetchGroups, t])
 
   useEffect(() => {
     if (groupsError) {
@@ -128,9 +175,38 @@ export function MemoryVaultPage({ initialGroupId }: Props) {
     }
   }
 
+  async function runSliceBackfill(groupId?: string) {
+    if (backfillLoading) return
+    setBackfillLoading(true)
+    setError('')
+    setInfo('')
+    try {
+      const res = await api.sliceBackfill(groupId)
+      if (res.queued === 0) {
+        setInfo(t('memories.backfillNoTargets'))
+        return
+      }
+      setInfo(t('memories.backfillQueued', { n: res.queued }))
+      if (groupId) {
+        await queryClient.invalidateQueries({
+          queryKey: queryKeys.memoryGroupVault(groupId),
+        })
+        await queryClient.invalidateQueries({ queryKey: queryKeys.memoryGroups })
+      } else {
+        setBackfillPolling(true)
+        await refetchGroups()
+      }
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : t('memories.sliceFailed'))
+    } finally {
+      setBackfillLoading(false)
+    }
+  }
+
   return (
     <div className="memory-vault-page">
       {error && <div className="chat-error memory-vault-error">{error}</div>}
+      {info && <div className="loading-text memory-vault-info">{info}</div>}
 
       {view.kind === 'list' && (
         <MemoryGroupList
@@ -142,6 +218,9 @@ export function MemoryVaultPage({ initialGroupId }: Props) {
           onToggleExpand={toggleExpand}
           onOpenGroup={openGroup}
           onImportClick={() => setImportOpen(true)}
+          onBackfillClick={() => runSliceBackfill()}
+          backfillLoading={backfillLoading}
+          backfillPolling={backfillPolling}
         />
       )}
 
@@ -160,7 +239,10 @@ export function MemoryVaultPage({ initialGroupId }: Props) {
           }}
           onSelectCard={setCardDetailId}
           onRetrySlice={retrySlice}
+          onBackfillSlice={() => runSliceBackfill(view.groupId)}
           slicing={slicing}
+          backfillLoading={backfillLoading}
+          sliceBackfillBusy={sliceBackfillBusy}
         />
       )}
 
