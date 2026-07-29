@@ -12,7 +12,7 @@ import os
 import re
 from typing import Any
 
-from utils import load_config, now_iso
+from utils import load_config, now_iso, atomic_json_write
 
 logger = logging.getLogger("ember.topics")
 
@@ -220,8 +220,7 @@ class TopicIndexStore:
         if not topic.get("created"):
             topic["created"] = topic["updated"]
         path = self._path(slug)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(topic, f, ensure_ascii=False, indent=2)
+        atomic_json_write(path, topic)
         return slug
 
     def add_pointer(

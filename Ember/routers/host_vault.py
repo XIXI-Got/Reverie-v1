@@ -1,6 +1,6 @@
 import os
 
-from env_config import get_env, resolve_env, canonical_env_name
+from env_config import get_env, resolve_env, canonical_env_name, write_env_var, project_env_path
 from fastapi import APIRouter, Body
 
 from routers.deps import _ok, _err
@@ -9,7 +9,7 @@ router = APIRouter()
 
 
 def _project_env_path() -> str:
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+    return project_env_path()
 
 
 def _read_env_var(name: str) -> str:
@@ -17,29 +17,7 @@ def _read_env_var(name: str) -> str:
 
 
 def _write_env_var(name: str, value: str) -> None:
-    env_path = _project_env_path()
-    quoted = f'"{value}"' if value and (" " in value or "#" in value) else value
-    new_line = f"{name}={quoted}\n"
-    lines: list[str] = []
-    if os.path.exists(env_path):
-        with open(env_path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
-    replaced = False
-    for i, raw in enumerate(lines):
-        stripped = raw.strip()
-        if not stripped or stripped.startswith("#") or "=" not in stripped:
-            continue
-        k, _, _v = stripped.partition("=")
-        if k.strip() == name:
-            lines[i] = new_line
-            replaced = True
-            break
-    if not replaced:
-        if lines and not lines[-1].endswith("\n"):
-            lines[-1] += "\n"
-        lines.append(new_line)
-    with open(env_path, "w", encoding="utf-8") as f:
-        f.writelines(lines)
+    write_env_var(name, value, env_path=_project_env_path())
 
 @router.get("/api/host-vault")
 async def host_vault_get():

@@ -722,8 +722,9 @@ class BucketManager:
             if active_tick is not None:
                 post["last_active_tick"] = int(active_tick)
 
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(frontmatter.dumps(post))
+            from utils import atomic_text_write
+
+            atomic_text_write(file_path, frontmatter.dumps(post))
 
             # --- Time ember: boost nearby memories within ±48h ---
             # --- 时间涟漪：±48小时内的记忆轻微唤醒 ---

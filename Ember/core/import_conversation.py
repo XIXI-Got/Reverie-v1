@@ -336,10 +336,14 @@ class ImportConversationPipeline:
             return result
 
         result["slice_status"] = "pending"
-        asyncio.create_task(
-            self._run_slice_job(
-                chain_id,
-                use_slice_cache=use_slice_cache,
+        from bg_tasks import track_background_task
+
+        track_background_task(
+            asyncio.create_task(
+                self._run_slice_job(
+                    chain_id,
+                    use_slice_cache=use_slice_cache,
+                )
             )
         )
         return result

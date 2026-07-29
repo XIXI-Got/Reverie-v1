@@ -6,7 +6,7 @@ import logging
 import yaml
 from fastapi.responses import JSONResponse
 
-from env_config import get_env
+from env_config import get_env, write_env_var
 from utils import load_config, setup_logging, config_path
 from chat_engine import ConversationStore, ChatEngine
 from bucket_manager import BucketManager
@@ -320,6 +320,27 @@ def _config_snapshot() -> dict:
     }
 
 
+def _strip_secret_fields(section: dict) -> dict:
+    """Remove api_key before persisting to tracked config files."""
+    return {k: v for k, v in section.items() if k != "api_key"}
+
+
+def _persist_runtime_config_yaml(dehy: dict, embed: dict) -> None:
+    """Persist non-secret runtime config to config.ember.yaml.
+
+    API keys are stored in .env only (see _patch_config) so git-tracked YAML
+    never receives secrets.
+    """
+    on_disk: dict = {}
+    if os.path.isfile(_CONFIG_PATH):
+        with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+            on_disk = yaml.safe_load(f) or {}
+    on_disk["dehydration"] = _strip_secret_fields(dehy)
+    on_disk["embedding"] = _strip_secret_fields(embed)
+    with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+        yaml.dump(on_disk, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+
+
 def _patch_config(updates: dict) -> dict:
     """Apply runtime config changes and persist to disk."""
     global config, embedding_engine, chat_engine
@@ -333,6 +354,12 @@ def _patch_config(updates: dict) -> dict:
     for key, val in dehy_updates.items():
         if key not in dehy_allowed:
             continue
+        if key == "api_key":
+            if val is not None and str(val).strip():
+                dehy[key] = str(val).strip()
+                write_env_var("REVERIE_API_KEY", dehy[key])
+                changed.append("dehydration.api_key")
+            continue
         if val is not None and str(val).strip():
             dehy[key] = str(val).strip()
             changed.append(f"dehydration.{key}")
@@ -345,6 +372,12 @@ def _patch_config(updates: dict) -> dict:
     for key, val in embed_updates.items():
         if key not in embed_allowed:
             continue
+        if key == "api_key":
+            if val is not None and str(val).strip():
+                embed[key] = str(val).strip()
+                write_env_var("REVERIE_EMBEDDING_API_KEY", embed[key])
+                changed.append("embedding.api_key")
+            continue
         if isinstance(val, bool) or (val is not None and str(val).strip()):
             if isinstance(val, bool):
                 embed[key] = val
@@ -353,16 +386,8 @@ def _patch_config(updates: dict) -> dict:
             changed.append(f"embedding.{key}")
     config["embedding"] = embed
 
-    # Persist to config.ember.yaml
     try:
-        on_disk: dict = {}
-        if os.path.isfile(_CONFIG_PATH):
-            with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
-                on_disk = yaml.safe_load(f) or {}
-        on_disk["dehydration"] = dehy
-        on_disk["embedding"] = embed
-        with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
-            yaml.dump(on_disk, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        _persist_runtime_config_yaml(dehy, embed)
     except Exception as e:
         logger.warning(f"config persist failed: {e}")
 

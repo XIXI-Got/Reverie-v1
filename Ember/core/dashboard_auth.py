@@ -71,10 +71,10 @@ def _load_sessions(config: dict | None = None) -> dict[str, float]:
 
 
 def _save_sessions(sessions: dict[str, float], config: dict | None = None) -> None:
+    from utils import atomic_json_write
+
     path = _sessions_file(config)
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"sessions": sessions}, f)
+    atomic_json_write(path, {"sessions": sessions})
     _invalidate_sessions_cache(config)
 
 

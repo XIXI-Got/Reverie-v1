@@ -97,3 +97,39 @@ def resolve_api_key(config: dict | None = None) -> str:
         if str(key).strip():
             return str(key).strip()
     return get_env("REVERIE_API_KEY")
+
+
+def project_env_path() -> str:
+    """Path to project-root .env (parent of core/)."""
+    core_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(core_dir)
+    return os.path.join(project_root, ".env")
+
+
+def write_env_var(name: str, value: str, *, env_path: str | None = None) -> None:
+    """Upsert a single key in the project .env file (gitignored)."""
+    name = canonical_env_name(name)
+    env_path = env_path or project_env_path()
+    quoted = f'"{value}"' if value and (" " in value or "#" in value) else value
+    new_line = f"{name}={quoted}\n"
+    lines: list[str] = []
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    replaced = False
+    for i, raw in enumerate(lines):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        k, _, _v = stripped.partition("=")
+        if k.strip() == name:
+            lines[i] = new_line
+            replaced = True
+            break
+    if not replaced:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        lines.append(new_line)
+    with open(env_path, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    os.environ[name] = value

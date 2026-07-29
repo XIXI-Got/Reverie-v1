@@ -246,8 +246,12 @@ async def slice_imported_chain(chain_id: str, payload: dict = Body(default={})):
             if result.get("slice_status") == "failed":
                 return _err(result.get("slice_error") or "slice failed", 500)
             return _ok(result)
-        asyncio.create_task(
-            pipeline._run_slice_job(cid, use_slice_cache=use_cache)
+        from bg_tasks import track_background_task
+
+        track_background_task(
+            asyncio.create_task(
+                pipeline._run_slice_job(cid, use_slice_cache=use_cache)
+            )
         )
         return _ok({
             "chain_id": cid,
@@ -296,7 +300,9 @@ async def backfill_import_slices(payload: dict = Body(default={})):
                 except Exception:
                     logger.exception("backfill slice failed chain=%s", cid)
 
-        asyncio.create_task(_run_serial_backfill())
+        from bg_tasks import track_background_task
+
+        track_background_task(asyncio.create_task(_run_serial_backfill()))
         return _ok({"queued": len(chain_ids), "chain_ids": chain_ids})
     except MemoryImmutableError as e:
         return _err(str(e), 403)

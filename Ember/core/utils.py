@@ -9,6 +9,8 @@
 # 被谁依赖：server.py, bucket_manager.py, dehydrator.py, decay_engine.py
 # ============================================================
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -19,6 +21,8 @@ import uuid
 import yaml
 import logging
 import contextlib
+import tempfile
+import threading
 from pathlib import Path
 from datetime import datetime
 
@@ -118,6 +122,66 @@ def cross_process_file_lock(
             os.close(fd)
         except OSError:
             pass
+
+
+def atomic_json_write(
+    path: str,
+    data: dict,
+    *,
+    indent: int = 2,
+    lock: threading.Lock | None = None,
+) -> None:
+    """Cross-process safe atomic JSON write (temp file + os.replace)."""
+    path = os.path.abspath(path)
+    target_dir = os.path.dirname(path) or "."
+    os.makedirs(target_dir, exist_ok=True)
+
+    def _write() -> None:
+        with cross_process_file_lock(path):
+            fd, tmp = tempfile.mkstemp(dir=target_dir, suffix=".json.tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=indent)
+                os.replace(tmp, path)
+            except Exception:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+
+    if lock is not None:
+        with lock:
+            _write()
+    else:
+        _write()
+
+
+def atomic_text_write(path: str, text: str, *, lock: threading.Lock | None = None) -> None:
+    """Cross-process safe atomic text write (temp file + os.replace)."""
+    path = os.path.abspath(path)
+    target_dir = os.path.dirname(path) or "."
+    os.makedirs(target_dir, exist_ok=True)
+
+    def _write() -> None:
+        with cross_process_file_lock(path):
+            fd, tmp = tempfile.mkstemp(dir=target_dir, suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, path)
+            except Exception:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
+
+    if lock is not None:
+        with lock:
+            _write()
+    else:
+        _write()
 
 
 def load_config(path: str = None) -> dict:

@@ -121,7 +121,9 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
     # One-shot exact/cosine dedup on startup (cleans legacy duplicates without embeddings)
-    asyncio.create_task(dedup_engine.run_on_startup_if_configured())
+    from bg_tasks import track_background_task
+
+    track_background_task(asyncio.create_task(dedup_engine.run_on_startup_if_configured()))
     try:
         await sleep_scheduler.ensure_started()
     except Exception:
@@ -131,6 +133,21 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Embedding write worker start skipped: {e}")
     yield
+    from bg_tasks import cancel_background_tasks
+
+    for name, coro in (
+        ("decay_engine", decay_engine.stop()),
+        ("card_decay", card_decay.stop()),
+        ("sleep_scheduler", sleep_scheduler.stop()),
+    ):
+        try:
+            await coro
+        except Exception as e:
+            logger.warning("%s shutdown error: %s", name, e)
+    try:
+        await cancel_background_tasks()
+    except Exception as e:
+        logger.warning("background task shutdown error: %s", e)
     try:
         await embedding_engine.stop_write_workers()
     except Exception as e:
@@ -158,9 +175,9 @@ app.add_middleware(
 )
 
 
-# Paths under /api/ that must stay reachable without an authenticated session.
+# Paths reachable without auth: health always; config/status only for GET (login page).
 _AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
-_AUTH_EXEMPT_PATHS = {"/api/health", "/api/config", "/api/status"}
+_AUTH_EXEMPT_READ_PATHS = {"/api/config", "/api/status"}
 
 
 @app.middleware("http")
@@ -179,7 +196,7 @@ async def dashboard_auth_middleware(request: Request, call_next):
                 "error": "需先完成初始设置 / Complete initial setup first",
             },
         )
-    if path in _AUTH_EXEMPT_PATHS:
+    if request.method == "GET" and path in _AUTH_EXEMPT_READ_PATHS:
         return await call_next(request)
     if dashboard_auth.is_authenticated(request, config):
         return await call_next(request)

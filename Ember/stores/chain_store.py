@@ -13,7 +13,7 @@ import re
 import uuid
 from typing import Any
 
-from utils import load_config, now_iso, MemoryImmutableError
+from utils import load_config, now_iso, MemoryImmutableError, atomic_json_write
 from memory_group_store import group_is_immutable, normalize_group_id
 
 logger = logging.getLogger("ember.chains")
@@ -80,8 +80,7 @@ class ChainStore:
         if not chain.get("created"):
             chain["created"] = chain["updated"]
         path = self._path(cid)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(chain, f, ensure_ascii=False, indent=2)
+        atomic_json_write(path, chain)
         try:
             from audit_hooks import after_chain_save
             after_chain_save(dict(chain))

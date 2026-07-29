@@ -13,7 +13,7 @@ import time
 import uuid
 from typing import Any
 
-from utils import load_config, now_iso, MemoryImmutableError
+from utils import load_config, now_iso, MemoryImmutableError, atomic_json_write
 
 logger = logging.getLogger("reverie.memory_groups")
 
@@ -214,8 +214,7 @@ class MemoryGroupStore:
         ]
         group["chain_ids"] = list(dict.fromkeys(chain_ids))
         group["chain_count"] = len(group["chain_ids"])
-        with open(self._path(gid), "w", encoding="utf-8") as f:
-            json.dump(group, f, ensure_ascii=False, indent=2)
+        atomic_json_write(self._path(gid), group)
         invalidate_group_immutable_cache(gid)
         try:
             from audit_hooks import after_group_save
