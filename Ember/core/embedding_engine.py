@@ -17,7 +17,9 @@ import math
 import sqlite3
 import logging
 import asyncio
+import contextlib
 from dataclasses import dataclass
+from typing import Iterator
 
 import httpx
 from openai import AsyncOpenAI
@@ -119,55 +121,63 @@ class EmbeddingEngine:
     def _init_db(self):
         """Create embeddings + metadata tables if not exists."""
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
-        conn = sqlite3.connect(self.db_path)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS embeddings (
-                bucket_id TEXT PRIMARY KEY,
-                embedding TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS embedding_metadata (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                model_name TEXT NOT NULL,
-                dimension INTEGER NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        conn.commit()
-        conn.close()
+        with self._conn() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS embeddings (
+                    bucket_id TEXT PRIMARY KEY,
+                    embedding TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS embedding_metadata (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    model_name TEXT NOT NULL,
+                    dimension INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.commit()
         self._validate_embedding_metadata()
+
+    @contextlib.contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
+        """Open SQLite with WAL; always close (aligns with event_store)."""
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            yield conn
+        finally:
+            conn.close()
 
     def _read_embedding_metadata(self, conn: sqlite3.Connection | None = None) -> dict | None:
         """Return stored {model_name, dimension, created_at} or None."""
-        own_conn = conn is None
-        if own_conn:
-            conn = sqlite3.connect(self.db_path)
-        row = conn.execute(
-            "SELECT model_name, dimension, created_at FROM embedding_metadata WHERE id = 1"
-        ).fetchone()
-        if own_conn:
-            conn.close()
-        if not row:
-            return None
-        return {"model_name": row[0], "dimension": int(row[1]), "created_at": row[2]}
+        if conn is not None:
+            row = conn.execute(
+                "SELECT model_name, dimension, created_at FROM embedding_metadata WHERE id = 1"
+            ).fetchone()
+            if not row:
+                return None
+            return {"model_name": row[0], "dimension": int(row[1]), "created_at": row[2]}
+        with self._conn() as own:
+            return self._read_embedding_metadata(own)
 
     def _infer_stored_dimension(self, conn: sqlite3.Connection | None = None) -> int | None:
         """Infer vector dimension from the first stored embedding (migration helper)."""
-        own_conn = conn is None
-        if own_conn:
-            conn = sqlite3.connect(self.db_path)
-        row = conn.execute("SELECT embedding FROM embeddings LIMIT 1").fetchone()
-        if own_conn:
-            conn.close()
-        if not row:
-            return None
-        try:
-            vec = json.loads(row[0])
-            return len(vec) if vec else None
-        except (json.JSONDecodeError, TypeError):
-            return None
+        def _from(c: sqlite3.Connection) -> int | None:
+            row = c.execute("SELECT embedding FROM embeddings LIMIT 1").fetchone()
+            if not row:
+                return None
+            try:
+                vec = json.loads(row[0])
+                return len(vec) if vec else None
+            except (json.JSONDecodeError, TypeError):
+                return None
+
+        if conn is not None:
+            return _from(conn)
+        with self._conn() as own:
+            return _from(own)
 
     def _validate_embedding_metadata(self):
         """
@@ -179,10 +189,9 @@ class EmbeddingEngine:
         self.needs_backfill = False
         self._stored_metadata = None
 
-        conn = sqlite3.connect(self.db_path)
-        meta = self._read_embedding_metadata(conn)
-        emb_count = conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
-        conn.close()
+        with self._conn() as conn:
+            meta = self._read_embedding_metadata(conn)
+            emb_count = conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
 
         if meta is None:
             if emb_count > 0:
@@ -233,20 +242,19 @@ class EmbeddingEngine:
         """Upsert the singleton metadata row."""
         from utils import now_iso
         ts = now_iso()
-        conn = sqlite3.connect(self.db_path)
-        conn.execute(
-            """
-            INSERT INTO embedding_metadata (id, model_name, dimension, created_at)
-            VALUES (1, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET
-                model_name = excluded.model_name,
-                dimension = excluded.dimension,
-                created_at = excluded.created_at
-            """,
-            (model_name, int(dimension), ts),
-        )
-        conn.commit()
-        conn.close()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO embedding_metadata (id, model_name, dimension, created_at)
+                VALUES (1, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    model_name = excluded.model_name,
+                    dimension = excluded.dimension,
+                    created_at = excluded.created_at
+                """,
+                (model_name, int(dimension), ts),
+            )
+            conn.commit()
         self._stored_metadata = {
             "model_name": model_name,
             "dimension": int(dimension),
@@ -457,13 +465,12 @@ class EmbeddingEngine:
                 self._stored_metadata["dimension"],
                 self.model,
             )
-        conn = sqlite3.connect(self.db_path)
-        conn.execute(
-            "INSERT OR REPLACE INTO embeddings (bucket_id, embedding, updated_at) VALUES (?, ?, ?)",
-            (bucket_id, json.dumps(embedding), now_iso()),
-        )
-        conn.commit()
-        conn.close()
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO embeddings (bucket_id, embedding, updated_at) VALUES (?, ?, ?)",
+                (bucket_id, json.dumps(embedding), now_iso()),
+            )
+            conn.commit()
         if self._stored_metadata is None or (
             self._stored_metadata["model_name"] == self.model
             and self._stored_metadata["dimension"] == dim
@@ -472,18 +479,16 @@ class EmbeddingEngine:
 
     def delete_embedding(self, bucket_id: str):
         """Remove embedding when bucket is deleted."""
-        conn = sqlite3.connect(self.db_path)
-        conn.execute("DELETE FROM embeddings WHERE bucket_id = ?", (bucket_id,))
-        conn.commit()
-        conn.close()
+        with self._conn() as conn:
+            conn.execute("DELETE FROM embeddings WHERE bucket_id = ?", (bucket_id,))
+            conn.commit()
 
     async def get_embedding(self, bucket_id: str) -> list[float] | None:
         """Retrieve stored embedding for a bucket. Returns None if not found."""
-        conn = sqlite3.connect(self.db_path)
-        row = conn.execute(
-            "SELECT embedding FROM embeddings WHERE bucket_id = ?", (bucket_id,)
-        ).fetchone()
-        conn.close()
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT embedding FROM embeddings WHERE bucket_id = ?", (bucket_id,)
+            ).fetchone()
         if row:
             try:
                 return json.loads(row[0])
@@ -527,9 +532,8 @@ class EmbeddingEngine:
             return []
 
         # Load all embeddings from SQLite (sync ok, called from async contexts)
-        conn = sqlite3.connect(self.db_path)
-        rows = conn.execute("SELECT bucket_id, embedding FROM embeddings").fetchall()
-        conn.close()
+        with self._conn() as conn:
+            rows = conn.execute("SELECT bucket_id, embedding FROM embeddings").fetchall()
 
         if not rows:
             return []

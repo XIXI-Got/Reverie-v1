@@ -19,8 +19,9 @@ import math
 import os
 import sqlite3
 import asyncio
+import contextlib
 from dataclasses import dataclass
-from typing import Optional
+from typing import Iterator, Optional
 
 import httpx
 from openai import AsyncOpenAI
@@ -159,44 +160,53 @@ class EmberEmbeddingStore:
     # SQLite init
     # ---------------------------------------------------------
 
-    def _init_db(self) -> None:
+    @contextlib.contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
+        """Open SQLite with WAL; always close (aligns with event_store)."""
         conn = sqlite3.connect(self.db_path)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS ember_embeddings (
-                item_id   TEXT NOT NULL,
-                item_type TEXT NOT NULL CHECK (item_type IN ('summary', 'event', 'card')),
-                embedding TEXT NOT NULL,
-                model_name TEXT NOT NULL DEFAULT '',
-                dimension INTEGER NOT NULL DEFAULT 0,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (item_id, item_type)
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS ce_metadata (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                model_name TEXT NOT NULL,
-                dimension INTEGER NOT NULL,
-                created_at TEXT NOT NULL
-            )
-        """)
-        conn.commit()
-        self._migrate_card_item_type(conn)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            yield conn
+        finally:
+            conn.close()
 
-        row = conn.execute(
-            "SELECT model_name, dimension FROM ce_metadata WHERE id = 1"
-        ).fetchone()
-        if row:
-            self._stored_model = row[0]
-            self._stored_dimension = int(row[1])
-            if self._stored_model != self.model:
-                logger.warning(
-                    "ember_embeddings.db model mismatch: stored=%r, config=%r. "
-                    "Set needs_backfill=True and rebuild vectors.",
-                    self._stored_model, self.model,
+    def _init_db(self) -> None:
+        with self._conn() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ember_embeddings (
+                    item_id   TEXT NOT NULL,
+                    item_type TEXT NOT NULL CHECK (item_type IN ('summary', 'event', 'card')),
+                    embedding TEXT NOT NULL,
+                    model_name TEXT NOT NULL DEFAULT '',
+                    dimension INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (item_id, item_type)
                 )
-                self.needs_backfill = True
-        conn.close()
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ce_metadata (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    model_name TEXT NOT NULL,
+                    dimension INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+            """)
+            conn.commit()
+            self._migrate_card_item_type(conn)
+
+            row = conn.execute(
+                "SELECT model_name, dimension FROM ce_metadata WHERE id = 1"
+            ).fetchone()
+            if row:
+                self._stored_model = row[0]
+                self._stored_dimension = int(row[1])
+                if self._stored_model != self.model:
+                    logger.warning(
+                        "ember_embeddings.db model mismatch: stored=%r, config=%r. "
+                        "Set needs_backfill=True and rebuild vectors.",
+                        self._stored_model, self.model,
+                    )
+                    self.needs_backfill = True
 
     def _migrate_card_item_type(self, conn: sqlite3.Connection) -> None:
         """Allow item_type='card' in legacy DBs created before card vectors."""
@@ -285,28 +295,25 @@ class EmberEmbeddingStore:
     async def _store_embedding(self, item_id: str, item_type: str, embedding: list[float]) -> None:
         from utils import now_iso
         dim = len(embedding)
-        conn = sqlite3.connect(self.db_path)
-        conn.execute(
-            """INSERT OR REPLACE INTO ember_embeddings
-               (item_id, item_type, embedding, model_name, dimension, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (item_id, item_type, json.dumps(embedding), self.model, dim, now_iso()),
-        )
-        conn.commit()
-        conn.close()
-
-        if self._stored_model != self.model or self._stored_dimension != dim:
-            conn2 = sqlite3.connect(self.db_path)
-            conn2.execute(
-                """INSERT OR REPLACE INTO ce_metadata (id, model_name, dimension, created_at)
-                   VALUES (1, ?, ?, ?)""",
-                (self.model, dim, now_iso()),
+        with self._conn() as conn:
+            conn.execute(
+                """INSERT OR REPLACE INTO ember_embeddings
+                   (item_id, item_type, embedding, model_name, dimension, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                (item_id, item_type, json.dumps(embedding), self.model, dim, now_iso()),
             )
-            conn2.commit()
-            conn2.close()
-            self._stored_model = self.model
-            self._stored_dimension = dim
-            self.needs_backfill = False
+            conn.commit()
+
+            if self._stored_model != self.model or self._stored_dimension != dim:
+                conn.execute(
+                    """INSERT OR REPLACE INTO ce_metadata (id, model_name, dimension, created_at)
+                       VALUES (1, ?, ?, ?)""",
+                    (self.model, dim, now_iso()),
+                )
+                conn.commit()
+                self._stored_model = self.model
+                self._stored_dimension = dim
+                self.needs_backfill = False
 
     async def generate_and_store(self, item_id: str, item_type: str, text: str) -> bool:
         """Generate embedding and store. Returns True on success."""
@@ -407,12 +414,11 @@ class EmberEmbeddingStore:
 
     async def get_embedding(self, item_id: str) -> list[float] | None:
         """Read single embedding. Returns None if not found or parse error."""
-        conn = sqlite3.connect(self.db_path)
-        row = conn.execute(
-            "SELECT embedding FROM ember_embeddings WHERE item_id = ?",
-            (item_id,),
-        ).fetchone()
-        conn.close()
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT embedding FROM ember_embeddings WHERE item_id = ?",
+                (item_id,),
+            ).fetchone()
         if row:
             try:
                 return json.loads(row[0])
@@ -421,22 +427,20 @@ class EmberEmbeddingStore:
         return None
 
     async def delete_embedding(self, item_id: str) -> None:
-        conn = sqlite3.connect(self.db_path)
-        conn.execute("DELETE FROM ember_embeddings WHERE item_id = ?", (item_id,))
-        conn.commit()
-        conn.close()
+        with self._conn() as conn:
+            conn.execute("DELETE FROM ember_embeddings WHERE item_id = ?", (item_id,))
+            conn.commit()
 
     async def delete(self, item_id: str, item_type: str) -> None:
         """Delete embedding by (item_id, item_type)."""
         if not item_id or not item_type:
             return
-        conn = sqlite3.connect(self.db_path)
-        conn.execute(
-            "DELETE FROM ember_embeddings WHERE item_id = ? AND item_type = ?",
-            (item_id, item_type),
-        )
-        conn.commit()
-        conn.close()
+        with self._conn() as conn:
+            conn.execute(
+                "DELETE FROM ember_embeddings WHERE item_id = ? AND item_type = ?",
+                (item_id, item_type),
+            )
+            conn.commit()
 
     # ---------------------------------------------------------
     # Search
@@ -456,17 +460,16 @@ class EmberEmbeddingStore:
         if not self.enabled or not vector:
             return []
 
-        conn = sqlite3.connect(self.db_path)
-        if item_type:
-            rows = conn.execute(
-                "SELECT item_id, item_type, embedding FROM ember_embeddings WHERE item_type = ?",
-                (item_type,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT item_id, item_type, embedding FROM ember_embeddings"
-            ).fetchall()
-        conn.close()
+        with self._conn() as conn:
+            if item_type:
+                rows = conn.execute(
+                    "SELECT item_id, item_type, embedding FROM ember_embeddings WHERE item_type = ?",
+                    (item_type,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT item_id, item_type, embedding FROM ember_embeddings"
+                ).fetchall()
 
         if not rows:
             return []
@@ -513,13 +516,12 @@ class EmberEmbeddingStore:
         """Batch read. Returns {item_id: vector}."""
         if not item_ids:
             return {}
-        conn = sqlite3.connect(self.db_path)
         placeholders = ",".join("?" for _ in item_ids)
-        rows = conn.execute(
-            f"SELECT item_id, embedding FROM ember_embeddings WHERE item_id IN ({placeholders})",
-            item_ids,
-        ).fetchall()
-        conn.close()
+        with self._conn() as conn:
+            rows = conn.execute(
+                f"SELECT item_id, embedding FROM ember_embeddings WHERE item_id IN ({placeholders})",
+                item_ids,
+            ).fetchall()
 
         result: dict[str, list[float]] = {}
         for item_id, emb_json in rows:
@@ -531,29 +533,27 @@ class EmberEmbeddingStore:
 
     async def list_all_ids(self, item_type: str | None = None) -> list[tuple[str, str]]:
         """List all stored (item_id, item_type) pairs."""
-        conn = sqlite3.connect(self.db_path)
-        if item_type:
-            rows = conn.execute(
-                "SELECT item_id, item_type FROM ember_embeddings WHERE item_type = ?",
-                (item_type,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT item_id, item_type FROM ember_embeddings"
-            ).fetchall()
-        conn.close()
+        with self._conn() as conn:
+            if item_type:
+                rows = conn.execute(
+                    "SELECT item_id, item_type FROM ember_embeddings WHERE item_type = ?",
+                    (item_type,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT item_id, item_type FROM ember_embeddings"
+                ).fetchall()
         return [(r[0], r[1]) for r in rows]
 
     async def count(self, item_type: str | None = None) -> int:
-        conn = sqlite3.connect(self.db_path)
-        if item_type:
-            row = conn.execute(
-                "SELECT COUNT(*) FROM ember_embeddings WHERE item_type = ?",
-                (item_type,),
-            ).fetchone()
-        else:
-            row = conn.execute("SELECT COUNT(*) FROM ember_embeddings").fetchone()
-        conn.close()
+        with self._conn() as conn:
+            if item_type:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM ember_embeddings WHERE item_type = ?",
+                    (item_type,),
+                ).fetchone()
+            else:
+                row = conn.execute("SELECT COUNT(*) FROM ember_embeddings").fetchone()
         return row[0] if row else 0
 
     # ---------------------------------------------------------
@@ -561,14 +561,13 @@ class EmberEmbeddingStore:
     # ---------------------------------------------------------
 
     async def stats(self) -> dict:
-        conn = sqlite3.connect(self.db_path)
-        total = conn.execute("SELECT COUNT(*) FROM ember_embeddings").fetchone()[0]
-        by_type = {}
-        for row in conn.execute(
-            "SELECT item_type, COUNT(*) as cnt FROM ember_embeddings GROUP BY item_type"
-        ).fetchall():
-            by_type[row[0]] = row[1]
-        conn.close()
+        with self._conn() as conn:
+            total = conn.execute("SELECT COUNT(*) FROM ember_embeddings").fetchone()[0]
+            by_type = {}
+            for row in conn.execute(
+                "SELECT item_type, COUNT(*) as cnt FROM ember_embeddings GROUP BY item_type"
+            ).fetchall():
+                by_type[row[0]] = row[1]
         return {
             "db_path": self.db_path,
             "enabled": self.enabled,
