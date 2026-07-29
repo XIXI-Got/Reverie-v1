@@ -25,14 +25,15 @@ services:
     env_file:
       - .env
     environment:
-      - REVERIE_BUCKETS_DIR=/app/buckets
+      - REVERIE_BUCKETS_DIR=/app/Ember/buckets
+      - API_PORT=8080
       # 手机 App 跨域来源 + 你的网页域名（按需追加）
       - REVERIE_CORS_ORIGINS=${REVERIE_CORS_ORIGINS:-https://localhost,capacitor://localhost}
     volumes:
       # 记忆数据持久化到宿主机 ./buckets
-      - ./buckets:/app/buckets
-      # 让容器读宿主机的 config.yaml（改配置后 docker compose restart 生效）
-      - ./config.yaml:/app/config.yaml
+      - ./buckets:/app/Ember/buckets
+      # 可选：覆盖 Ember 配置（改完后 docker compose restart）
+      - ./Ember/config.ember.yaml:/app/Ember/config.ember.yaml
 
   # 可选 HTTPS 层：仅在 `docker compose --profile https up -d` 时启动
   # Optional HTTPS via Caddy (auto Let's Encrypt). Needs a domain + ports 80/443.

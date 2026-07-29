@@ -11,12 +11,10 @@ A long-term shared memory system for AI — custom tagging, natural decay, vecto
 ### Windows · 一键启动（推荐）
 
 1. **安装环境与依赖**：双击 `install.bat`
-   - 自动检测 Python 3.12+ 与 Node.js 20+，安装后端 / 前端依赖，并从 `config.example.yaml` 生成 `config.yaml`。
-2. **填入 API Key**：用文本编辑器打开 `config.yaml`，把你的 key 填到 `dehydration.api_key`
-   - 可留空——留空仍可运行，只是向量化与内容压缩功能不可用。
-   - 推荐免费 Key：[Google AI Studio](https://aistudio.google.com/apikey)；也支持 DeepSeek、Ollama、vLLM 等任意 OpenAI 兼容 API。
-3. **启动**：双击 `start.bat`
-   - 自动检查 Ollama / embedding 模型，并在三个窗口分别拉起 MCP(8000)、REST API(8080)、前端(5173)。
+   - 自动检测 Python 3.12+ 与 Node.js 20+，安装后端 / 前端依赖。
+2. **填入 API Key**：在仓库根目录 `.env` 写入 `REVERIE_API_KEY` / `REVERIE_EMBEDDING_API_KEY`（推荐）；或编辑 `Ember/config.ember.yaml`。
+3. **启动**：双击 `start.bat`（调用 `start.ps1`）
+   - 在三个窗口分别拉起 MCP(8000)、REST API(**1314**)、前端(5173)。根目录旧扁平源码已迁入 `legacy/`。
 4. 浏览器打开 **http://localhost:5173**
 
 > 关闭对应窗口或在其中按 `Ctrl+C` 即可停止某个服务。
@@ -27,23 +25,25 @@ A long-term shared memory system for AI — custom tagging, natural decay, vecto
 git clone <your-repo-url>
 cd reverie
 
-cp config.example.yaml config.yaml      # 然后编辑 config.yaml 填入 dehydration.api_key
+# 配置在 Ember/（根目录旧扁平副本已归档到 legacy/）
+cp Ember/config.ember.yaml Ember/config.ember.yaml.local  # 按需编辑；密钥建议写 .env
 pip install -r requirements.txt
-cd frontend && npm install && cd ..
+cd Ember/frontend && npm install && cd ../..
 
-# 三个进程分别启动：
+# 推荐在 Ember/ 下启动（根目录 api.py / server.py 仅为兼容 shim）：
+cd Ember
 python server.py                                   # MCP（stdio，本地客户端）
 # 或 HTTP 模式（网页 / 远程接入）：
 REVERIE_TRANSPORT=streamable-http python server.py # 端口 8000
-python api.py                                      # REST API，端口 8080
+python api.py                                      # REST API，默认端口 1314
 cd frontend && npm run dev                         # 前端，端口 5173
 ```
 
 | 进程 | 命令 | 端口 |
 |------|------|------|
-| MCP + 认证 | `python server.py`（或加 `REVERIE_TRANSPORT=streamable-http`） | 8000 |
-| REST API | `python api.py` | 8080 |
-| 前端 | `cd frontend && npm run dev` | 5173 |
+| MCP + 认证 | `cd Ember && python server.py`（或加 `REVERIE_TRANSPORT=streamable-http`） | 8000 |
+| REST API | `cd Ember && python api.py` | 1314 |
+| 前端 | `cd Ember/frontend && npm run dev` | 5173 |
 
 > API Key 也可通过环境变量 `REVERIE_API_KEY` 提供。Embedding 默认走 Ollama（`config.yaml` → `embedding.base_url`），可设 `embedding.enabled: false` 关闭，或改用云端 API。
 

@@ -1,11 +1,13 @@
 # Reverie one-click installer (Windows PowerShell)
 # Run: double-click install.bat (do not run this directly)
+# Canonical app code: Ember/
 
 $ErrorActionPreference = "SilentlyContinue"
 $root = $PSScriptRoot
+$ember = Join-Path $root "Ember"
 Set-Location $root
 
-Write-Host "Installing Reverie..." -ForegroundColor Cyan
+Write-Host "Installing Reverie (Ember)..." -ForegroundColor Cyan
 
 # Step 1 - Python
 $python = Get-Command python -ErrorAction SilentlyContinue
@@ -34,9 +36,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "[OK] Python dependencies installed" -ForegroundColor Green
 
-# Step 4 - Frontend deps
+# Step 4 - Frontend deps (Ember)
 Write-Host "`nInstalling frontend dependencies..." -ForegroundColor Cyan
-Set-Location "$root\frontend"
+Set-Location "$ember\frontend"
 npm install
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[X] Frontend dependency install failed" -ForegroundColor Red
@@ -46,16 +48,19 @@ if ($LASTEXITCODE -ne 0) {
 Set-Location $root
 Write-Host "[OK] Frontend dependencies installed" -ForegroundColor Green
 
-# Step 5 - Initial config
-if (-not (Test-Path "config.yaml")) {
-    Copy-Item "config.example.yaml" "config.yaml"
-    Write-Host "[OK] Generated config.yaml (copied from config.example.yaml)" -ForegroundColor Green
+# Step 5 - Initial config hint
+if (-not (Test-Path "$ember\config.ember.yaml")) {
+    Write-Host "[!] Ember/config.ember.yaml missing — check out a clean Ember tree" -ForegroundColor Yellow
 } else {
-    Write-Host "[i] config.yaml already exists, skipping" -ForegroundColor Yellow
+    Write-Host "[OK] Ember/config.ember.yaml present" -ForegroundColor Green
+}
+if (-not (Test-Path "$root\.env") -and (Test-Path "$root\.env.example")) {
+    Copy-Item "$root\.env.example" "$root\.env"
+    Write-Host "[OK] Generated .env from .env.example (fill REVERIE_API_KEY)" -ForegroundColor Green
 }
 
 # Step 6 - Done
 Write-Host "`nInstall complete!" -ForegroundColor Green
 Write-Host "Next steps:" -ForegroundColor Yellow
-Write-Host "  1. Edit config.yaml, fill in your API key at dehydration.api_key (optional)"
-Write-Host "  2. Double-click start.bat to launch"
+Write-Host "  1. Put keys in .env (REVERIE_API_KEY / REVERIE_EMBEDDING_API_KEY)"
+Write-Host "  2. Double-click start.bat to launch (API :1314, MCP :8000, UI :5173)"

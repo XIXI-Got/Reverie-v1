@@ -16,8 +16,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-# Ensure project root importable
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+# Canonical imports live under Ember/ (root flat copies moved to legacy/)
+_ROOT = Path(__file__).resolve().parent.parent
+_EMBER = _ROOT / "Ember"
+for _p in (_EMBER, _EMBER / "core", _EMBER / "stores", _EMBER / "routers", _EMBER / "wander"):
+    sys.path.insert(0, str(_p))
 
 # Load .env before collection-time skipifs (e.g. test_llm_quality REVERIE_API_KEY)
 from utils import ensure_dotenv

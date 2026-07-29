@@ -1,209 +1,35 @@
 #!/usr/bin/env python3
-# ============================================================
-# Module: REST API Wrapper (api.py)
-# 模块：REST API 包装层
-#
-# FastAPI wrapper exposing core Reverie functionality as
-# standard JSON REST endpoints for frontend / external callers.
-# Uses the exact same engine components as the MCP server.
-# 独立于 server.py；复用 BucketManager / IngestEngine 等组件。
-#
-# Startup:
-#   python api.py                 # default port 8080
-#   API_PORT=9000 python api.py
-#
-# All responses: { "success": bool, "data": ..., "error": str|null }
-# CORS enabled for local frontend development.
-# ============================================================
+# -*- coding: utf-8 -*-
+"""Root compatibility shim for the Ember REST API.
 
-import os
+Canonical implementation: Ember/api.py
+Prefer:  cd Ember && python api.py
+         (default port 1314; set API_PORT=8080 for legacy scripts)
+
+Old flat-layout sources live under legacy/.
+"""
+from __future__ import annotations
+
+import runpy
 import sys
-import logging
-import asyncio
-from contextlib import asynccontextmanager
-
-# Ensure local modules are importable when run as `python api.py`
-_root = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, _root)
-sys.path.insert(0, os.path.join(_root, "workspace-storage"))
-sys.path.insert(0, os.path.join(_root, "workspace-wander"))
-
-import uvicorn
 from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+_EMBER = Path(__file__).resolve().parent / "Ember"
+_API = _EMBER / "api.py"
+if not _API.is_file():
+    raise SystemExit(f"Ember API not found: {_API}")
 
-import dashboard_auth
-from routers import (
-    auth,
-    breath,
-    chat,
-    demo,
-    health,
-    host_vault,
-    ingest,
-    maintenance,
-    memories,
-    network,
-    session,
-    settings,
-    vault,
-)
-from routers.deps import (
-    config,
-    logger,
-    embedding_engine,
-    bucket_mgr,
-    dehydrator,
-    decay_engine,
-    dedup_engine,
-    topic_mixer,
-    sleep_engine,
-    sleep_scheduler,
-    ingest_engine,
-    conversation_store,
-    memory_service,
-    chat_engine,
-    subjective_time,
-)
-
-# Re-export deps for tests and callers that import api.embedding_engine etc.
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    # Ollama + embedding model (optional; fuzzy surfacing works without it)
-    try:
-        from ollama_bootstrap import ensure_ollama_ready
-
-        ollama_status = await ensure_ollama_ready(config)
-        if ollama_status.get("status") == "ready":
-            logger.info("Ollama embedding ready: %s", ollama_status.get("model"))
-        elif ollama_status.get("status") == "unavailable":
-            logger.warning("Ollama unavailable: %s", ollama_status.get("hint"))
-        elif ollama_status.get("status") == "degraded":
-            logger.warning("Ollama degraded: %s", ollama_status.get("hint"))
-    except Exception as e:
-        logger.warning(f"Ollama bootstrap skipped: {e}")
-
-    # Start decay background loop if configured
-    try:
-        await decay_engine.ensure_started()
-    except Exception:
-        pass
-    # One-shot exact/cosine dedup on startup (cleans legacy duplicates without embeddings)
-    asyncio.create_task(dedup_engine.run_on_startup_if_configured())
-    try:
-        await sleep_scheduler.ensure_started()
-    except Exception:
-        pass
-    try:
-        await embedding_engine.ensure_write_worker_started()
-    except Exception as e:
-        logger.warning(f"Embedding write worker start skipped: {e}")
-    yield
-    try:
-        await embedding_engine.stop_write_workers()
-    except Exception as e:
-        logger.warning(f"Embedding write worker shutdown error: {e}")
-
-
-app = FastAPI(
-    title="Reverie REST API",
-    description="REST wrapper over Reverie memory engines (Phase 7+)",
-    version="1.0.0",
-    lifespan=lifespan,
-)
-
-_cors_origins = os.environ.get(
-    "REVERIE_CORS_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,"
-    "http://localhost:8080,https://localhost,capacitor://localhost",
-).split(",")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[o.strip() for o in _cors_origins if o.strip()],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
-# Paths under /api/ that must stay reachable without an authenticated session.
-_AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
-
-
-@app.middleware("http")
-async def dashboard_auth_middleware(request: Request, call_next):
-    path = request.url.path
-    if not path.startswith("/api/") or path == "/api/health":
-        return await call_next(request)
-    if path.startswith(_AUTH_EXEMPT_PREFIXES):
-        return await call_next(request)
-    if dashboard_auth.is_setup_needed(config):
-        return await call_next(request)
-    if dashboard_auth.is_authenticated(request, config):
-        return await call_next(request)
-    return JSONResponse(
-        status_code=401,
-        content={"success": False, "data": None, "error": "Unauthorized"},
-    )
-
-
-for _router in (
-    auth.router,
-    health.router,
-    demo.router,
-    memories.router,
-    breath.router,
-    settings.router,
-    session.router,
-    network.router,
-    maintenance.router,
-    ingest.router,
-    host_vault.router,
-    vault.router,
-    chat.router,
-):
-    app.include_router(_router)
-
-_FRONTEND_DIST = Path(__file__).resolve().parent / "frontend" / "dist"
-
-
-def _mount_frontend_spa() -> None:
-    """Serve built React app with SPA fallback; never intercept /api/* or /auth/*."""
-    if not _FRONTEND_DIST.is_dir():
-        logger.info("frontend/dist not found — static UI disabled (run: cd frontend && npm run build)")
-        return
-
-    @app.get("/", include_in_schema=False)
-    async def _spa_root():
-        return FileResponse(_FRONTEND_DIST / "index.html")
-
-    @app.get("/{full_path:path}", include_in_schema=False)
-    async def _spa_fallback(full_path: str):
-        if full_path.startswith(("api/", "auth/")):
-            return JSONResponse(status_code=404, content={"detail": "Not Found"})
-        candidate = _FRONTEND_DIST / full_path
-        if full_path and candidate.is_file():
-            return FileResponse(candidate)
-        return FileResponse(_FRONTEND_DIST / "index.html")
-
-    logger.info("Serving frontend from %s", _FRONTEND_DIST)
-
-
-_mount_frontend_spa()
-
+for p in (_EMBER, _EMBER / "core", _EMBER / "stores", _EMBER / "wander", _EMBER / "routers"):
+    s = str(p)
+    if s not in sys.path:
+        sys.path.insert(0, s)
 
 if __name__ == "__main__":
-    port = int(os.environ.get("API_PORT", "8080"))
-    logger.info(f"Starting Reverie REST API on 0.0.0.0:{port}")
-    uvicorn.run(
-        "api:app",
-        host="0.0.0.0",
-        port=port,
-        reload=False,
-        log_level="info",
-    )
+    sys.argv[0] = str(_API)
+    runpy.run_path(str(_API), run_name="__main__")
+else:
+    _ns = runpy.run_path(str(_API), run_name="api")
+    for _k, _v in _ns.items():
+        if _k == "__name__":
+            continue
+        globals()[_k] = _v

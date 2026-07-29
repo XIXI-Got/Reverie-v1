@@ -21,7 +21,9 @@ import shutil
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+EMBER = ROOT / "Ember"
+for _p in (EMBER, EMBER / "core", EMBER / "stores", EMBER / "routers", EMBER / "wander"):
+    sys.path.insert(0, str(_p))
 
 # === Isolation: must set BEFORE importing api ===
 tmp_root = tempfile.mkdtemp(prefix="reverie_api_test_")
