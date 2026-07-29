@@ -37,6 +37,15 @@ from fastapi.testclient import TestClient
 
 client = TestClient(api.app)
 
+import dashboard_auth
+
+if dashboard_auth.is_setup_needed(api.config):
+    _auth_r = client.post("/api/auth/setup", json={"password": "apitestpass123"})
+else:
+    _auth_r = client.post("/api/auth/login", json={"password": "apitestpass123"})
+_token = (_auth_r.json().get("data") or {}).get("token") or ""
+client.headers.update({"Authorization": f"Bearer {_token}"})
+
 # Force zero-LLM / offline mode on the imported engines (same pattern as phase tests)
 if api.embedding_engine:
     api.embedding_engine.client = None

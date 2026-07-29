@@ -114,15 +114,15 @@ with tempfile.TemporaryDirectory() as tmp:
 
     text = """---
 
-我：你好
+[我] 你好
 
-DeepSeek：你好
+[助手] 你好
 
 ---
 
-我：再见
+[我] 再见
 
-DeepSeek：再见
+[助手] 再见
 
 """
 
@@ -290,11 +290,17 @@ DeepSeek：再见
 
     client = TestClient(api.app)
 
-    if not dashboard_auth.is_setup_needed(api.config):
+    if dashboard_auth.is_setup_needed(api.config):
 
-        session = dashboard_auth.create_session(api.config)
+        auth_r = client.post("/api/auth/setup", json={"password": "grouppass123"})
 
-        client.cookies.set(dashboard_auth.SESSION_COOKIE, session)
+    else:
+
+        auth_r = client.post("/api/auth/login", json={"password": "grouppass123"})
+
+    token = (auth_r.json().get("data") or {}).get("token") or ""
+
+    client.headers.update({"Authorization": f"Bearer {token}"})
 
 
 

@@ -25,7 +25,7 @@
 | #14 回归深度加固 | P1 | 已完成（34P/5S 离线） |
 | #15 开向量的完整回归 | P2 | 脚本就绪（待真实 key 跑） |
 | #16 清理仓库根目录旧副本 | P2 | 已完成（迁入 legacy/ + shim） |
-| #17 persona_analyzer 在 Ember 缺失 | P1 | 待分发（复核 #16 时发现的既有缺陷） |
+| #17 persona_analyzer 在 Ember 缺失 | P1 | 已完成（模块搬入 Ember/core + 陈旧测试修复） |
 
 ### 分发建议
 
@@ -222,6 +222,19 @@ fire-and-forget 任务（dedup、vault 切片、import 切片）。
 **验收**：全仓 grep 无指向根目录旧副本的 import；历史测试要么通过要么明确标记废弃。
 
 ### #17 persona_analyzer 在 Ember 缺失（P1，新增）
+
+**状态：已完成（2026-07-29）**
+- `persona_analyzer.py` 从 `legacy/` 搬入 `Ember/core/`；Ember 侧依赖
+  （`MemoryGroupStore.set_style_profile`、group schema 的 `style_profile`
+  字段、`count_tokens_approx` / `now_iso` / `Dehydrator`）本就齐全，是单文件搬迁。
+- 三处调用点实测恢复：`get_persona_anchor(cfg, "g_test")` 不再抛异常，
+  `build_style_profile` / `attach_style_profile_to_group` / `group_tone_anchor` 均可导入。
+- 顺带修掉一批陈旧测试（同批发现，根因有二）：
+  - 夹具仍用 Ripple 的 `我：` / `DeepSeek：` 格式，而 Ember 解析器要求
+    `[我]` / `[助手]` 方括号（见 `_ROLE_ALIASES`）；
+  - #2 认证加固后未补 token，API 段落一律 403/401。
+  - 结果：test_persona 15/15、test_import_pipeline 9/9、
+    test_memory_group 9/9、test_api 17/17，此前均为失败或无法导入。
 
 > 复核 #16 时发现的既有缺陷，非本轮引入：Ember 有三处 import
 > `persona_analyzer`，但该模块只存在于 `legacy/`，Ember 运行时

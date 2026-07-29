@@ -92,39 +92,39 @@ from utils import load_config
 
 SAMPLE = """---
 
-我：你好
+[我] 你好
 
-DeepSeek：你好呀
-
----
-
-我：记得上次说的项目吗
-
-DeepSeek：记得，接口设计那段
+[助手] 你好呀
 
 ---
 
-我：继续
+[我] 记得上次说的项目吗
 
-DeepSeek：好，接着说
-
----
-
-我：第四轮
-
-DeepSeek：收到
+[助手] 记得，接口设计那段
 
 ---
 
-我：第五轮
+[我] 继续
 
-DeepSeek：第五轮回复
+[助手] 好，接着说
 
 ---
 
-我：第六轮
+[我] 第四轮
 
-DeepSeek：第六轮回复
+[助手] 收到
+
+---
+
+[我] 第五轮
+
+[助手] 第五轮回复
+
+---
+
+[我] 第六轮
+
+[助手] 第六轮回复
 
 """
 
@@ -178,15 +178,15 @@ with tempfile.TemporaryDirectory() as tmp:
 
         short_text = """---
 
-我：你好
+[我] 你好
 
-DeepSeek：你好
+[助手] 你好
 
 ---
 
-我：再见
+[我] 再见
 
-DeepSeek：再见
+[助手] 再见
 
 """
 
@@ -264,17 +264,25 @@ DeepSeek：再见
 
     client = TestClient(api.app)
 
-    if not dashboard_auth.is_setup_needed(api.config):
+    if dashboard_auth.is_setup_needed(api.config):
 
-        session = dashboard_auth.create_session(api.config)
+        auth_r = client.post("/api/auth/setup", json={"password": "importpass123"})
 
-        client.cookies.set(dashboard_auth.SESSION_COOKIE, session)
+    else:
+
+        auth_r = client.post("/api/auth/login", json={"password": "importpass123"})
+
+    token = (auth_r.json().get("data") or {}).get("token") or ""
+
+    headers = {"Authorization": f"Bearer {token}"}
 
 
 
     r = client.post(
 
         "/api/import/conversation",
+
+        headers=headers,
 
         json={"text": SAMPLE, "apply_slice": False},
 
@@ -306,7 +314,7 @@ DeepSeek：再见
 
 
 
-    r2 = client.get("/api/memory-chains")
+    r2 = client.get("/api/memory-chains", headers=headers)
 
     chains_body = r2.json()
 

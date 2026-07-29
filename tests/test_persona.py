@@ -156,13 +156,13 @@ with tempfile.TemporaryDirectory() as tmp:
     cfg["persona"] = {"derive_from_import": True}
     cfg["import"] = {"keep_recent_turns": 5, "slice_if_turns_gt": 99}
 
-    text = """我：你好
-DeepSeek：嗨，说吧。
+    text = """[我] 你好
+[助手] 嗨，说吧。
 
 ---
 
-我：写代码
-DeepSeek：行，先从哪开始？"""
+[我] 写代码
+[助手] 行，先从哪开始？"""
 
     async def run_import():
         from import_conversation import ImportConversationPipeline
