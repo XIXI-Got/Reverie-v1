@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import {
   api,
-  type MemoryChainSummary,
   type MemoryDetailResponse,
   type RawMemoryItem,
 } from './api'
