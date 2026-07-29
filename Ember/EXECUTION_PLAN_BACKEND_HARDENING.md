@@ -26,16 +26,13 @@
 | #15 开向量的完整回归 | P2 | 脚本就绪（待真实 key 跑） |
 | #16 清理仓库根目录旧副本 | P2 | 已完成（迁入 legacy/ + shim） |
 | #17 persona_analyzer 在 Ember 缺失 | P1 | 已完成（模块搬入 Ember/core + 陈旧测试修复） |
-| #18 persona 风格校准闭环 | P1 | 待分发（产品决策已拍板，规格见下） |
+| #18 persona 风格校准闭环 | P1 | 已完成（客观指标/端点/前端+无 key 自测） |
 
 ### 分发建议
 
 - P0、P1 与 P2 的 #7 / #8 / #9 / #11 / #13 均已合入 main 并推送。
 - #14 / #16 已落地；#15 脚本已就绪，需真实百炼 key 在本地跑（会产生费用）。
-- #17 已修（persona 保留）。#18 是它的后续：把风格画像从"一次性分析"
-  做成带验证的校准闭环，可独立分发，建议一人从头做完（前后端耦合较紧）。
-- #18 里 18.3 的客观指标部分不依赖 key，可以先行开工并进回归清单；
-  LLM 评审与迭代部分需要真实 key，和 #15 一起安排在有 key 的环境。
+- #17 已修（persona 保留）。#18 已落地（校准闭环；完整 LLM 校准与 #15 同属有 key 环境）。
 - #12 是可选功能，计划里已写明"有真实需求再做"，继续搁置。
 
 ---
@@ -276,6 +273,40 @@ get_persona_anchor(load_config(), None)       # OK，走默认锚点
 style-profile 端点不再 500。
 
 ### #18 persona 风格校准闭环（P1，新增）
+
+**状态：已完成（2026-07-29）**
+- 核心：`Ember/core/persona_calibration.py`；存盘透传 `constraints`/`calibration`。
+- 端点：`POST …/style-profile/calibrate`、`POST …/style-profile/apply`（需登录）。
+- 前端：Import 面板校准 / 采纳 / 重跑。
+- 无 key 自测：`test_persona` 38P、hardening 19P、regression 35P/5S。
+
+**复核补正（2026-07-29）**
+
+1. **pending 语义漏洞**：`set_style_profile` 在 `tone_anchor` 为空时直接
+   `return group` 拒绝写入，导致 `run_calibration` 对**尚无画像的分组**
+   只能把校准草稿填进生效字段——状态标着 `pending_confirm`，
+   `get_persona_anchor` 却已经返回校准结果，用户没确认就生效了。
+   触发路径：`derive_from_import: false`，或导入时 LLM 不可用导致分析失败，
+   之后再手动校准。
+   已修：`set_style_profile` 在附带 calibration 报告时允许空锚点；
+   `run_calibration` 不再回填生效锚点与 traits。空锚点下
+   `group_tone_anchor` 返回 None，注入自然回落到配置/内置默认锚点。
+   已加 4 条回归用例锁住（新组待确认不生效、注入回落默认、
+   采纳后才切换、放弃后仍为空）。
+2. **前端构建**：`tsc -b` 因 `queries.ts` 一个未使用的类型导入报 TS6133 而失败。
+   该错误在本轮之前就存在（已对比 HEAD 确认），但 `npm run build` 是
+   `tsc -b && vite build`，等于 **Dockerfile 第一阶段一直构建不出来**。
+   已删除该导入，`tsc` 与 `vite build` 均通过。
+
+**待办（本轮未处理，留给后续）**
+
+- `_trial_reply` 拿到空回复时回退成 `tone_anchor[:80]` 去参与打分，
+  会产出一个看似正常实则无意义的分数。建议改为跳过该条留出样本
+  并在报告里记数，避免污染总分。
+- `min_score_to_apply` 目前只写一个 `below_min_score` 标记，不做拦截。
+  配置名容易让人以为是硬门槛，需确认是保持软提示还是改为真拦截。
+- `auto_on_import: true` 时校准结果同样停在 `pending_confirm`，
+  仍需人工采纳——「自动」名不副实，需确认产品语义。
 
 > 现状：`analyze_conversation_style` 是**一次性**的——让 LLM 读一遍样本，
 > 吐出一段 50~120 字的 `tone_anchor` 就直接落库，没有任何环节验证

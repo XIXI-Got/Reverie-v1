@@ -418,6 +418,32 @@ def main() -> int:
     except Exception as e:
         check("dual", "REST hold converge same bucket (E1)", False, repr(e))
 
+    # --- #18 / #17: bound group yields non-empty persona injection ---
+    try:
+        from memory_group_store import MemoryGroupStore
+        from persona_analyzer import build_style_profile
+        from topic_mode import format_persona_injection
+        from utils import load_config as _lc
+
+        cfg_p = _lc()
+        cfg_p["buckets_dir"] = tmp_buckets
+        store_p = MemoryGroupStore(cfg_p)
+        g_p = store_p.create("regression-persona")
+        gid_p = g_p["id"]
+        store_p.set_style_profile(
+            gid_p,
+            build_style_profile(tone_anchor="回归绑组语气锚点短句干练", sample_size=3),
+        )
+        inj = format_persona_injection(cfg_p, gid_p)
+        check(
+            "persona",
+            "bound group injection non-empty",
+            bool(inj.strip()) and "回归绑组语气锚点短句干练" in inj,
+            inj[:120],
+        )
+    except Exception as e:
+        check("persona", "bound group injection non-empty", False, repr(e))
+
     patterns = {
         "SummaryCard": re.compile(r"\bSummaryCard\b"),
         "summary_store": re.compile(r"\bsummary_store\b"),

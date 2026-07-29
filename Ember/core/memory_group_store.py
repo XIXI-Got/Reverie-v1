@@ -269,7 +269,12 @@ class MemoryGroupStore:
             group["style_profile"] = None
         elif isinstance(profile, dict):
             tone = str(profile.get("tone_anchor") or "").strip()
-            if not tone:
+            calibration = profile.get("calibration")
+            has_calibration = isinstance(calibration, dict) and bool(calibration)
+            # A group with no effective anchor yet may still hold a pending
+            # calibration report; group_tone_anchor() falls back to the config
+            # default while tone_anchor stays empty.
+            if not tone and not has_calibration:
                 return group
             cleaned: dict[str, Any] = {
                 "tone_anchor": tone[:500],
@@ -277,6 +282,14 @@ class MemoryGroupStore:
                 "analyzed_at": profile.get("analyzed_at") or now_iso(),
                 "sample_size": max(0, int(profile.get("sample_size") or 0)),
             }
+            # #18: pass through structured constraints + calibration report
+            constraints = profile.get("constraints")
+            if isinstance(constraints, dict):
+                cleaned["constraints"] = constraints
+            if has_calibration:
+                cleaned["calibration"] = calibration
+            if profile.get("manual"):
+                cleaned["manual"] = True
             group["style_profile"] = cleaned
         else:
             return group

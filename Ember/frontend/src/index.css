@@ -4612,6 +4612,43 @@ body {
   color: var(--text-3);
 }
 
+.import-calib-report {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  background: var(--glass-light);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-calib-dims ul {
+  margin: 4px 0 0;
+  padding-left: 1.2em;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+.import-calib-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.import-calib-pair p {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+
+.import-calib-sample {
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
 .seed-card-picker {
   display: flex;
   flex-direction: column;

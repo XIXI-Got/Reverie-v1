@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react'
 import { useT } from '../contexts/LanguageContext'
-import { api, type ImportConversationResult } from '../lib/api'
+import { api, type ImportConversationResult, type StyleCalibration, type StyleProfile } from '../lib/api'
 import { useMemoryChainsQuery } from '../lib/queries'
 
 type Props = {
@@ -43,6 +43,10 @@ export function ImportMemoryPanel({
   const [toneAnchorEdit, setToneAnchorEdit] = useState('')
   const [savingStyle, setSavingStyle] = useState(false)
   const [styleSaveMsg, setStyleSaveMsg] = useState('')
+  const [calibrating, setCalibrating] = useState(false)
+  const [applyingCal, setApplyingCal] = useState(false)
+  const [calibMsg, setCalibMsg] = useState('')
+  const [calibration, setCalibration] = useState<StyleCalibration | null>(null)
   const [batchDir, setBatchDir] = useState('')
   const [batchFiles, setBatchFiles] = useState<File[]>([])
   const [batchImporting, setBatchImporting] = useState(false)
@@ -106,6 +110,8 @@ export function ImportMemoryPanel({
       setResult(res)
       const sp = res.style_profile ?? res.memory_group?.style_profile
       setToneAnchorEdit(sp?.tone_anchor ?? '')
+      setCalibration(sp?.calibration ?? null)
+      setCalibMsg('')
       onImported?.(res)
 
       if (
@@ -191,11 +197,60 @@ export function ImportMemoryPanel({
           ? { ...prev.memory_group, style_profile: sp ?? prev.memory_group.style_profile }
           : prev.memory_group,
       } : prev)
+      if (sp?.calibration) setCalibration(sp.calibration)
       setStyleSaveMsg(t('common.saved'))
     } catch (e: unknown) {
       setStyleSaveMsg(e instanceof Error ? e.message : t('common.saveFailed'))
     } finally {
       setSavingStyle(false)
+    }
+  }
+
+  function patchStyleResult(sp: StyleProfile | null | undefined) {
+    if (!sp) return
+    setResult(prev => prev ? {
+      ...prev,
+      style_profile: sp,
+      memory_group: prev.memory_group
+        ? { ...prev.memory_group, style_profile: sp }
+        : prev.memory_group,
+    } : prev)
+    setToneAnchorEdit(sp.tone_anchor ?? '')
+    setCalibration(sp.calibration ?? null)
+  }
+
+  async function handleCalibrate() {
+    const gid = result?.memory_group_id
+    if (!gid || calibrating) return
+    setCalibrating(true)
+    setCalibMsg('')
+    try {
+      const res = await api.calibrateGroupStyle(gid, text.trim() || undefined)
+      const sp = res.style_profile ?? res.memory_group?.style_profile
+      patchStyleResult(sp ?? undefined)
+      setCalibration(res.calibration ?? sp?.calibration ?? null)
+      setCalibMsg(t('import.calibratePending'))
+    } catch (e: unknown) {
+      setCalibMsg(e instanceof Error ? e.message : t('import.calibrateFailed'))
+    } finally {
+      setCalibrating(false)
+    }
+  }
+
+  async function handleApplyCal(action: 'apply' | 'reject') {
+    const gid = result?.memory_group_id
+    if (!gid || applyingCal) return
+    setApplyingCal(true)
+    setCalibMsg('')
+    try {
+      const res = await api.applyGroupStyle(gid, action)
+      const sp = res.style_profile ?? res.memory_group?.style_profile
+      patchStyleResult(sp ?? undefined)
+      setCalibMsg(action === 'apply' ? t('common.saved') : t('import.calibrateReject'))
+    } catch (e: unknown) {
+      setCalibMsg(e instanceof Error ? e.message : t('common.saveFailed'))
+    } finally {
+      setApplyingCal(false)
     }
   }
 
@@ -267,8 +322,82 @@ export function ImportMemoryPanel({
             >
               {savingStyle ? t('import.savingStyle') : t('import.saveStyle')}
             </button>
+            <button
+              type="button"
+              className="detail-action-btn"
+              disabled={!gid || calibrating}
+              onClick={() => { void handleCalibrate() }}
+              title={t('import.calibrateHint')}
+            >
+              {calibrating ? t('import.calibrating') : t('import.calibrate')}
+            </button>
             {styleSaveMsg && <span className="import-style-save-msg">{styleSaveMsg}</span>}
+            {calibMsg && <span className="import-style-save-msg">{calibMsg}</span>}
           </div>
+          {calibration?.status === 'pending_confirm' && (
+            <div className="import-calib-report">
+              <div className="import-result-lbl">
+                {t('import.calibratePending')}
+                {typeof calibration.score === 'number' && (
+                  <span> · {t('import.calibrateScore')} {Math.round(calibration.score)}</span>
+                )}
+              </div>
+              {calibration.pending_tone_anchor && (
+                <p className="import-style-detected">{calibration.pending_tone_anchor}</p>
+              )}
+              {calibration.dimensions && Object.keys(calibration.dimensions).length > 0 && (
+                <div className="import-calib-dims">
+                  <span className="import-result-lbl">{t('import.calibrateDims')}</span>
+                  <ul>
+                    {Object.entries(calibration.dimensions).slice(0, 8).map(([k, v]) => (
+                      <li key={k}>{k}: {Math.round(Number(v))}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(calibration.samples || []).slice(0, 2).map((s, i) => (
+                <div key={i} className="import-calib-sample">
+                  {s.user && <p className="import-memory-hint">Q: {s.user}</p>}
+                  <div className="import-calib-pair">
+                    <div>
+                      <div className="import-result-lbl">{t('import.calibrateRef')}</div>
+                      <p>{s.reference}</p>
+                    </div>
+                    <div>
+                      <div className="import-result-lbl">{t('import.calibrateTrial')}</div>
+                      <p>{s.trial}</p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              <div className="import-style-actions">
+                <button
+                  type="button"
+                  className="detail-action-btn memory-card-start-chat"
+                  disabled={applyingCal}
+                  onClick={() => { void handleApplyCal('apply') }}
+                >
+                  {t('import.calibrateApply')}
+                </button>
+                <button
+                  type="button"
+                  className="detail-action-btn"
+                  disabled={applyingCal}
+                  onClick={() => { void handleApplyCal('reject') }}
+                >
+                  {t('import.calibrateReject')}
+                </button>
+                <button
+                  type="button"
+                  className="detail-action-btn"
+                  disabled={calibrating}
+                  onClick={() => { void handleCalibrate() }}
+                >
+                  {t('import.calibrateRerun')}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         <p className="import-memory-hint">{t('import.noAutoChat')}</p>
         <div className="detail-actions">

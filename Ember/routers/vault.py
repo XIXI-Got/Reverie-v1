@@ -178,6 +178,71 @@ async def update_memory_group_style_profile(group_id: str, payload: dict = Body(
         logger.exception("update_memory_group_style_profile failed")
         return _err(f"update style profile error: {e}", 500)
 
+
+@router.post("/api/memory-groups/{group_id}/style-profile/calibrate")
+async def calibrate_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
+    """Run style calibration loop; writes pending report only (does not apply tone_anchor)."""
+    try:
+        from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
+        from persona_calibration import run_calibration
+
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return _err("memory group id required", 422)
+        if is_default_live_group(gid):
+            return _err("本地对话组不支持风格校准", 422)
+
+        text = str((payload or {}).get("text") or "").strip()
+        result = await run_calibration(config, gid, text=text, group_store=MemoryGroupStore(config))
+        if not result.get("ok"):
+            return _err(result.get("skip_reason") or "calibration failed", int(result.get("status_code") or 422))
+        updated = MemoryGroupStore(config).get(gid)
+        return _ok({
+            "memory_group": updated,
+            "style_profile": result.get("style_profile"),
+            "calibration": result.get("calibration"),
+        })
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
+    except Exception as e:
+        logger.exception("calibrate_memory_group_style_profile failed")
+        return _err(f"calibrate style profile error: {e}", 500)
+
+
+@router.post("/api/memory-groups/{group_id}/style-profile/apply")
+async def apply_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
+    """Apply or reject a pending calibration report."""
+    try:
+        from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
+        from persona_calibration import apply_pending_calibration
+
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return _err("memory group id required", 422)
+        if is_default_live_group(gid):
+            return _err("本地对话组不支持风格校准", 422)
+
+        action = str((payload or {}).get("action") or "apply").strip().lower()
+        result = apply_pending_calibration(
+            config,
+            gid,
+            action=action,
+            group_store=MemoryGroupStore(config),
+        )
+        if not result.get("ok"):
+            return _err(result.get("skip_reason") or "apply failed", int(result.get("status_code") or 422))
+        updated = MemoryGroupStore(config).get(gid)
+        return _ok({
+            "memory_group": updated,
+            "style_profile": result.get("style_profile"),
+            "action": action,
+        })
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
+    except Exception as e:
+        logger.exception("apply_memory_group_style_profile failed")
+        return _err(f"apply style profile error: {e}", 500)
+
 @router.get("/api/memory-groups/default-live")
 async def get_default_live_memory_group():
     """Ensure and return the shared group for in-app chat without explicit import."""

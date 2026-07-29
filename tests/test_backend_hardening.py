@@ -24,6 +24,8 @@ setup=TestClient(api.app); check("setup", setup.post("/api/auth/setup",json={"pa
 anon=TestClient(api.app)
 r=anon.post("/api/config",json={"dehydration":{"model":"evil-model"}}); check("POST /api/config no auth 401", r.status_code==401, str(r.status_code))
 r=anon.patch("/api/config/embedding-enabled",json={"enabled":False}); check("PATCH embedding no auth 401", r.status_code==401)
+r=anon.post("/api/memory-groups/mg_x/style-profile/calibrate",json={}); check("calibrate style no auth 401", r.status_code==401, str(r.status_code))
+r=anon.post("/api/memory-groups/mg_x/style-profile/apply",json={"action":"apply"}); check("apply style no auth 401", r.status_code==401, str(r.status_code))
 check("GET /api/config no auth 200", anon.get("/api/config").status_code==200)
 check("GET /api/status no auth 401", anon.get("/api/status").status_code==401)
 check("GET /api/health no auth 200", anon.get("/api/health").status_code==200)

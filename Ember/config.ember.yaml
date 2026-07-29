@@ -376,6 +376,14 @@ chains:
 persona:
   derive_from_import: true
   # tone_anchor: "语气：简洁、自然…"  # optional; code has a built-in default
+  # #18 style calibration loop (manual by default; auto_on_import incurs LLM cost)
+  calibration:
+    enabled: true
+    auto_on_import: false
+    max_rounds: 2
+    holdout_rounds: 3
+    min_score_to_apply: 70
+    weights: { sentence_length: 1.0, punctuation: 1.0, tone: 1.5 }
 
 # ============================================================
 # Memory surfacing (cards + chain excerpts) — v2 distant mode

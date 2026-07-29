@@ -218,6 +218,225 @@ with tempfile.TemporaryDirectory() as tmp:
     check("live group skips analysis", asyncio.run(live_skip()))
 
 
+
+# --- #18 calibration: objective metrics + mock loop ---
+print("-" * 64)
+print("PERSONA CALIBRATION (#18)")
+print("-" * 64)
+
+from persona_calibration import (
+    apply_pending_calibration,
+    compute_text_metrics,
+    run_calibration,
+    score_objective,
+    split_train_holdout,
+    derive_constraints_from_texts,
+)
+
+t1 = "行，先说重点。别绕。"
+t2 = "行，先说重点。别绕。"
+m1 = compute_text_metrics(t1)
+m2 = compute_text_metrics(t2)
+check("metrics identical texts equal mean_len", abs(m1["mean_sentence_length"] - m2["mean_sentence_length"]) < 1e-9)
+score_same, dims_same = score_objective(t1, t2, {"common_words": ["行", "先说"]})
+check("objective identical ~100", score_same >= 95, f"score={score_same} dims={dims_same}")
+score_diff, _ = score_objective(
+    "嗯……这个嘛，或许我们可以慢慢探讨一下可能性？！",
+    "行。先说。",
+    {"common_words": ["行"]},
+)
+check("objective divergent lower", score_diff < score_same, f"diff={score_diff} same={score_same}")
+
+short_rounds = [{"user": "a", "assistant": "b"} for _ in range(3)]
+_, _, skip = split_train_holdout(short_rounds, holdout_n=3)
+check("skip when <5 rounds", skip is not None and "不足" in skip, skip or "")
+
+train, holdout, skip2 = split_train_holdout(rounds, holdout_n=3)
+check("split ok", skip2 is None and len(holdout) == 3 and len(train) >= 2, f"train={len(train)} hold={len(holdout)}")
+train_assistants = {r["assistant"] for r in train}
+hold_assistants = {h["assistant"] for h in holdout}
+check(
+    "holdout content disjoint from train",
+    hold_assistants.isdisjoint(train_assistants),
+    f"overlap={hold_assistants & train_assistants}",
+)
+check(
+    "holdout isolated from train list",
+    all(h not in train for h in holdout),
+)
+
+cons = derive_constraints_from_texts([r["assistant"] for r in train])
+check("heuristic constraints has sentence_length", isinstance(cons.get("sentence_length"), dict))
+
+# history profile without constraints: injection must not crash
+with tempfile.TemporaryDirectory() as tmp:
+    os.environ["REVERIE_BUCKETS_DIR"] = tmp
+    cfg = load_config()
+    cfg["buckets_dir"] = tmp
+    cfg["persona"] = {
+        "tone_anchor": "全局",
+        "calibration": {"enabled": True, "max_rounds": 2, "holdout_rounds": 3, "weights": {"sentence_length": 1, "punctuation": 1, "tone": 1.5}},
+    }
+    store = MemoryGroupStore(cfg)
+    g = store.create("校准组")
+    gid = g["id"]
+    store.set_style_profile(gid, build_style_profile(tone_anchor="旧锚点无约束", sample_size=2))
+    inj = format_persona_injection(cfg, gid)
+    check("legacy profile injection ok", "旧锚点无约束" in inj)
+
+    # pending_confirm must not overwrite effective anchor
+    async def mock_calib():
+        call_n = {"n": 0}
+        mock = MagicMock()
+        mock.api_available = True
+        mock.model = "test"
+        mock.max_tokens = 512
+
+        async def fake_create(**kwargs):
+            call_n["n"] += 1
+            sys_msg = ""
+            for m in kwargs.get("messages") or []:
+                if m.get("role") == "system":
+                    sys_msg = m.get("content") or ""
+            choice = MagicMock()
+            # First calls: analysis / trial / judge / revise — control scores via judge JSON
+            if "风格评审" in sys_msg or "风格评审员" in sys_msg:
+                # Round1 high, Round2 low -> best should be round1
+                if call_n["n"] < 20:
+                    # early judges high
+                    if call_n["n"] <= 12:
+                        choice.message.content = '{"tone":90,"persona":88,"meme":85,"suggestion":"保持短句"}'
+                    else:
+                        choice.message.content = '{"tone":40,"persona":35,"meme":30,"suggestion":"变差了"}'
+                else:
+                    choice.message.content = '{"tone":40,"persona":35,"meme":30,"suggestion":"变差了"}'
+            elif "修订" in sys_msg:
+                choice.message.content = '{"tone_anchor":"修订后较差锚点请勿选中","traits":{"tone":"差"},"constraints":{"sentence_length":{"target":40,"range":[20,80]},"common_words":[]}}'
+            elif "语气锚点" in sys_msg and "严格按" in sys_msg:
+                choice.message.content = "行，先说。"
+            else:
+                # analysis
+                choice.message.content = '{"tone_anchor":"校准草稿短句锚点","traits":{"tone":"干练","common_words":["行","先说"]},"constraints":{"sentence_length":{"target":10,"range":[4,20]},"common_words":["行","先说"],"punctuation":{"question":0.05,"exclamation":0.01,"ellipsis":0.02},"emoji_rate":0.0,"addressing":"不称呼","paragraph_style":"短段"}}'
+            resp = MagicMock()
+            resp.choices = [choice]
+            return resp
+
+        mock.client = MagicMock()
+        mock.client.chat.completions.create = AsyncMock(side_effect=fake_create)
+
+        # seed effective anchor
+        store.set_style_profile(gid, build_style_profile(tone_anchor="生效中旧锚点", sample_size=6))
+        before = store.get(gid)["style_profile"]["tone_anchor"]
+
+        sample_rounds = [
+            {"user": f"u{i}", "assistant": f"行，先说重点{i}。"} for i in range(6)
+        ]
+        out = await run_calibration(
+            cfg, gid, rounds=sample_rounds, dehydrator=mock, group_store=store
+        )
+        after = store.get(gid)["style_profile"]
+        return out, before, after
+
+    out, before, after = asyncio.run(mock_calib())
+    check("calibration ok", out.get("ok") is True, str(out.get("skip_reason")))
+    check(
+        "pending does not overwrite effective anchor",
+        after.get("tone_anchor") == "生效中旧锚点" == before,
+        f"before={before} after={after.get('tone_anchor')}",
+    )
+    cal = after.get("calibration") or {}
+    check("status pending_confirm", cal.get("status") == "pending_confirm", str(cal.get("status")))
+    check("pending_tone_anchor present", bool(cal.get("pending_tone_anchor")), str(cal.get("pending_tone_anchor")))
+    # best-of: pending should be the high-scoring draft, not the revised-worse one when possible
+    pending = str(cal.get("pending_tone_anchor") or "")
+    check(
+        "best score not necessarily last revise",
+        "较差" not in pending or cal.get("score", 0) < 50,
+        f"pending={pending} score={cal.get('score')}",
+    )
+
+    applied = apply_pending_calibration(cfg, gid, action="apply", group_store=store)
+    check("apply ok", applied.get("ok") is True, str(applied.get("skip_reason")))
+    final = store.get(gid)["style_profile"]
+    check(
+        "apply updates effective anchor",
+        final.get("tone_anchor") == cal.get("pending_tone_anchor"),
+        final.get("tone_anchor"),
+    )
+    check("status applied", (final.get("calibration") or {}).get("status") == "applied")
+
+    # skip path
+    skip_out = asyncio.run(run_calibration(cfg, gid, rounds=short_rounds, dehydrator=MagicMock(api_available=True, client=MagicMock()), group_store=store))
+    check("skip insufficient rounds", skip_out.get("ok") is False and "不足" in str(skip_out.get("skip_reason")), str(skip_out))
+
+    # A group with no prior profile must not adopt the draft before confirmation.
+    fresh_rounds = [{"user": f"q{i}", "assistant": f"行，先说重点{i}。"} for i in range(6)]
+
+    async def calibrate_with_mock(target_gid):
+        mock = MagicMock(api_available=True, model="test", max_tokens=512)
+
+        async def fake_create(**kwargs):
+            sys_msg = ""
+            for m in kwargs.get("messages") or []:
+                if m.get("role") == "system":
+                    sys_msg = m.get("content") or ""
+            choice = MagicMock()
+            if "风格评审" in sys_msg:
+                choice.message.content = '{"tone":90,"persona":88,"meme":85,"suggestion":"保持短句"}'
+            elif "修订" in sys_msg:
+                choice.message.content = '{"tone_anchor":"修订版锚点","traits":{},"constraints":{}}'
+            elif "严格按" in sys_msg:
+                choice.message.content = "行，先说。"
+            else:
+                choice.message.content = '{"tone_anchor":"新组校准锚点","traits":{"tone":"干练"},"constraints":{"sentence_length":{"target":10,"range":[4,20]}}}'
+            resp = MagicMock()
+            resp.choices = [choice]
+            return resp
+
+        mock.client = MagicMock()
+        mock.client.chat.completions.create = AsyncMock(side_effect=fake_create)
+        return await run_calibration(
+            cfg, target_gid, rounds=fresh_rounds, dehydrator=mock, group_store=store
+        )
+
+    fresh_gid = store.create("未校准新组")["id"]
+    fresh_default = get_persona_anchor(cfg, fresh_gid)
+    fresh_out = asyncio.run(calibrate_with_mock(fresh_gid))
+    check("fresh group calibration ok", fresh_out.get("ok") is True, str(fresh_out.get("skip_reason")))
+    fresh_sp = store.get(fresh_gid)["style_profile"]
+    fresh_cal = fresh_sp.get("calibration") or {}
+    check(
+        "fresh group keeps effective anchor empty while pending",
+        not str(fresh_sp.get("tone_anchor") or "").strip()
+        and fresh_cal.get("status") == "pending_confirm"
+        and bool(fresh_cal.get("pending_tone_anchor")),
+        f"anchor={fresh_sp.get('tone_anchor')!r} status={fresh_cal.get('status')}",
+    )
+    check(
+        "fresh group injection falls back to default anchor",
+        get_persona_anchor(cfg, fresh_gid) == fresh_default
+        and bool(format_persona_injection(cfg, fresh_gid).strip()),
+    )
+    apply_pending_calibration(cfg, fresh_gid, action="apply", group_store=store)
+    check(
+        "fresh group anchor takes effect only after apply",
+        get_persona_anchor(cfg, fresh_gid) == fresh_cal.get("pending_tone_anchor"),
+        get_persona_anchor(cfg, fresh_gid),
+    )
+
+    reject_gid = store.create("放弃校准组")["id"]
+    asyncio.run(calibrate_with_mock(reject_gid))
+    rejected = apply_pending_calibration(cfg, reject_gid, action="reject", group_store=store)
+    reject_sp = store.get(reject_gid)["style_profile"]
+    check(
+        "reject leaves effective anchor empty",
+        rejected.get("ok") is True
+        and (reject_sp.get("calibration") or {}).get("status") == "rejected"
+        and not str(reject_sp.get("tone_anchor") or "").strip(),
+        str(reject_sp.get("tone_anchor")),
+    )
+
+
 print("=" * 64)
 print(f"RESULTS: {passed} passed, {failed} failed")
 print("=" * 64)

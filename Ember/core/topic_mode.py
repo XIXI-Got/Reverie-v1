@@ -136,9 +136,23 @@ def should_skip_session_augment(mode: TopicMode, config: dict) -> bool:
 
 def format_persona_injection(config: dict, group_id: str | None = None) -> str:
     anchor = get_persona_anchor(config, group_id)
+    extra = ""
+    if group_id:
+        try:
+            from persona_analyzer import get_group_style_profile
+            from persona_calibration import compress_constraints
+
+            profile = get_group_style_profile(config, group_id) or {}
+            constraints = profile.get("constraints") if isinstance(profile, dict) else None
+            block = compress_constraints(constraints if isinstance(constraints, dict) else None)
+            if block:
+                extra = "\n" + block + "\n"
+        except Exception:
+            extra = ""
     return (
         "【语气锚点】\n"
         f"{anchor}\n"
+        f"{extra}"
         "（仅约束表达方式；勿因语气锚点去编造或引用未出现的旧剧情。）"
     )
 

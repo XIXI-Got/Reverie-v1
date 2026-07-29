@@ -814,6 +814,32 @@ export const api = {
       },
     ),
 
+  calibrateGroupStyle: (groupId: string, text?: string) =>
+    apiFetch<{
+      memory_group?: MemoryGroupSummary
+      style_profile?: StyleProfile | null
+      calibration?: StyleCalibration | null
+    }>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}/style-profile/calibrate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(text?.trim() ? { text } : {}),
+      },
+    ),
+
+  applyGroupStyle: (groupId: string, action: 'apply' | 'reject' = 'apply') =>
+    apiFetch<{
+      memory_group?: MemoryGroupSummary
+      style_profile?: StyleProfile | null
+      action?: string
+    }>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}/style-profile/apply`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      },
+    ),
+
   clearGroupImportedChain: (groupId: string) =>
     apiFetch<{
       memory_group_id: string
@@ -1204,9 +1230,32 @@ export interface ConversationDetail {
   memory_group_ids?: string[]
 }
 
+export interface StyleCalibrationSample {
+  user?: string
+  reference?: string
+  trial?: string
+  objective?: number
+}
+
+export interface StyleCalibration {
+  score?: number
+  dimensions?: Record<string, number>
+  rounds_used?: number
+  holdout_size?: number
+  samples?: StyleCalibrationSample[]
+  calibrated_at?: string
+  status?: 'pending_confirm' | 'applied' | 'rejected' | string
+  pending_tone_anchor?: string
+  pending_constraints?: Record<string, unknown>
+  pending_traits?: Record<string, string | string[]>
+  below_min_score?: boolean
+}
+
 export interface StyleProfile {
   tone_anchor: string
   traits?: Record<string, string | string[]>
+  constraints?: Record<string, unknown>
+  calibration?: StyleCalibration | null
   analyzed_at?: string
   sample_size?: number
   manual?: boolean

@@ -39,10 +39,18 @@ STYLE_ANALYSIS_PROMPT = """你是一个对话风格分析器。根据用户提�
     "addressing": "…",
     "emoji_tendency": "…",
     "meme_references": "…"
+  },
+  "constraints": {
+    "sentence_length": {"target": 18, "range": [8, 32]},
+    "punctuation": {"question": 0.15, "exclamation": 0.02, "ellipsis": 0.08},
+    "emoji_rate": 0.0,
+    "addressing": "不称呼",
+    "common_words": ["词1", "词2"],
+    "paragraph_style": "短段，1~3 句"
   }
 }
 
-只根据样本归纳，勿编造样本中未出现的具体剧情或人物关系。"""
+只根据样本归纳，勿编造样本中未出现的具体剧情或人物关系。constraints 可省略。"""
 
 
 def _persona_cfg(config: dict) -> dict:
@@ -170,7 +178,11 @@ def _parse_style_json(raw: str) -> dict[str, Any] | None:
             ][:12]
         elif isinstance(cw, str) and cw.strip():
             traits["common_words"] = [w.strip() for w in re.split(r"[,，、\s]+", cw) if w.strip()][:12]
-    return {"tone_anchor": tone_anchor[:500], "traits": traits}
+    constraints = data.get("constraints") if isinstance(data.get("constraints"), dict) else None
+    out: dict[str, Any] = {"tone_anchor": tone_anchor[:500], "traits": traits}
+    if constraints:
+        out["constraints"] = constraints
+    return out
 
 
 def build_style_profile(
@@ -178,13 +190,20 @@ def build_style_profile(
     tone_anchor: str,
     traits: dict[str, Any] | None = None,
     sample_size: int = 0,
+    constraints: dict[str, Any] | None = None,
+    calibration: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {
+    profile: dict[str, Any] = {
         "tone_anchor": tone_anchor.strip(),
         "traits": traits or {},
         "analyzed_at": now_iso(),
         "sample_size": max(0, int(sample_size)),
     }
+    if isinstance(constraints, dict) and constraints:
+        profile["constraints"] = constraints
+    if isinstance(calibration, dict) and calibration:
+        profile["calibration"] = calibration
+    return profile
 
 
 async def analyze_conversation_style(
@@ -237,6 +256,7 @@ async def analyze_conversation_style(
             tone_anchor=parsed["tone_anchor"],
             traits=parsed.get("traits"),
             sample_size=sample_size,
+            constraints=parsed.get("constraints") if isinstance(parsed.get("constraints"), dict) else None,
         )
     except Exception as e:
         logger.debug("persona style analysis skipped: %s", e)
@@ -272,7 +292,33 @@ async def attach_style_profile_to_group(
         return None
 
     saved = store.set_style_profile(gid, profile)
-    return saved.get("style_profile") if saved else profile
+    result = saved.get("style_profile") if saved else profile
+
+    # #18 hook: full calibration only when auto_on_import is enabled (default false)
+    try:
+        from persona_calibration import calibration_cfg, calibration_enabled, run_calibration
+
+        cal_cfg = calibration_cfg(config)
+        if (
+            calibration_enabled(config)
+            and bool(cal_cfg.get("auto_on_import", False))
+            and dehydrator is not None
+        ):
+            await run_calibration(
+                config,
+                gid,
+                text=text,
+                rounds=rounds,
+                dehydrator=dehydrator,
+                group_store=store,
+            )
+            refreshed = store.get(gid)
+            if refreshed and isinstance(refreshed.get("style_profile"), dict):
+                result = refreshed["style_profile"]
+    except Exception as e:
+        logger.debug("auto calibration skipped: %s", e)
+
+    return result
 
 
 def get_group_style_profile(config: dict, group_id: str | None) -> dict[str, Any] | None:
