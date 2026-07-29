@@ -124,6 +124,28 @@ def cross_process_file_lock(
             pass
 
 
+def _replace_with_retry(
+    tmp: str,
+    path: str,
+    *,
+    attempts: int = 20,
+    delay: float = 0.05,
+) -> None:
+    """Replace path with tmp.
+
+    On Windows os.replace fails with PermissionError while any other handle
+    has the destination open, which readers do without taking the write lock.
+    """
+    for attempt in range(attempts):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(delay)
+
+
 def atomic_json_write(
     path: str,
     data: dict,
@@ -142,7 +164,7 @@ def atomic_json_write(
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     json.dump(data, f, ensure_ascii=False, indent=indent)
-                os.replace(tmp, path)
+                _replace_with_retry(tmp, path)
             except Exception:
                 try:
                     os.remove(tmp)
@@ -169,7 +191,7 @@ def atomic_text_write(path: str, text: str, *, lock: threading.Lock | None = Non
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(text)
-                os.replace(tmp, path)
+                _replace_with_retry(tmp, path)
             except Exception:
                 try:
                     os.remove(tmp)

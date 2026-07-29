@@ -36,11 +36,14 @@ check("env llm key", "REVERIE_API_KEY=sk-test-llm-secret" in env.replace(chr(34)
 check("env embed key", "REVERIE_EMBEDDING_API_KEY=sk-test-embed-secret" in env.replace(chr(34),""))
 from chain_store import ChainStore; from utils import load_config
 cfg=load_config(tmp_config); cfg["buckets_dir"]=tmp_buckets; cid="chain_concurrent_test"; cpath=os.path.join(tmp_buckets,"chains",cid+".json"); os.makedirs(os.path.dirname(cpath),exist_ok=True)
+write_errors=[]
 def writer(w):
  s=ChainStore(cfg)
  for i in range(50):
   c=s.get(cid) or {"id":cid,"title":"c","nodes":[{"index":1,"role":"user","content":"hi"}]}
-  c["worker"]=w; c["round"]=i; s.save(c)
+  c["worker"]=w; c["round"]=i
+  try: s.save(c)
+  except Exception as e: write_errors.append(repr(e))
 ts=[threading.Thread(target=writer,args=(w,)) for w in range(2)]
 [t.start() for t in ts]; [t.join() for t in ts]
 ok=False
@@ -48,6 +51,7 @@ if os.path.isfile(cpath):
  try: d=json.load(open(cpath,encoding="utf-8")); ok=d.get("id")==cid
  except json.JSONDecodeError: pass
 check("concurrent chain json", ok, cpath)
+check("concurrent chain no write loss", not write_errors, "; ".join(write_errors[:3]))
 print("="*64); print(f"Results: {passed} passed, {failed} failed"); print("="*64)
 try: shutil.rmtree(tmp_root)
 except OSError: pass
