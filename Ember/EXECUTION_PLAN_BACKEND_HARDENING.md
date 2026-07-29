@@ -26,12 +26,16 @@
 | #15 开向量的完整回归 | P2 | 脚本就绪（待真实 key 跑） |
 | #16 清理仓库根目录旧副本 | P2 | 已完成（迁入 legacy/ + shim） |
 | #17 persona_analyzer 在 Ember 缺失 | P1 | 已完成（模块搬入 Ember/core + 陈旧测试修复） |
+| #18 persona 风格校准闭环 | P1 | 待分发（产品决策已拍板，规格见下） |
 
 ### 分发建议
 
 - P0、P1 与 P2 的 #7 / #8 / #9 / #11 / #13 均已合入 main 并推送。
 - #14 / #16 已落地；#15 脚本已就绪，需真实百炼 key 在本地跑（会产生费用）。
-- #17 优先于 #15：它会让绑组会话的记忆注入整体失效，属于线上功能缺陷。
+- #17 已修（persona 保留）。#18 是它的后续：把风格画像从"一次性分析"
+  做成带验证的校准闭环，可独立分发，建议一人从头做完（前后端耦合较紧）。
+- #18 里 18.3 的客观指标部分不依赖 key，可以先行开工并进回归清单；
+  LLM 评审与迭代部分需要真实 key，和 #15 一起安排在有 key 的环境。
 - #12 是可选功能，计划里已写明"有真实需求再做"，继续搁置。
 
 ---
@@ -270,6 +274,141 @@ get_persona_anchor(load_config(), None)       # OK，走默认锚点
 
 **验收**：`get_persona_anchor` 传 group_id 不抛异常；绑组会话的记忆注入非空；
 style-profile 端点不再 500。
+
+### #18 persona 风格校准闭环（P1，新增）
+
+> 现状：`analyze_conversation_style` 是**一次性**的——让 LLM 读一遍样本，
+> 吐出一段 50~120 字的 `tone_anchor` 就直接落库，没有任何环节验证
+> "照着这段锚点写出来的东西到底像不像原样本"。
+> 本任务补上校准闭环：分析 → 试写 → 对比打分 → 修订 → 用户确认落库。
+>
+> 产品决策（2026-07-29 已拍板）：手动与自动两种触发都要；
+> 打分用客观指标 + LLM 评审结合；锚点改为结构化约束 + 自然语言摘要；
+> 校准结果需用户确认后才写入。
+
+#### 18.1 样本切分与留出集
+
+- 入口样本来源：粘贴文本、已导入的 memory group / chain 三选一，
+  统一走 `parse_deepseek_chat` → `merge_turns_into_rounds` 复用现有解析。
+  注意 Ember 解析器要求 `[我]` / `[助手]` 方括号格式（见 `_ROLE_ALIASES`）。
+- **切成校准集与留出集，留出集在分析阶段必须不可见。**
+  否则测的是背诵而非泛化，分数会虚高到没有参考价值。
+- 留出条数走配置（默认 3）；样本不足 5 轮时跳过校准并明确告知，不要硬跑。
+
+#### 18.2 锚点结构化（对现有 style_profile 的扩展）
+
+`tone_anchor` 保留（注入用的自然语言摘要），新增 `constraints` 承载可量化约束。
+纯自然语言描述会让"修订"这一步在同一段模糊文字上打转，分数不收敛。
+
+```jsonc
+{
+  "tone_anchor": "……",              // 注入系统提示的摘要，保持 50~120 字
+  "constraints": {
+    "sentence_length": {"target": 18, "range": [8, 32]},
+    "punctuation": {"question": 0.15, "exclamation": 0.02, "ellipsis": 0.08},
+    "emoji_rate": 0.0,
+    "addressing": "不称呼",
+    "common_words": ["行", "先说"],
+    "paragraph_style": "短段，1~3 句"
+  },
+  "traits": { /* 现有字段，保持不变 */ },
+  "calibration": { /* 见 18.4 */ },
+  "analyzed_at": "…", "sample_size": 6
+}
+```
+
+- **向后兼容**：历史 group 的 `style_profile` 没有 `constraints`，
+  读取侧一律按缺省处理，不得因缺字段报错。
+- 注入侧注意长度：`format_persona_injection` 会把锚点塞进系统提示，
+  结构化约束要压缩渲染（或只渲染偏离最大的几项），别把上下文撑爆。
+
+#### 18.3 试写与打分
+
+试写：对每条留出样本，**只给用户提问 + 草稿锚点**，不带记忆注入、不带其他上下文，
+让模型生成回复。隔离变量，确保测的是锚点本身的效果。
+
+打分两条腿，缺一不可：
+
+| 类别 | 指标 | 特点 |
+|------|------|------|
+| 客观指标 | 平均句长与方差、标点频率（？！…。/百字）、emoji 率、口头禅命中率、中英混用比例、段落数与每段句数、回复长度比 | 确定性、免费、**可写成离线回归用例** |
+| LLM 评审 | 语气 / 人格 / 梗与自嘲，各 0~100 + 一句话具体修改建议 | 抓客观指标抓不住的质感，同时产出修订依据 |
+
+- 客观指标按相对偏差归一到 0~100，加权汇总；权重进配置，便于调参。
+- 客观指标部分**必须能在无 key 环境跑通并进回归清单**——
+  #15 的教训是依赖真实 key 的验收无法常态化。
+- LLM 评审输出 JSON，解析失败要有兜底（参考 `_parse_style_json` 的写法）。
+
+#### 18.4 迭代与落库
+
+- 把「草稿锚点 + 各维度差距 + 1~2 组对比样例」喂回 LLM 产出修订版，
+  迭代轮数上限走配置（默认 2）。
+- **取分数最高的一版，不是最后一版**——后续轮次是可能变差的。
+- 校准报告写入 `style_profile.calibration`：
+
+```jsonc
+{
+  "score": 82,
+  "dimensions": {"sentence_length": 90, "punctuation": 78, "tone": 80},
+  "rounds_used": 2,
+  "holdout_size": 3,
+  "samples": [{"user": "…", "reference": "…", "trial": "…"}],
+  "calibrated_at": "…",
+  "status": "pending_confirm"      // pending_confirm | applied | rejected
+}
+```
+
+- **`pending_confirm` 阶段不得覆盖生效中的 `tone_anchor`**，
+  用户点采纳才转 `applied` 并生效。
+
+#### 18.5 接口与配置
+
+新增两个端点（写操作，按 #2 要求需登录）：
+
+- `POST /api/memory-groups/{gid}/style-profile/calibrate` —— 跑校准，
+  返回报告，**不落生效字段**。
+- `POST /api/memory-groups/{gid}/style-profile/apply` —— 用户确认后生效。
+- 现有 `PATCH …/style-profile`（`routers/vault.py:131`）保留作手动覆盖。
+
+配置（`config.ember.yaml` 现有 `persona:` 段，第 376 行附近）：
+
+```yaml
+persona:
+  derive_from_import: true      # 保持现状：导入后跑一次性分析
+  calibration:
+    enabled: true
+    auto_on_import: false       # true 时导入后自动跑完整校准（贵）
+    max_rounds: 2
+    holdout_rounds: 3
+    min_score_to_apply: 70
+    weights: { sentence_length: 1.0, punctuation: 1.0, tone: 1.5 }
+```
+
+自动与手动的分工：`derive_from_import` 维持轻量一次性分析，覆盖大多数场景；
+完整校准默认手动触发，`auto_on_import` 打开后才自动跑。
+成本参考：迭代 2 轮 + 留出 3 条 ≈ 9 次 LLM 调用。
+
+#### 18.6 前端
+
+落点 `Ember/frontend/src/components/ImportMemoryPanel.tsx`
+（已有"语气锚点（可手动覆盖）"的展示与保存）。
+加「校准」按钮，展示总分与各维度、试写与原文并排对比，
+提供采纳 / 重跑 / 手改三个动作。文案同步 `locales/zh.ts` 与 `en.ts`。
+
+#### 18.7 测试
+
+- 客观指标函数用固定字符串做单测，**不依赖 LLM**。
+- 校准主流程用 mock dehydrator（`tests/test_persona.py` 已有现成写法）覆盖：
+  留出集隔离、最高分而非最后一版被选中、`pending_confirm` 不覆盖生效锚点、
+  样本不足时跳过。
+- 两个新端点补匿名 401 用例。
+- 回归清单加一条：绑定记忆组的会话仍能拿到非空注入
+  （#17 暴露的盲区，#10/#14 都没覆盖流式聊天注入）。
+
+**验收**：无 key 环境下客观指标单测与端点鉴权用例全绿；
+有 key 环境跑通完整校准，报告含各维度分数与对比样例；
+`pending_confirm` 不影响生效锚点，采纳后 `get_persona_anchor` 返回新锚点；
+历史无 `constraints` 的 group 读取不报错。
 
 ## 附录 A：后端完善度审查结论（2026-07-29）
 
