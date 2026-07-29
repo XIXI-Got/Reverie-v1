@@ -1,0 +1,29 @@
+# Source files are text; surface encoding issues in git diff.
+*.py     text
+*.md     text
+*.json   text
+*.yaml   text
+*.yml    text
+*.toml   text
+*.txt    text
+*.css    text
+*.html   text
+*.js     text
+*.ts     text
+*.tsx    text
+*.sh     text eol=lf
+
+# Known binaries ¡ª never treat as text
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.webp   binary
+*.ico    binary
+*.ttf    binary
+*.otf    binary
+*.woff   binary
+*.woff2  binary
+*.jar    binary
+*.db     binary
+*.sqlite binary

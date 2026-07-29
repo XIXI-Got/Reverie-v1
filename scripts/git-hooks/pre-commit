@@ -1,0 +1,5 @@
+#!/bin/sh
+# Install: cp scripts/git-hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+# Or on Windows: copy scripts\git-hooks\pre-commit .git\hooks\pre-commit
+ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+python "$ROOT/scripts/check_source_encoding.py" || exit 1
