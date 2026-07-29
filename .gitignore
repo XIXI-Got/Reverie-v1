@@ -75,6 +75,9 @@ Ember/frontend/.env.example
 *.db-wal
 embedding_cache/
 
+# Slice backfill run logs (regenerable)
+Ember/backfill_slices*.log
+
 # 桌面服务残留
 *.lock
 
