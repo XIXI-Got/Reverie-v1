@@ -46,7 +46,7 @@ def _load_rules() -> str:
     return "按节点顺序切分记忆卡片，输出 JSON。"
 
 
-def _format_chain_for_llm(chain: dict) -> str:
+def _format_chain_for_llm(chain: dict, *, max_node_chars: int = 0) -> str:
     lines = [
         f"chain_id: {chain.get('id', '')}",
         f"title: {chain.get('title', '')}",
@@ -58,6 +58,8 @@ def _format_chain_for_llm(chain: dict) -> str:
         idx = n.get("index")
         topics = ", ".join(n.get("topics") or [])
         content = (n.get("content") or "").strip()
+        if max_node_chars > 0 and len(content) > max_node_chars:
+            content = content[:max_node_chars] + "\n…[truncated]"
         lines.append(f"--- node {idx} (topics: {topics}) ---")
         lines.append(content)
         lines.append("")
@@ -70,6 +72,122 @@ def _extract_json(text: str) -> dict:
         text = re.sub(r"^```(?:json)?\s*", "", text)
         text = re.sub(r"\s*```$", "", text)
     return json.loads(text)
+
+
+def _batch_node_indices(batch_nodes: list[dict]) -> list[int]:
+    return sorted(
+        int(n["index"])
+        for n in batch_nodes
+        if n.get("index") is not None
+    )
+
+
+def _mechanical_cards(
+    batch_nodes: list[dict],
+    chain: dict,
+    max_nodes: int,
+) -> list[dict]:
+    """Fallback: contiguous node chunks when LLM output is unusable."""
+    indices = _batch_node_indices(batch_nodes)
+    if not indices:
+        return []
+    title_base = str(chain.get("title") or "未分类").strip() or "未分类"
+    cards: list[dict] = []
+    step = max(1, int(max_nodes or 6))
+    for part_i, i in enumerate(range(0, len(indices), step)):
+        chunk = indices[i : i + step]
+        cards.append({
+            "title": title_base if part_i == 0 else f"{title_base} ·{part_i + 1}",
+            "summary": f"节点 {chunk[0]}–{chunk[-1]}（机械切片）",
+            "category": "未分类",
+            "topic_labels": ["未分类"],
+            "node_start": chunk[0],
+            "node_end": chunk[-1],
+            "node_order": chunk,
+        })
+    return cards
+
+
+def _normalize_llm_cards(
+    parsed: dict,
+    batch_nodes: list[dict],
+    chain: dict,
+    max_nodes: int,
+) -> list[dict]:
+    """Coerce varied LLM JSON shapes into slice cards with node_start/end."""
+    batch_indices = set(_batch_node_indices(batch_nodes))
+    cards_raw = parsed.get("cards") or []
+    if not cards_raw and isinstance(parsed.get("nodes"), list):
+        cards_raw = parsed["nodes"]
+
+    if cards_raw and all(isinstance(c, dict) and "node_id" in c for c in cards_raw):
+        entries: list[tuple[int, str]] = []
+        for c in cards_raw:
+            try:
+                nid = int(c.get("node_id"))
+            except (TypeError, ValueError):
+                continue
+            if nid not in batch_indices:
+                continue
+            text = str(c.get("text") or c.get("content") or "").strip()
+            entries.append((nid, text[:300]))
+        entries.sort(key=lambda x: x[0])
+        if entries:
+            out: list[dict] = []
+            title_base = str(chain.get("title") or "未分类").strip() or "未分类"
+            step = max(1, int(max_nodes or 6))
+            for part_i, i in enumerate(range(0, len(entries), step)):
+                chunk = entries[i : i + step]
+                ids = [e[0] for e in chunk]
+                out.append({
+                    "title": title_base if part_i == 0 else f"{title_base} ·{part_i + 1}",
+                    "summary": chunk[0][1] or f"节点 {ids[0]}–{ids[-1]}",
+                    "category": "未分类",
+                    "topic_labels": ["未分类"],
+                    "node_start": ids[0],
+                    "node_end": ids[-1],
+                    "node_order": ids,
+                })
+            return out
+
+    normalized: list[dict] = []
+    for c in cards_raw:
+        if not isinstance(c, dict):
+            continue
+        order_raw = c.get("node_order")
+        start_raw = c.get("node_start")
+        end_raw = c.get("node_end")
+        if start_raw is None and c.get("node_id") is not None:
+            try:
+                nid = int(c["node_id"])
+                start_raw = end_raw = nid
+                order_raw = [nid]
+            except (TypeError, ValueError):
+                continue
+        try:
+            if order_raw:
+                order = [int(x) for x in order_raw]
+                start = int(start_raw if start_raw is not None else min(order))
+                end = int(end_raw if end_raw is not None else max(order))
+            else:
+                start = int(start_raw)
+                end = int(end_raw)
+                order = list(range(start, end + 1))
+        except (TypeError, ValueError):
+            continue
+        normalized.append({
+            **c,
+            "title": c.get("title") or str(chain.get("title") or "未分类"),
+            "summary": c.get("summary") or c.get("text") or c.get("content") or "",
+            "category": c.get("category") or "未分类",
+            "topic_labels": c.get("topic_labels") or ["未分类"],
+            "node_start": start,
+            "node_end": end,
+            "node_order": order,
+        })
+    if normalized:
+        return normalized
+    return _mechanical_cards(batch_nodes, chain, max_nodes)
 
 
 def _validate_cards(cards_raw: list[dict], node_indices: set[int]) -> list[str]:
@@ -142,8 +260,12 @@ def _split_oversized_cards(
     group_titles: dict[str, list[str]] = {}
 
     for card in sorted(cards_raw, key=lambda c: int(c.get("node_start") or 0)):
-        start = int(card["node_start"])
-        end = int(card["node_end"])
+        try:
+            start = int(card.get("node_start"))
+            end = int(card.get("node_end"))
+        except (TypeError, ValueError):
+            warnings.append(f"skip invalid card: {card.get('title') or '?'}")
+            continue
         order = [int(x) for x in (card.get("node_order") or list(range(start, end + 1)))]
         base_title = str(card.get("title") or "未分类").strip()
         group_key = title_to_group.get(base_title) or f"seg-{start}-{end}"
@@ -320,6 +442,8 @@ class TopicSlicer:
         self.thinking_enabled = bool(ts.get("thinking_enabled", False))
         self.max_nodes_per_card = int(ts.get("max_nodes_per_card", 6))
         self.auto_split_oversized = bool(ts.get("auto_split_oversized", True))
+        self.slice_window_nodes = int(ts.get("slice_window_nodes", 8))
+        self.node_content_max_chars = int(ts.get("node_content_max_chars", 2500))
         self.client = (
             AsyncOpenAI(api_key=self.api_key, base_url=self.base_url, timeout=self.timeout)
             if self.api_key
@@ -384,6 +508,82 @@ class TopicSlicer:
             )
         return raw_text
 
+    async def _fetch_slice_parsed(
+        self,
+        chain: dict,
+        batch_nodes: list[dict],
+        system: str,
+        *,
+        cache_path: str,
+        use_cache: bool,
+        batch_label: str = "",
+    ) -> tuple[list[dict], list[dict]]:
+        chain_for_slice = {**chain, "nodes": batch_nodes}
+        user_payload = _format_chain_for_llm(
+            chain_for_slice, max_node_chars=self.node_content_max_chars
+        )
+        raw_text = ""
+        if use_cache and os.path.isfile(cache_path):
+            _log(f"[topic_slicer] loading cached response from {cache_path}")
+            with open(cache_path, "r", encoding="utf-8") as f:
+                cached = json.load(f)
+            raw_text = cached.get("raw_text") or ""
+        if not raw_text:
+            call_system = system
+            if batch_label:
+                call_system = f"{system}\n\n{batch_label}"
+            raw_text = await self._call_slicer_llm(call_system, user_payload)
+            try:
+                with open(cache_path, "w", encoding="utf-8") as f:
+                    json.dump(
+                        {
+                            "chain_id": chain.get("id"),
+                            "model": self.model,
+                            "thinking_enabled": self.thinking_enabled,
+                            "raw_text": raw_text,
+                            "cached_at": now_iso(),
+                        },
+                        f,
+                        ensure_ascii=False,
+                        indent=2,
+                    )
+            except OSError as e:
+                logger.warning("slice cache write failed: %s", e)
+        try:
+            parsed = _extract_json(raw_text)
+        except json.JSONDecodeError as e:
+            if len(batch_nodes) > 1:
+                mid = len(batch_nodes) // 2
+                _log(
+                    f"[topic_slicer] JSON parse failed ({e}); "
+                    f"splitting batch of {len(batch_nodes)} nodes in half"
+                )
+                left_cards, left_groups = await self._fetch_slice_parsed(
+                    chain,
+                    batch_nodes[:mid],
+                    system,
+                    cache_path=cache_path.replace(".json", "_a.json"),
+                    use_cache=False,
+                    batch_label=batch_label,
+                )
+                right_cards, right_groups = await self._fetch_slice_parsed(
+                    chain,
+                    batch_nodes[mid:],
+                    system,
+                    cache_path=cache_path.replace(".json", "_b.json"),
+                    use_cache=False,
+                    batch_label=batch_label,
+                )
+                return left_cards + right_cards, left_groups + right_groups
+            logger.warning("slice JSON parse failed, mechanical fallback: %s", e)
+            return _mechanical_cards(
+                batch_nodes, chain, self.max_nodes_per_card
+            ), []
+        cards = _normalize_llm_cards(
+            parsed, batch_nodes, chain, self.max_nodes_per_card
+        )
+        return cards, parsed.get("segment_groups") or []
+
     async def slice_chain(
         self,
         chain_id: str,
@@ -424,12 +624,9 @@ class TopicSlicer:
                 "apply": apply,
             }
 
-        chain_for_slice = {**chain, "nodes": slice_nodes}
         nodes = slice_nodes
         node_indices = {int(n["index"]) for n in nodes if n.get("index") is not None}
         rules = _load_rules()
-        user_payload = _format_chain_for_llm(chain_for_slice)
-
         system = (
             "你是 Reverie 记忆系统的对话切片器。严格遵循规则文档，只输出一个 JSON 对象。\n\n"
             + rules
@@ -438,35 +635,45 @@ class TopicSlicer:
         cache_path = _slice_cache_path(self.config, chain_id)
         if keep > 0:
             cache_path = cache_path.replace(".json", f"_tail{keep}.json")
-        raw_text = ""
-        if use_cache and os.path.isfile(cache_path):
-            _log(f"[topic_slicer] loading cached response from {cache_path}")
-            with open(cache_path, "r", encoding="utf-8") as f:
-                cached = json.load(f)
-            raw_text = cached.get("raw_text") or ""
-        if not raw_text:
-            raw_text = await self._call_slicer_llm(system, user_payload)
-            try:
-                with open(cache_path, "w", encoding="utf-8") as f:
-                    json.dump(
-                        {
-                            "chain_id": chain_id,
-                            "model": self.model,
-                            "thinking_enabled": self.thinking_enabled,
-                            "preserve_recent_turns": keep,
-                            "raw_text": raw_text,
-                            "cached_at": now_iso(),
-                        },
-                        f,
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-            except OSError as e:
-                logger.warning("slice cache write failed: %s", e)
 
-        parsed = _extract_json(raw_text)
-        cards_raw = parsed.get("cards") or []
-        segment_groups = parsed.get("segment_groups") or []
+        sorted_nodes = sorted(slice_nodes, key=lambda n: int(n.get("index", 0)))
+        window = self.slice_window_nodes
+        batches: list[list[dict]] = [sorted_nodes]
+        if window > 0 and len(sorted_nodes) > window:
+            batches = [
+                sorted_nodes[i : i + window]
+                for i in range(0, len(sorted_nodes), window)
+            ]
+            _log(
+                f"[topic_slicer] windowed slice: {len(sorted_nodes)} nodes → "
+                f"{len(batches)} batches (≤{window} nodes each)"
+            )
+
+        cards_raw: list[dict] = []
+        segment_groups: list[dict] = []
+        for bi, batch in enumerate(batches):
+            batch_cache = cache_path
+            if len(batches) > 1:
+                batch_cache = cache_path.replace(".json", f"_w{bi}.json")
+            batch_label = ""
+            if len(batches) > 1:
+                idx_start = int(batch[0].get("index", 0))
+                idx_end = int(batch[-1].get("index", 0))
+                batch_label = (
+                    f"【批次 {bi + 1}/{len(batches)}】"
+                    f"本次输入仅含节点 {idx_start}–{idx_end}。"
+                    f"cards 必须完整覆盖这些节点，不要包含其他节点。"
+                )
+            batch_cards, batch_groups = await self._fetch_slice_parsed(
+                chain,
+                batch,
+                system,
+                cache_path=batch_cache,
+                use_cache=use_cache,
+                batch_label=batch_label,
+            )
+            cards_raw.extend(batch_cards)
+            segment_groups.extend(batch_groups)
         split_warnings: list[str] = []
         if self.auto_split_oversized and self.max_nodes_per_card > 0:
             cards_raw, segment_groups, split_warnings = _split_oversized_cards(
