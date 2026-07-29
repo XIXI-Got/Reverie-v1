@@ -20,17 +20,18 @@
 | #8 健康检查升级 | P2 | 已完成 |
 | #9 破坏性运维端点加保护 | P2 | 已完成 |
 | #11 仓库清理 | P2 | 已完成 |
-| #10 全量回归验收 | P2 | 已完成（39/39；向量路径未覆盖，见 #14） |
+| #10 全量回归验收 | P2 | 已完成（向量路径见 #14/#15） |
 | #12 C3 检索按 collection 过滤 | P2 | 可选，暂不排期 |
-| #14 回归深度加固 | P1 | 待分发（新增） |
-| #15 开向量的完整回归 | P2 | 待分发（新增） |
-| #16 清理仓库根目录旧副本 | P2 | 待分发（新增） |
+| #14 回归深度加固 | P1 | 已完成（34P/5S 离线） |
+| #15 开向量的完整回归 | P2 | 脚本就绪（待真实 key 跑） |
+| #16 清理仓库根目录旧副本 | P2 | 已完成（迁入 legacy/ + shim） |
+| #17 persona_analyzer 在 Ember 缺失 | P1 | 待分发（复核 #16 时发现的既有缺陷） |
 
 ### 分发建议
 
 - P0、P1 与 P2 的 #7 / #8 / #9 / #11 / #13 均已合入 main 并推送。
-- 本轮剩余可并行分发：#14（优先）、#16。
-- #15 需要真实 API key 且会产生费用，单独安排，做完后回过头复核 #10 的结论。
+- #14 / #16 已落地；#15 脚本已就绪，需真实百炼 key 在本地跑（会产生费用）。
+- #17 优先于 #15：它会让绑组会话的记忆注入整体失效，属于线上功能缺陷。
 - #12 是可选功能，计划里已写明"有真实需求再做"，继续搁置。
 
 ---
@@ -158,6 +159,11 @@ fire-and-forget 任务（dedup、vault 切片、import 切片）。
 
 ### #14 回归深度加固（P1，新增）
 
+**状态：已完成（2026-07-29）**
+- 向量依赖 4 用例改为 SKIP；非空断言已补；dual hold 按 E1 断言同桶（REST-only）。
+- 离线跑：`python -X utf8 tests/test_regression_checklist.py` → 34 PASS / 5 SKIP / 0 FAIL。
+
+
 > 背景：#10 的 tests/test_regression_checklist.py 关闭了 embedding
 > （`embedding.enabled: false`，两个引擎也被强制 disable），
 > 而多数检索用例只断言 `200 + success`、不看返回内容。
@@ -181,6 +187,12 @@ fire-and-forget 任务（dedup、vault 切片、import 切片）。
 
 ### #15 开向量的完整回归（P2，新增）
 
+**状态：脚本就绪，待真实 key 验收（2026-07-29）**
+- 入口：`python -X utf8 tests/test_regression_with_embeddings.py`
+- 无 key 时 SKIP 退出 0；有 key 时跑加固清单 + merge 诊断（写 `tests/merge_diagnosis_last.json`）。
+- 离线已知：相同内容 search ≈56.11 < threshold 75 → 不合并；开向量后据此判定环境差 vs E1 回归。
+
+
 > 需要真实 REVERIE_EMBEDDING_API_KEY，会产生调用费用，故与 #14 分开。
 
 - 在 `embedding.enabled: true` 且配好百炼 key 的环境跑一遍 #14 加固后的清单，
@@ -195,6 +207,11 @@ fire-and-forget 任务（dedup、vault 切片、import 切片）。
 
 ### #16 清理仓库根目录旧副本（P2，新增）
 
+**状态：已完成（2026-07-29）**
+- 根目录扁平 `*.py` / `routers/` 迁入 `legacy/`；根 `api.py`/`server.py` 为 Ember shim。
+- `start.ps1` / `start.sh` / Dockerfile / render.yaml / README / `tests/conftest.py` 指向 Ember。
+
+
 > 仓库根目录仍存有旧的 `api.py` / `routers/` / `core/` 等副本
 > （Ripple 时期遗留），部分历史测试会踩到它们（如 cognitive_embedding），
 > Ember 主路径不受影响，但会误导搜索与新人。
@@ -203,6 +220,43 @@ fire-and-forget 任务（dedup、vault 切片、import 切片）。
 - 同步修正会踩到旧路径的历史测试。
 
 **验收**：全仓 grep 无指向根目录旧副本的 import；历史测试要么通过要么明确标记废弃。
+
+### #17 persona_analyzer 在 Ember 缺失（P1，新增）
+
+> 复核 #16 时发现的既有缺陷，非本轮引入：Ember 有三处 import
+> `persona_analyzer`，但该模块只存在于 `legacy/`，Ember 运行时
+> （sys.path 只含 Ember 及其子目录）从来解析不到。
+
+调用点与后果：
+
+| 位置 | 保护 | 后果 |
+|------|------|------|
+| `core/chat_engine.py:1231/1242` → `topic_mode.get_persona_anchor` | 被 `_memory_context` 的 try 兜住（api.py:1300） | **整轮记忆上下文塌成空**，仅留一条 warning |
+| `routers/vault.py:136` | 端点自身 try | PATCH `/api/memory-groups/{id}/style-profile` 返回 500 |
+| `core/import_conversation.py:199` | try/except + debug 日志 | 风格画像静默不生成 |
+
+第一条影响最大：会话只要绑定了记忆组（`scope_ids` 非空）且走 fresh_page
+或轻量开场，`get_persona_anchor(config, group_id)` 就抛 ModuleNotFoundError，
+被外层 try 捕获后 `return "", [], meta` —— 记忆注入整体失效，
+日志只有 `memory context retrieval failed: No module named 'persona_analyzer'`。
+
+复现：
+
+```python
+from topic_mode import get_persona_anchor
+get_persona_anchor(load_config(), "g_test")   # ModuleNotFoundError
+get_persona_anchor(load_config(), None)       # OK，走默认锚点
+```
+
+- 决定 persona 是保留还是下线：保留则把 `legacy/persona_analyzer.py`
+  移入 `Ember/core/` 并补依赖；下线则删掉这三处 import 与相关配置。
+- `tests/test_persona.py` 在 #16 前 PASS、之后因同一原因失效，
+  随本任务一并修复或明确废弃。
+- 回归清单补一条"绑定记忆组的会话仍能拿到非空注入"，
+  #10/#14 未覆盖流式聊天注入才让这个缺陷长期潜伏。
+
+**验收**：`get_persona_anchor` 传 group_id 不抛异常；绑组会话的记忆注入非空；
+style-profile 端点不再 500。
 
 ## 附录 A：后端完善度审查结论（2026-07-29）
 
