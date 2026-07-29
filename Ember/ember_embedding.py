@@ -64,9 +64,9 @@ class EmberEmbeddingStore:
         self.base_url = (
             (embed_cfg.get("base_url") or "").strip()
             or (dehy_cfg.get("base_url") or "").strip()
-            or "https://generativelanguage.googleapis.com/v1beta/openai/"
+            or "https://dashscope.aliyuncs.com/compatible-mode/v1"
         )
-        self.model = embed_cfg.get("model", "gemini-embedding-001")
+        self.model = embed_cfg.get("model", "text-embedding-v4")
         self.enabled = bool(self.api_key) and embed_cfg.get("enabled", True)
 
         chunk_cfg = config.get("chunk", {})
@@ -164,7 +164,7 @@ class EmberEmbeddingStore:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS ember_embeddings (
                 item_id   TEXT NOT NULL,
-                item_type TEXT NOT NULL CHECK (item_type IN ('summary', 'event')),
+                item_type TEXT NOT NULL CHECK (item_type IN ('summary', 'event', 'card')),
                 embedding TEXT NOT NULL,
                 model_name TEXT NOT NULL DEFAULT '',
                 dimension INTEGER NOT NULL DEFAULT 0,
@@ -181,6 +181,7 @@ class EmberEmbeddingStore:
             )
         """)
         conn.commit()
+        self._migrate_card_item_type(conn)
 
         row = conn.execute(
             "SELECT model_name, dimension FROM ce_metadata WHERE id = 1"
@@ -196,6 +197,36 @@ class EmberEmbeddingStore:
                 )
                 self.needs_backfill = True
         conn.close()
+
+    def _migrate_card_item_type(self, conn: sqlite3.Connection) -> None:
+        """Allow item_type='card' in legacy DBs created before card vectors."""
+        row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='ember_embeddings'"
+        ).fetchone()
+        if not row or not row[0] or "'card'" in row[0]:
+            return
+        conn.execute("""
+            CREATE TABLE ember_embeddings__card_migration (
+                item_id   TEXT NOT NULL,
+                item_type TEXT NOT NULL CHECK (item_type IN ('summary', 'event', 'card')),
+                embedding TEXT NOT NULL,
+                model_name TEXT NOT NULL DEFAULT '',
+                dimension INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (item_id, item_type)
+            )
+        """)
+        conn.execute(
+            "INSERT INTO ember_embeddings__card_migration "
+            "SELECT item_id, item_type, embedding, model_name, dimension, updated_at "
+            "FROM ember_embeddings"
+        )
+        conn.execute("DROP TABLE ember_embeddings")
+        conn.execute(
+            "ALTER TABLE ember_embeddings__card_migration RENAME TO ember_embeddings"
+        )
+        conn.commit()
+        logger.info("ember_embeddings.db migrated: item_type now includes 'card'")
 
     # ---------------------------------------------------------
     # API calls (private, rate-limited)

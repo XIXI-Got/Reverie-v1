@@ -71,18 +71,18 @@ dehydration:
 # 你可以把 embedding 独立配置；若 api_key 留空，复用脱水配置的 API key 和 base_url
 #
 # Cloud / VPS (no local Ollama):
-#   • Use any OpenAI-compatible embeddings API (same pattern as dehydration above), e.g.
-#     base_url: https://api.openai.com/v1  model: text-embedding-3-small
-#     or Gemini / DeepSeek / SiliconFlow — set REVERIE_EMBEDDING_BASE_URL + REVERIE_EMBEDDING_MODEL
+#   • Alibaba Bailian (DashScope OpenAI-compatible): text-embedding-v4
+#     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+#     api_key via REVERIE_EMBEDDING_API_KEY in .env
 #   • Or disable vectors entirely: embedding.enabled: false (keyword/fuzzy search still works)
 # 云端部署（无本地 Ollama）：
-#   • 指向 OpenAI 兼容向量 API，或通过 REVERIE_EMBEDDING_* 环境变量覆盖
+#   • 默认百炼 DashScope 向量 API；可用 REVERIE_EMBEDDING_* 环境变量覆盖
 #   • 不需要向量时可设 embedding.enabled: false
 embedding:
   enabled: true                   # Enable embedding / 启用向量化
-  model: "gemini-embedding-001"   # Embedding model / 向量化模型
-  base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
-  # api_key: ""                  
+  model: "text-embedding-v4"      # Bailian / 百炼向量化模型
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  # api_key: ""                   # use REVERIE_EMBEDDING_API_KEY in .env
 
 # --- Scoring weights / 检索权重参数 ---
 # total = topic(×4) + emotion(×2) + time(×1.5) + importance(×1)
@@ -496,6 +496,8 @@ topic_slicing:
   timeout_seconds: 300
   max_nodes_per_card: 6         # 每张卡片最多包含几个节点
   auto_split_oversized: true    # 超大卡片自动拆分
+  slice_window_nodes: 8          # 超过此节点数时分批调用 LLM，避免 JSON 输出截断
+  node_content_max_chars: 2500   # 单节点送入 LLM 的最大字符数
 
 # ============================================================
 # M1: Git snapshots of buckets_dir memory content

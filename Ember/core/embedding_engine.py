@@ -2,7 +2,7 @@
 # Module: Embedding Engine (embedding_engine.py)
 # 模块：向量化引擎
 #
-# Generates embeddings via Gemini API (OpenAI-compatible),
+# Generates embeddings via OpenAI-compatible API (default: Bailian/DashScope),
 # stores them in SQLite, and provides cosine similarity search.
 # 通过 Gemini API（OpenAI 兼容）生成 embedding，
 # 存储在 SQLite 中，提供余弦相似度搜索。
@@ -52,7 +52,7 @@ class EmbeddingEngine:
         self.base_url = (
             (embed_cfg.get("base_url") or "").strip()
             or (dehy_cfg.get("base_url") or "").strip()
-            or "https://generativelanguage.googleapis.com/v1beta/openai/"
+            or "https://dashscope.aliyuncs.com/compatible-mode/v1"
         )
         self.model = embed_cfg.get("model", "nomic-embed-text")
         dim_cfg = embed_cfg.get("dimension")
