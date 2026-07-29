@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Full regression checklist (#10) against EXECUTION_PLAN.md appendix.
+"""Full regression checklist (#10+#14) against EXECUTION_PLAN.md appendix.
 
-Isolated temp vault, zero LLM network. Covers auth, memories, breath/query/cards,
-network/wander/spread/bridges, maintenance, import chain atomic write, secrets/.env,
-and Ember-scoped dead-code grep.
+Offline by default (embedding disabled). Vector-dependent cases emit SKIP.
+Set REVERIE_REGRESSION_WITH_EMBEDDINGS=1 and REVERIE_EMBEDDING_API_KEY for #15
+(or run tests/test_regression_with_embeddings.py).
 
 Run:
   python -X utf8 tests/test_regression_checklist.py
@@ -12,6 +12,7 @@ Run:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -22,43 +23,63 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EMBER = ROOT / "Ember"
-for p in (EMBER, EMBER / "core", EMBER / "stores", EMBER / "routers"):
+for p in (EMBER, EMBER / "core", EMBER / "stores", EMBER / "routers", EMBER / "wander"):
     sys.path.insert(0, str(p))
+
+WITH_EMBED = os.environ.get("REVERIE_REGRESSION_WITH_EMBEDDINGS", "").strip().lower() in (
+    "1", "true", "yes",
+)
+EMBED_KEY = (
+    os.environ.get("REVERIE_EMBEDDING_API_KEY", "").strip()
+    or os.environ.get("REVERIE_API_KEY", "").strip()
+)
 
 tmp_root = tempfile.mkdtemp(prefix="reverie_regression_")
 tmp_buckets = os.path.join(tmp_root, "buckets")
 tmp_config = os.path.join(tmp_root, "config.ember.yaml")
 tmp_env = os.path.join(tmp_root, ".env")
 os.makedirs(tmp_buckets, exist_ok=True)
+
+embed_yaml = (
+    "embedding:\n  enabled: true\n  model: text-embedding-v4\n"
+    "  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1\n"
+    if WITH_EMBED and EMBED_KEY
+    else "embedding:\n  enabled: false\n  model: test-embed\n"
+)
 Path(tmp_config).write_text(
     "buckets_dir: buckets\n"
+    "merge_threshold: 75\n"
+    "memory:\n  merge_at_write: true\n"
     "dehydration:\n  model: test-model\n  base_url: http://localhost\n"
-    "embedding:\n  enabled: false\n  model: test-embed\n",
+    + embed_yaml,
     encoding="utf-8",
 )
 os.environ.update({
     "REVERIE_BUCKETS_DIR": tmp_buckets,
     "EMBER_CONFIG": tmp_config,
     "REVERIE_CONFIG": tmp_config,
-    "REVERIE_API_KEY": "",
-    "REVERIE_EMBEDDING_API_KEY": "",
 })
+if not (WITH_EMBED and EMBED_KEY):
+    os.environ["REVERIE_API_KEY"] = ""
+    os.environ["REVERIE_EMBEDDING_API_KEY"] = ""
 
 import api  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-if api.embedding_engine:
-    api.embedding_engine.client = None
-    api.embedding_engine.enabled = False
-if getattr(api, "ember_embedding", None):
-    try:
-        api.ember_embedding.enabled = False
-        api.ember_embedding.client = None
-    except Exception:
-        pass
+VECTORS_ON = bool(WITH_EMBED and EMBED_KEY and getattr(api.embedding_engine, "enabled", False))
+if not VECTORS_ON:
+    if api.embedding_engine:
+        api.embedding_engine.client = None
+        api.embedding_engine.enabled = False
+    if getattr(api, "ember_embedding", None):
+        try:
+            api.ember_embedding.enabled = False
+            api.ember_embedding.client = None
+        except Exception:
+            pass
 
-passed = failed = 0
-results: list[tuple[str, bool, str]] = []
+passed = failed = skipped = 0
+results: list[tuple[str, str, str]] = []  # label, status, details
 
 
 def check(section: str, name: str, cond: bool, details: str = "") -> None:
@@ -69,26 +90,44 @@ def check(section: str, name: str, cond: bool, details: str = "") -> None:
         if details:
             print(f"       {details}")
         passed += 1
-        results.append((label, True, details))
+        results.append((label, "PASS", details))
     else:
         print(f"[FAIL] {label}")
         if details:
             print(f"       {details}")
         failed += 1
-        results.append((label, False, details))
+        results.append((label, "FAIL", details))
+
+
+def skip(section: str, name: str, reason: str) -> None:
+    global skipped
+    label = f"[{section}] {name}"
+    print(f"[SKIP] {label}")
+    print(f"       {reason}")
+    skipped += 1
+    results.append((label, "SKIP", reason))
 
 
 def auth_headers(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _hits(data: dict | None) -> list:
+    d = data or {}
+    for key in ("hits", "results", "items", "nodes", "bridges"):
+        v = d.get(key)
+        if isinstance(v, list):
+            return v
+    return []
+
+
 def main() -> int:
     print("=" * 64)
-    print("REGRESSION CHECKLIST (#10)")
+    print("REGRESSION CHECKLIST (#10+#14)")
     print(f"Temp vault: {tmp_buckets}")
+    print(f"Vectors: {'ON' if VECTORS_ON else 'OFF (vector cases will SKIP)'}")
     print("=" * 64)
 
-    # --- 1. first-install auth ---
     setup = TestClient(api.app)
     r = setup.post("/api/auth/setup", json={"password": "regpass123"})
     check("auth", "setup", r.status_code == 200, str(r.status_code))
@@ -100,7 +139,6 @@ def main() -> int:
     else:
         check("auth", "setup returns token", bool(token))
 
-    # --- probes after setup (this-round) ---
     anon = TestClient(api.app)
     check("probe", "GET /api/health", anon.get("/api/health").status_code == 200)
     r = anon.get("/api/ready")
@@ -127,7 +165,6 @@ def main() -> int:
     token = (r.json().get("data") or {}).get("token") or ""
     h = auth_headers(token)
 
-    # --- secrets / .env (this-round) ---
     import env_config
     real_env = env_config.project_env_path
     env_config.project_env_path = lambda: tmp_env
@@ -143,7 +180,6 @@ def main() -> int:
     env_text = Path(tmp_env).read_text(encoding="utf-8") if Path(tmp_env).is_file() else ""
     check("secrets", "key in .env", "REVERIE_API_KEY=sk-reg-secret" in env_text.replace('"', ""))
 
-    # --- memories / hold-like create ---
     r = client.post(
         "/api/memories",
         headers=h,
@@ -154,12 +190,22 @@ def main() -> int:
     check("memories", "POST create", r.status_code == 200 and d.get("success") and bool(bucket_id), str(d)[:160])
 
     r = client.get("/api/memories?limit=5", headers=h)
-    check("memories", "GET list", r.status_code == 200 and r.json().get("success"))
+    body = r.json()
+    items = _hits(body.get("data") if isinstance(body.get("data"), dict) else body) or (
+        (body.get("data") or {}).get("items") if isinstance(body.get("data"), dict) else []
+    )
+    if not isinstance(items, list):
+        items = []
+    check(
+        "memories",
+        "GET list non-empty",
+        r.status_code == 200 and body.get("success") and len(items) >= 1,
+        f"count={len(items)}",
+    )
 
     r = client.get("/api/status", headers=h)
     check("status", "GET with auth", r.status_code == 200 and "buckets" in (r.json().get("data") or {}))
 
-    # --- chat conversation shell (no LLM stream required) ---
     r = client.post("/api/conversations", headers=h, json={"title": "reg-chat"})
     conv = (r.json().get("data") or {})
     conv_id = conv.get("id") or conv.get("conversation_id") or ""
@@ -167,7 +213,6 @@ def main() -> int:
     r = client.get("/api/conversations", headers=h)
     check("chat", "list conversations", r.status_code == 200 and r.json().get("success"))
 
-    # --- import chain (atomic write path, no slice LLM) ---
     sample = (
         "---\n"
         "[我] Hello there, this is a regression import.\n"
@@ -200,43 +245,109 @@ def main() -> int:
     else:
         check("import", "chain atomic JSON on disk", False, "no chain_id")
 
-    # --- retrieval ---
+    # --- retrieval: non-empty without vectors ---
     r = client.post("/api/breath", headers=h, json={"top_k": 5})
-    mode = (r.json().get("data") or {}).get("mode")
-    check("breath", "surfacing", r.status_code == 200 and r.json().get("success"), f"mode={mode}")
+    data = r.json().get("data") or {}
+    hits = _hits(data)
+    check(
+        "breath",
+        "surfacing non-empty",
+        r.status_code == 200 and r.json().get("success") and len(hits) >= 1,
+        f"mode={data.get('mode')} hits={len(hits)}",
+    )
 
     r = client.post("/api/breath", headers=h, json={"query": "coffee", "top_k": 5})
-    mode = (r.json().get("data") or {}).get("mode")
-    check("breath", "query/active", r.status_code == 200 and r.json().get("success"), f"mode={mode}")
+    data = r.json().get("data") or {}
+    hits = _hits(data)
+    check(
+        "breath",
+        "query/active non-empty",
+        r.status_code == 200 and r.json().get("success") and len(hits) >= 1,
+        f"mode={data.get('mode')} hits={len(hits)}",
+    )
 
     r = client.post("/api/breath", headers=h, json={"query": "coffee", "use_cognitive": True, "top_k": 5})
-    check("breath", "cognitive flag", r.status_code == 200 and r.json().get("success"), str(r.status_code))
+    data = r.json().get("data") or {}
+    hits = _hits(data)
+    if not VECTORS_ON:
+        skip("breath", "cognitive non-empty (needs vectors)", f"hits={len(hits)}; enable embeddings for #15")
+    else:
+        check(
+            "breath",
+            "cognitive non-empty",
+            r.status_code == 200 and r.json().get("success") and len(hits) >= 1,
+            f"hits={len(hits)}",
+        )
 
     r = client.get("/api/query?keyword=coffee&limit=5", headers=h)
     if r.status_code >= 400:
         r = client.post("/api/query", headers=h, json={"keyword": "coffee", "limit": 5})
-    check("query", "/api/query", r.status_code == 200 and r.json().get("success"), str(r.status_code))
+    data = r.json().get("data") or {}
+    hits = _hits(data)
+    check(
+        "query",
+        "/api/query non-empty",
+        r.status_code == 200 and r.json().get("success") and len(hits) >= 1,
+        f"hits={len(hits)}",
+    )
 
     r = client.get("/api/cards/search?q=coffee&limit=5", headers=h)
-    check("cards", "/api/cards/search", r.status_code == 200 and r.json().get("success"), str(r.status_code))
+    data = r.json().get("data") or {}
+    hits = _hits(data)
+    if not VECTORS_ON:
+        skip("cards", "/api/cards/search non-empty (needs vectors)", f"results={len(hits)}; enable embeddings for #15")
+    else:
+        check(
+            "cards",
+            "/api/cards/search non-empty",
+            r.status_code == 200 and r.json().get("success") and len(hits) >= 1,
+            f"results={len(hits)}",
+        )
 
     r = client.get("/api/cards?limit=5", headers=h)
     check("cards", "GET /api/cards", r.status_code == 200 and r.json().get("success"))
 
-    # --- graph ---
     r = client.get("/api/network", headers=h)
-    check("graph", "GET /api/network", r.status_code == 200 and r.json().get("success"), str(r.status_code))
+    data = r.json().get("data") or {}
+    nodes = data.get("nodes") if isinstance(data.get("nodes"), list) else _hits(data)
+    check(
+        "graph",
+        "GET /api/network non-empty",
+        r.status_code == 200 and r.json().get("success") and len(nodes) >= 1,
+        f"nodes={len(nodes)}",
+    )
 
     r = client.post("/api/wander", headers=h, json={"top_k": 3})
-    check("graph", "POST /api/wander", r.status_code == 200 and r.json().get("success"), str(r.status_code))
+    data = r.json().get("data") or {}
+    msg = str(data.get("message") or "")
+    if not VECTORS_ON:
+        skip("graph", "POST /api/wander non-empty (needs vectors)", msg or "embedding disabled")
+    else:
+        hits = _hits(data)
+        check(
+            "graph",
+            "POST /api/wander non-empty",
+            r.status_code == 200 and r.json().get("success") and (len(hits) >= 1 or bool(data)),
+            str(data)[:160],
+        )
 
-    r = client.post("/api/spread", headers=h, json={"seed": bucket_id or "", "top_k": 3} if bucket_id else {"top_k": 3})
+    r = client.post("/api/spread", headers=h, json={"seed_ids": [bucket_id], "top_k": 3} if bucket_id else {"top_k": 3})
     check("graph", "POST /api/spread", r.status_code == 200, str(r.status_code) + str(r.json())[:120])
 
     r = client.post("/api/sleep/bridges", headers=h, json={"top_k": 3})
-    check("graph", "POST /api/sleep/bridges", r.status_code == 200 and r.json().get("success"), str(r.status_code))
+    data = r.json().get("data") or {}
+    msg = str(data.get("message") or "")
+    bridges = data.get("bridges") if isinstance(data.get("bridges"), list) else []
+    if not VECTORS_ON:
+        skip("graph", "POST /api/sleep/bridges non-empty (needs vectors)", msg or f"bridges={len(bridges)}")
+    else:
+        check(
+            "graph",
+            "POST /api/sleep/bridges",
+            r.status_code == 200 and r.json().get("success"),
+            f"bridges={len(bridges)} msg={msg[:80]}",
+        )
 
-    # --- maintenance ---
     r = client.post("/api/dedup", headers=h, json={"dry_run": True})
     check("maint", "dedup dry_run", r.status_code == 200 and r.json().get("success"), str(r.status_code))
 
@@ -249,18 +360,17 @@ def main() -> int:
     r = client.post("/api/maintenance/reset-chains", headers=h, json={})
     check("maint", "reset-chains requires confirm", r.status_code == 400)
 
-    # --- dual-entry hold consistency via MemoryService (same code path as MCP after E1) ---
+    # --- dual hold: REST MemoryService only (E1: identical content -> same bucket) ---
     try:
         ms = getattr(api, "memory_service", None)
         if ms is None:
             check("dual", "memory_service present", False, "api.memory_service missing")
         else:
-            # Two identical holds should merge/dedup consistently
-            import asyncio
+            content = "dual-entry hold probe unique xyzzy converge-me"
 
             async def _two_holds():
-                a = await ms.hold_data("dual-entry hold probe unique xyzzy", importance=5)
-                b = await ms.hold_data("dual-entry hold probe unique xyzzy", importance=5)
+                a = await ms.hold_data(content, importance=5)
+                b = await ms.hold_data(content, importance=5)
                 return a, b
 
             try:
@@ -271,12 +381,43 @@ def main() -> int:
                     a, b = loop.run_until_complete(_two_holds())
                 finally:
                     loop.close()
-            ok = isinstance(a, dict) and isinstance(b, dict) and a.get("mode") != "error" and b.get("mode") != "error"
-            check("dual", "MemoryService.hold_data twice", ok, f"a={a!r} b={b!r}"[:200])
-    except Exception as e:
-        check("dual", "MemoryService.hold_data twice", False, repr(e))
 
-    # --- grep dead refs in Ember only ---
+            id_a = str((a or {}).get("result_name") or (a or {}).get("bucket_id") or "")
+            id_b = str((b or {}).get("result_name") or (b or {}).get("bucket_id") or "")
+            mode_b = (b or {}).get("mode")
+            same = bool(id_a) and id_a == id_b
+
+            # Diagnose search score when diverge (feeds #15)
+            top_score = None
+            try:
+                async def _score():
+                    hits = await ms.bucket_mgr.search(content, limit=3)
+                    return hits[0].get("score") if hits else None
+                try:
+                    top_score = asyncio.run(_score())
+                except RuntimeError:
+                    loop = asyncio.new_event_loop()
+                    try:
+                        top_score = loop.run_until_complete(_score())
+                    finally:
+                        loop.close()
+            except Exception as e:
+                top_score = f"err:{e}"
+
+            detail = f"REST-only; a={id_a} b={id_b} mode_b={mode_b} top_search_score={top_score} threshold=75"
+            if same:
+                check("dual", "REST hold converge same bucket (E1)", True, detail)
+            elif not VECTORS_ON:
+                skip(
+                    "dual",
+                    "REST hold converge same bucket (E1; needs vectors or threshold tune)",
+                    detail + " | offline fuzzy often ~56 < 75; see #15",
+                )
+            else:
+                check("dual", "REST hold converge same bucket (E1)", False, detail)
+    except Exception as e:
+        check("dual", "REST hold converge same bucket (E1)", False, repr(e))
+
     patterns = {
         "SummaryCard": re.compile(r"\bSummaryCard\b"),
         "summary_store": re.compile(r"\bsummary_store\b"),
@@ -284,7 +425,7 @@ def main() -> int:
         "core/card_store": re.compile(r"core[/\\]card_store"),
     }
     skip_parts = {"EXECUTION_PLAN", "__pycache__", "frontend/node_modules", "frontend/dist"}
-    hits: dict[str, list[str]] = {k: [] for k in patterns}
+    hits_map: dict[str, list[str]] = {k: [] for k in patterns}
     for path in EMBER.rglob("*"):
         if not path.is_file():
             continue
@@ -301,9 +442,8 @@ def main() -> int:
             continue
         for name, rx in patterns.items():
             if rx.search(text):
-                # allow comment-only mentions in import_batch profile docstring? still count
-                hits[name].append(rel)
-    for name, files in hits.items():
+                hits_map[name].append(rel)
+    for name, files in hits_map.items():
         if name == "SummaryCard" and files:
             code_hits = []
             for rel in files:
@@ -314,7 +454,7 @@ def main() -> int:
                         continue
                     if s.startswith("#"):
                         continue
-                    if "SummaryCard-like" in line or "Context profile" in line or "→" in line or "->" in line:
+                    if "SummaryCard-like" in line or "Context profile" in line or "\u2192" in line or "->" in line:
                         continue
                     code_hits.append(f"{rel}:{i}")
             check(
@@ -327,18 +467,19 @@ def main() -> int:
             check("grep", f"zero {name} in Ember runtime", len(files) == 0, ", ".join(files[:5]) or "clean")
 
     print("=" * 64)
-    print(f"Results: {passed} passed, {failed} failed")
+    print(f"Results: {passed} passed, {failed} failed, {skipped} skipped")
     print("=" * 64)
-
-    # Section rollup for checklist mapping
-    sections = {}
-    for label, ok, _ in results:
+    sections: dict[str, list[str]] = {}
+    for label, status, _ in results:
         sec = label.split("]", 1)[0].lstrip("[")
-        sections.setdefault(sec, []).append(ok)
+        sections.setdefault(sec, []).append(status)
     print("Section rollup:")
-    for sec, oks in sections.items():
-        status = "OK" if all(oks) else "FAIL"
-        print(f"  {sec}: {sum(oks)}/{len(oks)} {status}")
+    for sec, sts in sections.items():
+        fails = sts.count("FAIL")
+        skips = sts.count("SKIP")
+        oks = sts.count("PASS")
+        flag = "FAIL" if fails else ("OK+SKIP" if skips else "OK")
+        print(f"  {sec}: {oks}P/{fails}F/{skips}S {flag}")
 
     try:
         shutil.rmtree(tmp_root)

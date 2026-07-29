@@ -78,6 +78,9 @@ embedding_cache/
 # Slice backfill run logs (regenerable)
 Ember/backfill_slices*.log
 
+# #15 embedding regression diagnosis output
+tests/merge_diagnosis_last.json
+
 # 桌面服务残留
 *.lock
 
