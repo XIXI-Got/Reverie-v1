@@ -45,7 +45,7 @@ export function NetworkPage({
     switch (type) {
       case 'dynamic':   return t('network.typeDynamic')
       case 'permanent': return t('network.typePermanent')
-      case 'feel':      return 'feel'
+      case 'feel':      return t('network.typeFeel')
       case 'chain':     return t('network.typeChain')
       case 'archived':  return t('network.typeArchived')
       default:          return type
@@ -217,11 +217,7 @@ export function NetworkPage({
       const isNeighbor = neighbors.has(n.id)
       const isHighlighted = isFocus || isNeighbor
       const nodeDim = focusId && !isHighlighted ? tuning.glowDimNode : 1
-      const fillAlpha = isFocus ? 1 : isNeighbor ? 0.92 : (n.resolved ? 0.5 : 0.8) * nodeDim
-
-      if (n.pinned) {
-        networkNodeGlow(ctx, p.x, p.y, r, color, 0.38 * nodeDim, 2.2)
-      }
+      const fillAlpha = isFocus ? 1 : isNeighbor ? 0.92 : 0.8 * nodeDim
 
       if (isFocus) {
         networkNodeGlow(ctx, p.x, p.y, r, color, tuning.glowFocusStrength, tuning.glowFocusSize)
@@ -631,8 +627,6 @@ export function NetworkPage({
             <div className="network-tooltip-meta">
               {networkTypeLabel(tooltip.node.type)}
               {t('network.weight')}{tooltip.node.score.toFixed(2)}
-              {tooltip.node.pinned ? t('network.pinned') : ''}
-              {tooltip.node.resolved ? t('network.resolved') : ''}
             </div>
           </div>
         )}

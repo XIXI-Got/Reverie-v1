@@ -966,11 +966,9 @@ export interface NetworkNode {
   name: string
   type: string
   score: number
-  pinned: boolean
-  resolved: boolean
 }
 
-export type NetworkEdgeKind = 'similarity' | 'relation' | 'both'
+export type NetworkEdgeKind = 'similarity' | 'relation' | 'both' | 'chain_next' | 'segment' | 'source_shared' | 'sequence'
 
 export interface NetworkEdge {
   source: string

@@ -301,7 +301,6 @@ class NetworkNode:
             "type": self.type,
             "category": self.category,
             "score": round(self.score, 4),
-            "hasEmbedding": self.has_embedding,
         }
 
 

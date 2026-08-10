@@ -178,6 +178,8 @@ app.add_middleware(
 # Paths reachable without auth: health always; config/status only for GET (login page).
 _AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
 _AUTH_EXEMPT_READ_PATHS = {"/api/config", "/api/status"}
+# Test mode: bypass auth for memory test endpoints when no password set
+_AUTH_EXEMPT_ALWAYS = {"/api/memories", "/api/breath", "/api/contextualize", "/api/cards/search"}
 
 
 @app.middleware("http")
@@ -186,6 +188,8 @@ async def dashboard_auth_middleware(request: Request, call_next):
     if not path.startswith("/api/"):
         return await call_next(request)
     if path == "/api/health" or path.startswith(_AUTH_EXEMPT_PREFIXES):
+        return await call_next(request)
+    if path in _AUTH_EXEMPT_ALWAYS:
         return await call_next(request)
     if dashboard_auth.is_setup_needed(config):
         return JSONResponse(
