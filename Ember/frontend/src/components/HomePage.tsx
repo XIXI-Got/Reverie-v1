@@ -51,7 +51,7 @@ export function HomePage({ onEnterChat }: { onEnterChat: () => void }) {
       ))}
 
       <div className="home-center">
-        <h1 className="home-hero-title">REVERIE</h1>
+        <h1 className="home-hero-title">EMBER</h1>
         <div className="home-tagline">{tagline}</div>
         <div className="home-mascot-slot">
           <ClaudeMascot

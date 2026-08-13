@@ -46,9 +46,11 @@ logger = logging.getLogger("ember.decay")
 # domain → λ multiplier mapping (config can override)
 _DEFAULT_DOMAIN_MULTIPLIERS: dict[str, float] = {
     "news": 3.0,
-    "技术知识": 0.4,
     "个人记忆": 1.0,
-    "观点讨论": 0.8,
+    "工作记忆": 0.8,
+    "技术记忆": 0.4,
+    "技术知识": 0.4,  # legacy
+    "观点讨论": 0.8,  # legacy
     "未分类": 1.0,
 }
 
@@ -115,6 +117,7 @@ class DecayEngine:
         # --- Background task control / 后台任务控制 ---
         self._task: asyncio.Task | None = None
         self._running = False
+        self.skip_startup = bool(decay_cfg.get("skip_startup_cycle", False))
 
     @property
     def is_running(self) -> bool:
@@ -614,23 +617,31 @@ class DecayEngine:
     async def _background_loop(self) -> None:
         """Background loop: run decay → sleep → repeat.
         后台循环体：执行衰减 → 睡眠 → 重复。"""
+        first = True
         while self._running:
-            try:
-                # Recalibrate engagement stats each cycle
-                if self.adaptive_enabled:
-                    try:
-                        await self.recalibrate_engagement()
-                    except Exception as e:
-                        logger.warning(f"Engagement recalibration failed: {e}")
-                await self.run_decay_cycle()
-                if self.dedup_engine:
-                    try:
-                        dedup_result = await self.dedup_engine.run_full_cycle()
-                        logger.info(f"Dedup after decay cycle: {dedup_result}")
-                    except Exception as e:
-                        logger.warning(f"Dedup cycle after decay failed: {e}")
-            except Exception as e:
-                logger.error(f"Decay cycle error / 衰减周期出错: {e}")
+            if first and self.skip_startup:
+                logger.info("Decay startup cycle skipped (skip_startup_cycle=true), "
+                            "next in %sh", self.check_interval)
+                first = False
+                self.skip_startup = False
+            else:
+                try:
+                    # Recalibrate engagement stats each cycle
+                    if self.adaptive_enabled:
+                        try:
+                            await self.recalibrate_engagement()
+                        except Exception as e:
+                            logger.warning(f"Engagement recalibration failed: {e}")
+                    await self.run_decay_cycle()
+                    if self.dedup_engine:
+                        try:
+                            dedup_result = await self.dedup_engine.run_full_cycle()
+                            logger.info(f"Dedup after decay cycle: {dedup_result}")
+                        except Exception as e:
+                            logger.warning(f"Dedup cycle after decay failed: {e}")
+                except Exception as e:
+                    logger.error(f"Decay cycle error / 衰减周期出错: {e}")
+                first = False
             # --- Wait for next cycle / 等待下一个周期 ---
             try:
                 await asyncio.sleep(self.check_interval * 3600)

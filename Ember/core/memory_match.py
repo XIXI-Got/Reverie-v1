@@ -205,8 +205,13 @@ def text_matches_query(
     mode: str = "fuzzy",
     *,
     extra_keywords: Iterable[str] | None = None,
+    min_keyword_ratio: float = 0.0,
 ) -> bool:
-    """Return True if query matches haystack under fuzzy or exact rules."""
+    """Return True if query matches haystack under fuzzy or exact rules.
+
+    min_keyword_ratio: if >0, requires at least this fraction of query
+    keywords to appear in haystack before returning True. Default 0.0
+    preserves the old any-keyword-match behavior."""
     text = (haystack or "").strip().lower()
     q = (query or "").strip().lower()
     if not q:
@@ -228,20 +233,30 @@ def text_matches_query(
         kws.extend([str(k).strip() for k in extra_keywords if str(k).strip()])
     if not kws:
         return q in text
+
+    if min_keyword_ratio > 0 and len(kws) >= 2:
+        matched = sum(1 for kw in kws if kw.lower() in text)
+        if matched / len(kws) < min_keyword_ratio:
+            return False
+
     return any(kw.lower() in text for kw in kws)
 
 
 def score_text_match(
     haystack: str, query: str, mode: str = "fuzzy",
     *, df: dict[str, int] | None = None,
+    proximity_bonus: float = 0.0,
+    proximity_window: int = 200,
 ) -> float:
     """Relevance score for ranking query results.
 
     When *df* (document-frequency map) is provided, uses IDF weighting
-    so that rare keywords (e.g. "城西") contribute more than common ones
-    (e.g. "搬"). Without *df* behaves identically to the old equal-weight
-    ratio (backward compatible).
-    """
+    so that rare keywords contribute more than common ones.
+    Without *df* behaves identically to the old equal-weight ratio.
+
+    proximity_bonus: if >0 and >=50% of matched keywords cluster within
+    proximity_window characters, adds this bonus to the final score.
+    This penalizes trap queries whose keywords scatter randomly."""
     text = (haystack or "").strip().lower()
     q = (query or "").strip().lower()
     if not q or not text:
@@ -254,24 +269,47 @@ def score_text_match(
     if not kws:
         return 0.0
 
+    # --- Compute keyword match positions for proximity check ---
+    matched_positions: list[int] = []
     if df:
         total_docs = max(len(df), 1)
         score_numer = 0.0
         score_denom = 0.0
         for kw in kws:
             kw_lower = kw.lower()
-            kw_df = df.get(kw, 1)           # at least 1 → max idf
-            idf = math.log((total_docs + 1) / (kw_df + 1)) + 1  # +1 smoothing
-            if kw_lower in text:
+            kw_df = df.get(kw, 1)
+            idf = math.log((total_docs + 1) / (kw_df + 1)) + 1
+            pos = text.find(kw_lower)
+            if pos >= 0:
                 score_numer += idf
+                matched_positions.append(pos)
             score_denom += idf
         ratio = score_numer / score_denom if score_denom > 0 else 0.0
     else:
-        hits = sum(1 for kw in kws if kw.lower() in text)
+        hits = 0
+        for kw in kws:
+            pos = text.find(kw.lower())
+            if pos >= 0:
+                hits += 1
+                matched_positions.append(pos)
         ratio = hits / len(kws) if kws else 0.0
 
+    # --- Keyword proximity bonus ---
+    prox = 0.0
+    if proximity_bonus > 0 and len(matched_positions) >= 2:
+        matched_positions.sort()
+        # Sliding window: find range covering >=50% of matched positions
+        half = max(1, len(matched_positions) // 2)
+        min_span = float("inf")
+        for i in range(len(matched_positions) - half + 1):
+            span = matched_positions[i + half - 1] - matched_positions[i]
+            if span < min_span:
+                min_span = span
+        if min_span <= proximity_window:
+            prox = proximity_bonus
+
     title_bonus = 0.15 if any(kw.lower() in text[:80] for kw in kws) else 0.0
-    return min(1.0, ratio * 0.85 + title_bonus)
+    return min(1.0, ratio * 0.85 + title_bonus + prox)
 
 
 # ── Content-anchor penalty (trap suppression without min_score) ─────────────────

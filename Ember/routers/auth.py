@@ -60,7 +60,7 @@ async def auth_login(request: Request, payload: dict = Body(default={})):
     ip = dashboard_auth.client_ip(request)
     if dashboard_auth.check_login_locked(ip):
         return _err("登录尝试过多，请稍后再试 / Too many attempts, try again later", 429)
-    password = str(payload.get("password", ""))
+    password = str(payload.get("password", "")).strip()
     if dashboard_auth.verify_any_password(password, config):
         dashboard_auth.clear_login_failures(ip)
         token = dashboard_auth.create_session(config)

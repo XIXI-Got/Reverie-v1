@@ -540,6 +540,12 @@ def load_config(path: str = None) -> dict:
     return config
 
 
+def derived_dir(config: dict | None = None) -> str:
+    """Path to buckets/derived (rebuildable derived artifacts)."""
+    cfg = config or load_config()
+    return os.path.join(cfg["buckets_dir"], "derived")
+
+
 def _deep_merge(base: dict, override: dict) -> dict:
     """
     Deep-merge two dicts; override values take precedence.

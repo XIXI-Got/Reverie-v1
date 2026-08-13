@@ -215,6 +215,63 @@ async def get_memory_detail(bucket_id: str):
         logger.exception("get_memory_detail failed")
         return _err(f"detail error: {e}", 500)
 
+@router.post("/api/memories/purge")
+async def purge_memories():
+    """TEST ONLY: Delete all bucket files and rebuild bucket_meta index.
+    This is the fast path for test_loop cleanup — no pagination, no per-bucket overhead.
+    Not exposed in production UI; requires explicit POST."""
+    try:
+        import os, glob
+
+        deleted = 0
+        broken = 0
+        rm_dirs = [
+            bucket_mgr.dynamic_dir,
+            bucket_mgr.knowledge_dir,
+            bucket_mgr.permanent_dir,
+            bucket_mgr.feel_dir,
+        ]
+        for d in rm_dirs:
+            if not d or not os.path.isdir(d):
+                continue
+            # Buckets are nested in subdirs (e.g. dynamic/AI/xxx.md)
+            for root, dirs, files in os.walk(d):
+                for fn in files:
+                    if fn.endswith(".md"):
+                        fp = os.path.join(root, fn)
+                        try:
+                            os.remove(fp)
+                            deleted += 1
+                        except OSError:
+                            broken += 1
+
+        # Rebuild meta index from scratch
+        if bucket_mgr.meta_index:
+            try:
+                bucket_mgr.meta_index.rebuild([])
+            except Exception as e:
+                logger.warning(f"bucket_meta rebuild after purge failed: {e}")
+        else:
+            # If no meta_index, delete the db file directly
+            db_path = os.path.join(bucket_mgr.base_dir, "bucket_meta.db")
+            for suffix in ("", "-shm", "-wal"):
+                p = db_path + suffix
+                if os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+
+        logger.info(f"Purge complete: {deleted} deleted, {broken} failed")
+        return _ok({
+            "status": "purged",
+            "deleted": deleted,
+            "broken": broken,
+        })
+    except Exception as e:
+        logger.exception("purge_memories failed")
+        return _err(f"purge error: {e}", 500)
+
 @router.delete("/api/memories/{bucket_id}")
 async def delete_memory(bucket_id: str):
     """Delete a memory bucket and its embedding (REST alias for trace delete=true)."""

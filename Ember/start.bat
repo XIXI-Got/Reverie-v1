@@ -1,66 +1,73 @@
-@echo off
+﻿@echo off
 chcp 65001 >nul
 setlocal enabledelayedexpansion
-title Ripple Memory System
+title Ember UI :1314
 
 echo.
-echo  �X�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�[
-echo  �U        Ripple Memory System v3          �U
-echo  �U        Starting up...                    �U
-echo  �^�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�T�a
+echo  ========================================
+echo   Ember daily start
+echo   UI  :1314   API :1315 (one backend)
+echo  ========================================
 echo.
 
-:: ���� Go to Ripple directory ����
 cd /d "%~dp0"
 
-:: ���� Check Python ����
 python --version >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [ERROR] Python not found. Install Python 3.12+ and try again.
+if errorlevel 1 (
+    echo [ERROR] Python not found
+    pause
+    exit /b 1
+)
+node --version >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] Node.js not found
     pause
     exit /b 1
 )
 
-:: ���� Copy .env from parent if missing ����
-if not exist ".env" (
-    if exist "..\.env" (
-        echo [INFO] Copying .env from parent project...
-        copy "..\.env" ".env" >nul
-    )
+if not exist ".env" if exist "..\.env" copy "..\.env" ".env" >nul
+
+if not exist "frontend\node_modules\" (
+    echo [INFO] Installing frontend deps...
+    pushd frontend
+    call npm install
+    popd
 )
 
-:: ���� Frontend check ����
-if not exist "frontend\dist\index.html" (
-    echo [WARN] frontend/dist not found �� building frontend...
-    cd frontend
-    if exist "package.json" (
-        call npm install --silent
-        call npm run build --silent
+:: Free ports 1314 / 1315 (dedupe PIDs)
+set "_killed= "
+for /f "tokens=5" %%a in ('netstat -ano 2^>nul ^| findstr ":1314" ^| findstr "LISTENING"') do (
+    echo !_killed! | findstr /C:" %%a " >nul
+    if errorlevel 1 (
+        echo [WARN] Free 1314, kill PID %%a
+        taskkill /PID %%a /F >nul 2>&1
+        set "_killed=!_killed!%%a "
     )
-    cd ..
-    if not exist "frontend\dist\index.html" (
-        echo [WARN] Frontend build failed �� API only mode.
-    ) else (
-        echo [ OK ] Frontend built.
-    )
-) else (
-    echo [ OK ] Frontend found.
 )
-
-:: ���� Free port 1314 if an old API process is still running ����
-for /f "tokens=5" %%a in ('netstat -ano ^| findstr ":1314.*LISTENING"') do (
-    echo [WARN] Port 1314 in use by PID %%a � stopping old process...
-    taskkill /PID %%a /F >nul 2>&1
+for /f "tokens=5" %%a in ('netstat -ano 2^>nul ^| findstr ":1315" ^| findstr "LISTENING"') do (
+    echo !_killed! | findstr /C:" %%a " >nul
+    if errorlevel 1 (
+        echo [WARN] Free 1315, kill PID %%a
+        taskkill /PID %%a /F >nul 2>&1
+        set "_killed=!_killed!%%a "
+    )
 )
 timeout /t 1 /nobreak >nul
 
-:: ���� Start API ����
-echo [INFO] Starting Ember API on http://localhost:1314 ...
-echo [INFO] Press Ctrl+C to stop.
+:: One API window (minimized). api.py adds its own sys.path.
+echo [INFO] Starting API :1315 (minimized)...
+start "Ember API :1315" /MIN /D "%~dp0" cmd /c "set API_PORT=1315&& python api.py"
+
+start "" cmd /c "timeout /t 4 /nobreak >nul && start http://localhost:1314"
+
+echo [INFO] Starting UI :1314 (this window, HMR)
+echo        Stop UI: close this window
+echo        Stop API: close taskbar "Ember API :1315" or run stop.bat
 echo.
 
-start "" http://localhost:1314
+cd /d "%~dp0frontend"
+call npm run dev
 
-python api.py
-
+echo.
+echo UI exited. Run stop.bat to clear leftover API if needed.
 pause

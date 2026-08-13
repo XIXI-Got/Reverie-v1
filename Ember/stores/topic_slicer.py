@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
 
-from card_store import CardStore, LabelIndexStore, VALID_CATEGORIES, slugify_label
+from card_store import CardStore, LabelIndexStore, VALID_CATEGORIES, clean_topic_labels, normalize_category, slugify_label
 from chain_store import ChainStore, chain_memory_group_id
 from env_config import resolve_api_key
 from utils import load_config, now_iso, MemoryImmutableError
@@ -100,7 +100,7 @@ def _mechanical_cards(
             "title": title_base if part_i == 0 else f"{title_base} ·{part_i + 1}",
             "summary": f"节点 {chunk[0]}–{chunk[-1]}（机械切片）",
             "category": "未分类",
-            "topic_labels": ["未分类"],
+            "topic_labels": [],
             "node_start": chunk[0],
             "node_end": chunk[-1],
             "node_order": chunk,
@@ -143,7 +143,7 @@ def _normalize_llm_cards(
                     "title": title_base if part_i == 0 else f"{title_base} ·{part_i + 1}",
                     "summary": chunk[0][1] or f"节点 {ids[0]}–{ids[-1]}",
                     "category": "未分类",
-                    "topic_labels": ["未分类"],
+                    "topic_labels": [],
                     "node_start": ids[0],
                     "node_end": ids[-1],
                     "node_order": ids,
@@ -180,7 +180,7 @@ def _normalize_llm_cards(
             "title": c.get("title") or str(chain.get("title") or "未分类"),
             "summary": c.get("summary") or c.get("text") or c.get("content") or "",
             "category": c.get("category") or "未分类",
-            "topic_labels": c.get("topic_labels") or ["未分类"],
+            "topic_labels": clean_topic_labels(c.get("topic_labels") or []),
             "node_start": start,
             "node_end": end,
             "node_order": order,
@@ -347,8 +347,7 @@ def _build_card_records(
         node_end = int(raw.get("node_end"))
         node_order = [int(x) for x in (raw.get("node_order") or list(range(node_start, node_end + 1)))]
         cat = str(raw.get("category") or "未分类").strip()
-        if cat not in VALID_CATEGORIES:
-            cat = "未分类"
+        cat = normalize_category(cat)
         gk = title_to_group.get(title) or f"seg-{node_start}-{node_end}"
         rec = {
             "chain_id": chain_id,
@@ -360,7 +359,7 @@ def _build_card_records(
             "title": title,
             "summary": str(raw.get("summary") or "").strip(),
             "excerpt": card_store.build_excerpt(chain_id, node_order),
-            "topic_labels": list(dict.fromkeys(str(x).strip() for x in (raw.get("topic_labels") or []) if str(x).strip())),
+            "topic_labels": clean_topic_labels(raw.get("topic_labels") or []),
             "category": cat,
             "aliases": list(dict.fromkeys(str(x).strip() for x in (raw.get("aliases") or []) if str(x).strip())),
             "ref": raw.get("ref"),
@@ -690,7 +689,7 @@ class TopicSlicer:
                     "title": "未分类",
                     "summary": "切片失败，待人工检查",
                     "category": "未分类",
-                    "topic_labels": ["未分类"],
+                    "topic_labels": [],
                     "node_start": min(node_indices),
                     "node_end": max(node_indices),
                     "node_order": sorted(node_indices),

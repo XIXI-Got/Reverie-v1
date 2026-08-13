@@ -118,13 +118,18 @@ async def patch_conversation(conversation_id: str, payload: dict = Body(...)):
             settings["depth"] = payload["depth"]
         if "auto_surface" in payload:
             settings["auto_surface"] = bool(payload["auto_surface"])
+        if "max_output_tokens" in payload:
+            try:
+                settings["max_output_tokens"] = max(0, min(32768, int(payload["max_output_tokens"])))
+            except (TypeError, ValueError):
+                pass
         if settings:
             conv = await conversation_store.update_settings(conversation_id, settings)
             if not conv:
                 return _err("conversation not found", 404)
             return _ok(conv)
         return _err(
-            "no supported fields in payload (title, show_thinking, depth, auto_surface)",
+            "no supported fields in payload (title, show_thinking, depth, auto_surface, max_output_tokens)",
             422,
         )
     except Exception as e:
@@ -145,7 +150,7 @@ async def clear_conversation(conversation_id: str):
 
 @router.post("/api/conversations/{conversation_id}/attachments")
 async def upload_chat_attachment(conversation_id: str, file: UploadFile = File(...)):
-    """Upload a file attachment for the conversation (max 10MB)."""
+    """Upload a file attachment for the conversation (max 50MB)."""
     try:
         conv = await conversation_store.get(conversation_id)
         if not conv:
@@ -186,6 +191,10 @@ async def send_message(conversation_id: str, payload: dict = Body(...)):
     content = (payload.get("content") or "").strip()
     show_thinking = bool(payload.get("show_thinking", False))
     depth = str(payload.get("depth") or "standard")
+    try:
+        max_output_tokens = int(payload.get("max_output_tokens") or 0)
+    except (TypeError, ValueError):
+        max_output_tokens = 0
     auto_surface = payload.get("auto_surface")
     attachment_ids = payload.get("attachment_ids") or []
     if not isinstance(attachment_ids, list):
@@ -233,6 +242,7 @@ async def send_message(conversation_id: str, payload: dict = Body(...)):
             depth=depth,
             attachments=attachments or None,
             client_message_id=client_message_id,
+            max_output_tokens=max_output_tokens,
         ):
             yield line
 

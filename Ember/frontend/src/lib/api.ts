@@ -488,6 +488,35 @@ export interface ConfigUpdateResponse {
   error?: string
 }
 
+export interface ContextBudgetSettings {
+  memory_share: number
+  surface_tier: number
+  surface_max_items: number
+  compress_strength: number
+  per_item_max_tokens: number
+  total_budget: number
+  total_budget_resolved: number
+  memory_budget_resolved: number
+  min_retrieval_score: number
+  max_per_message: number
+  presets: string[]
+  last_applied_preset?: string | null
+}
+
+export interface ConflictReportEntry {
+  type?: string
+  entity_key?: string
+  score?: number
+  status?: string
+  reason?: string
+  refs?: Array<{ card_id?: string; span?: string }>
+}
+
+export interface ConflictReport {
+  entries?: ConflictReportEntry[]
+  generated_at?: string
+}
+
 // Map api.py /api/memories item → shape the current UI expects (BucketMeta-like)
 export function mapMemoryToBucketMeta(m: RawMemoryItem | null | undefined): BucketMeta {
   if (!m || typeof m !== 'object') {
@@ -598,6 +627,44 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  getContextBudgetSettings: () =>
+    apiFetch<ContextBudgetSettings>('/api/context/budget/settings'),
+  patchContextBudgetSettings: (payload: Partial<ContextBudgetSettings>) =>
+    apiFetch<ContextBudgetSettings>('/api/context/budget/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  applyContextPreset: (presetName: string) =>
+    apiFetch<{ preset: string; applied_keys: string[] }>(`/api/context/preset/${encodeURIComponent(presetName)}`, {
+      method: 'POST',
+    }),
+
+  getConflictReport: () => apiFetch<ConflictReport>('/api/conflicts/report'),
+
+  confirmFact: (payload: {
+    session_id: string
+    refs: Array<{ card_id?: string }>
+    conclusion: string
+    preferred_ref?: { card_id?: string }
+  }) =>
+    apiFetch<{ status: string }>('/api/facts/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  previewContextPreset: (presetName: string) =>
+    apiFetch<{ preset: string; changes: Array<{ key: string; from: unknown; to: unknown }> }>(
+      `/api/context/preset/${encodeURIComponent(presetName)}/preview`,
+    ),
+
+  getContextBudgetUsage: () =>
+    apiFetch<{
+      recent: Array<Record<string, unknown>>
+      count: number
+      avg_final_tokens: number
+      avg_share_pct: number
+    }>('/api/context/budget/usage'),
+
   memoryMatchSettings: () => apiFetch<MemoryMatchSettings>('/api/memory-match/settings'),
   updateMemoryMatchSettings: (payload: Partial<MemoryMatchSettings>) =>
     apiFetch<MemoryMatchSettings>('/api/memory-match/settings', {
@@ -605,11 +672,24 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  queryMemories: (keyword: string, opts?: { limit?: number; match_mode?: 'fuzzy' | 'exact' }) => {
+  queryMemories: (keyword: string, opts?: {
+    limit?: number
+    match_mode?: 'fuzzy' | 'exact'
+    semantic?: boolean
+    timeoutMs?: number
+  }) => {
     const params = new URLSearchParams({ keyword })
     if (opts?.limit) params.set('limit', String(opts.limit))
     if (opts?.match_mode) params.set('match_mode', opts.match_mode)
-    return apiFetch<MemoryQueryResponse>(`/api/query?${params.toString()}`)
+    if (opts?.semantic === false) params.set('semantic', 'false')
+    const req = apiFetch<MemoryQueryResponse>(`/api/query?${params.toString()}`)
+    const timeoutMs = opts?.timeoutMs ?? 90000
+    return Promise.race([
+      req,
+      new Promise<MemoryQueryResponse>((_, reject) => {
+        setTimeout(() => reject(new Error('search timeout')), timeoutMs)
+      }),
+    ])
   },
 
   network: () => apiFetch<NetworkGraphResponse>('/api/network'),
@@ -814,6 +894,84 @@ export const api = {
       },
     ),
 
+  createMemoryGroup: (payload: {
+    label?: string
+    source_kind?: string
+    source_ref?: string
+    collection?: string
+  }) =>
+    apiFetch<{ memory_group: MemoryGroupSummary }>('/api/memory-groups', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  calibrateGroupStyle: (
+    groupId: string,
+    text?: string,
+    opts?: {
+      mode?: 'auto' | 'dialogue' | 'corpus'
+      personaSpeaker?: string
+      strategy?: 'fresh' | 'continue'
+    },
+  ) =>
+    apiFetch<{
+      memory_group?: MemoryGroupSummary
+      style_profile?: StyleProfile | null
+  calibration?: StyleCalibration | null
+  exemplars?: string[]
+  calibration_history?: CalibrationHistoryEntry[]
+}>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}/style-profile/calibrate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(text?.trim() ? { text } : {}),
+          ...(opts?.mode && opts.mode !== 'auto' ? { mode: opts.mode } : {}),
+          ...(opts?.personaSpeaker ? { persona_speaker: opts.personaSpeaker } : {}),
+          ...(opts?.strategy ? { strategy: opts.strategy } : {}),
+        }),
+      },
+    ),
+
+  previewPersonaSample: (
+    text: string,
+    opts?: { mode?: 'auto' | 'dialogue' | 'corpus'; personaSpeaker?: string },
+  ) =>
+    apiFetch<PersonaSamplePreview>(
+      '/api/persona/sample-preview',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          text,
+          ...(opts?.mode ? { mode: opts.mode } : {}),
+          ...(opts?.personaSpeaker ? { persona_speaker: opts.personaSpeaker } : {}),
+        }),
+      },
+    ),
+
+  applyGroupStyle: (groupId: string, action: 'apply' | 'reject' = 'apply') =>
+    apiFetch<{
+      memory_group?: MemoryGroupSummary
+      style_profile?: StyleProfile | null
+      action?: string
+    }>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}/style-profile/apply`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ action }),
+      },
+    ),
+
+  getMemoryGroupPersona: (groupId: string) =>
+    apiFetch<{ persona: PersonaAnchorInfo; group_id: string }>(
+      `/api/memory-groups/${encodeURIComponent(groupId)}/persona`,
+    ),
+
+  getConversationPersona: (conversationId: string) =>
+    apiFetch<{ persona: PersonaAnchorInfo; conversation_id: string }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/persona`,
+    ),
+
   clearGroupImportedChain: (groupId: string) =>
     apiFetch<{
       memory_group_id: string
@@ -940,22 +1098,37 @@ export const api = {
 
     const decoder = new TextDecoder()
     let buffer = ''
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const parts = buffer.split('\n\n')
-      buffer = parts.pop() || ''
+
+    const dispatchBufferedEvents = (forceFlush = false) => {
+      let pending = buffer
+      if (forceFlush && pending.trim()) {
+        pending += '\n\n'
+      }
+      const parts = pending.split('\n\n')
+      buffer = forceFlush ? '' : (parts.pop() || '')
       for (const part of parts) {
         for (const line of part.split('\n')) {
           if (line.startsWith('data: ')) {
             try {
-              onEvent(JSON.parse(line.slice(6)) as ChatStreamEvent)
+              onEvent(JSON.parse(line.slice(6).trim()) as ChatStreamEvent)
             } catch {
               /* ignore malformed chunk */
             }
           }
         }
+      }
+    }
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (value) {
+        buffer += decoder.decode(value, { stream: true })
+        dispatchBufferedEvents()
+      }
+      if (done) {
+        buffer += decoder.decode()
+        dispatchBufferedEvents(true)
+        break
       }
     }
   },
@@ -965,10 +1138,21 @@ export interface NetworkNode {
   id: string
   name: string
   type: string
+  category?: string
   score: number
+  pinned?: boolean
+  resolved?: boolean
+  has_embedding?: boolean
 }
 
-export type NetworkEdgeKind = 'similarity' | 'relation' | 'both' | 'chain_next' | 'segment' | 'source_shared' | 'sequence'
+export type NetworkEdgeKind =
+  | 'similarity'
+  | 'relation'
+  | 'both'
+  | 'chain_next'
+  | 'segment'
+  | 'source_shared'
+  | 'sequence'
 
 export interface NetworkEdge {
   source: string
@@ -1089,6 +1273,8 @@ export interface HostVaultInfo {
 
 export interface DemoStatus {
   present: boolean
+  /** False when demo_mode / EMBER_DEMO gate is off */
+  enabled?: boolean
   seeded_at?: string
   bucket_count?: number
   pending_count?: number
@@ -1122,9 +1308,33 @@ export interface PendingIngestItem {
 
 export interface ChatSettings {
   show_thinking: boolean
+  /** @deprecated Prefer max_output_tokens; kept for older conversations */
   depth: 'fast' | 'standard' | 'deep'
+  /** Max assistant output tokens for this conversation */
+  max_output_tokens: number
   /** Per-conversation auto memory surfacing; falls back to global when unset */
   auto_surface: boolean
+}
+
+export const CHAT_MAX_OUTPUT_TOKENS_MIN = 0
+export const CHAT_MAX_OUTPUT_TOKENS_MAX = 32768
+/** 0 = unlimited (backend omits max_tokens) */
+export const CHAT_MAX_OUTPUT_TOKENS_DEFAULT = 0
+
+export function resolveMaxOutputTokens(settings?: Partial<ChatSettings> | null): number {
+  const raw = settings?.max_output_tokens
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(
+      CHAT_MAX_OUTPUT_TOKENS_MIN,
+      Math.min(CHAT_MAX_OUTPUT_TOKENS_MAX, Math.round(raw)),
+    )
+  }
+  switch (settings?.depth) {
+    case 'fast': return 768
+    case 'deep': return 4096
+    case 'standard': return 2048
+    default: return CHAT_MAX_OUTPUT_TOKENS_DEFAULT
+  }
 }
 
 export interface ConversationSummary {
@@ -1152,6 +1362,17 @@ export interface ChatAttachment {
 export interface ChatToolAction {
   name: string
   result: string
+  status?: 'running' | 'done'
+}
+
+export interface ChatTurnTiming {
+  memory_ms?: number
+  tools_ms?: number
+  llm_first_token_ms?: number
+  llm_ms?: number
+  live_ms?: number
+  persist_ms?: number
+  total_ms?: number
 }
 
 export interface SurfacedTimelineNode {
@@ -1186,6 +1407,9 @@ export interface ChatMessage {
   tool_actions?: ChatToolAction[]
   attachments?: ChatAttachment[]
   created_at?: string
+  conflict_hint?: boolean
+  conflicts?: ConflictReportEntry[]
+  timing?: ChatTurnTiming
 }
 
 export interface ConversationDetail {
@@ -1202,12 +1426,140 @@ export interface ConversationDetail {
   memory_group_ids?: string[]
 }
 
+export interface StyleCalibrationSample {
+  user?: string
+  probe?: string
+  reference?: string
+  reference_excerpt?: string
+  trial?: string
+  objective?: number
+}
+
+export interface PersonaSamplePreview {
+  mode?: 'dialogue' | 'corpus'
+  dialect?: 'bracket' | 'colon' | null
+  speakers?: Array<{ name: string; turns: number; chars: number }>
+  rounds_estimate?: number
+  segments_estimate?: number
+  round_count?: number
+  segment_count?: number
+  corpus_chars?: number
+  corpus_sufficient?: boolean
+  warnings?: string[]
+}
+
+export interface PersonaBlocks {
+  identity?: string
+  voice?: string
+  rhythm?: string
+  surface?: string
+  catchphrase?: string[]
+}
+
+export interface PersonaCatchphraseModule {
+  trigger?: string
+  response_pattern?: string
+}
+
+export interface PersonaModules {
+  core?: string
+  voice?: string
+  posture?: string
+  boundary?: string
+  surface?: string
+  catchphrase?: Array<string | PersonaCatchphraseModule>
+}
+
+export interface CalibrationDiagnostic {
+  scores?: Record<string, number>
+  surface_obj?: number
+  weak_modules?: string[]
+  suggestions?: Record<string, string>
+}
+
+export interface StyleCalibrationCandidate {
+  label?: string
+  anchor_preview?: string
+  score?: number
+  dimensions?: Record<string, number>
+}
+
+export interface CalibrationHistoryEntry {
+  ts?: string
+  score?: number
+  dimensions?: Record<string, number>
+  tone_anchor?: string
+  sample_mode?: string
+  sample_hash?: string
+  strategy?: string
+}
+
+export interface StyleCalibration {
+  score?: number
+  dimensions?: Record<string, number>
+  rounds_used?: number
+  holdout_size?: number
+  samples?: StyleCalibrationSample[]
+  calibrated_at?: string
+  status?: 'pending_confirm' | 'applied' | 'rejected' | string
+  pending_tone_anchor?: string
+  pending_blocks?: PersonaBlocks
+  pending_modules?: PersonaModules
+  pending_constraints?: Record<string, unknown>
+  pending_traits?: Record<string, string | string[]>
+  block_suggestions?: Record<string, string>
+  module_suggestions?: Record<string, string>
+  weak_modules?: string[]
+  surface_obj?: number
+  diagnostic?: CalibrationDiagnostic
+  below_min_score?: boolean
+  min_score_to_apply?: number
+  skipped_holdout?: number
+  sample_mode?: 'dialogue' | 'corpus'
+  segments_used?: number
+  speakers?: Array<{ name: string; turns?: number; chars?: number }>
+  exemplars?: string[]
+  candidates?: StyleCalibrationCandidate[]
+  sample_hash?: string
+  strategy?: 'fresh' | 'continue' | string
+  converged?: boolean
+  convergence_hint?: string
+  history?: CalibrationHistoryEntry[]
+}
+
 export interface StyleProfile {
   tone_anchor: string
   traits?: Record<string, string | string[]>
+  constraints?: Record<string, unknown>
+  persona_blocks?: PersonaBlocks
+  persona_modules?: PersonaModules
+  calibration?: StyleCalibration | null
+  exemplars?: string[]
+  calibration_history?: CalibrationHistoryEntry[]
   analyzed_at?: string
   sample_size?: number
   manual?: boolean
+}
+
+export type PersonaAnchorSource = 'default' | 'group' | 'calibration'
+
+export interface PersonaAnchorInfo {
+  anchor: string
+  source: PersonaAnchorSource
+  group_id?: string | null
+  constraints?: Record<string, unknown> | null
+  constraints_text?: string
+  adopted_at?: string | null
+  calibration_score?: number | null
+}
+
+export interface PersonaInjectionDebug extends PersonaAnchorInfo {
+  injected?: boolean
+  injection_kind?: string
+  wrap?: string
+  injection_position?: string
+  gap_turns?: number
+  injection_text?: string
 }
 
 export interface MemoryGroupSummary {
@@ -1239,6 +1591,7 @@ export interface MemoryVaultTurn {
 export interface MemoryVaultCard {
   id: string
   title: string
+  chain_title?: string
   summary?: string
   category?: string
   topic_labels?: string[]
@@ -1246,6 +1599,12 @@ export interface MemoryVaultCard {
   node_start?: number | null
   node_end?: number | null
   chain_id?: string
+  /** 0–1 importance */
+  importance?: number
+  score?: number | null
+  source_at?: string | null
+  created?: string | null
+  updated?: string | null
 }
 
 export interface MemoryVaultChain {
@@ -1350,6 +1709,10 @@ export interface ImportConversationPayload {
   source_ref?: string
   apply_slice?: boolean
   collection?: string
+  /** Single day when export has no timestamps (#27) */
+  conversation_date?: string
+  /** Approximate span when export has no timestamps (#27) */
+  date_range?: { start?: string; end?: string }
 }
 
 export interface SliceBackfillResult {
@@ -1381,6 +1744,12 @@ export interface MemoryCardSummary {
   category?: string
   timeline_order?: number | null
   topic_labels?: string[]
+  /** 0–1 importance */
+  importance?: number
+  score?: number | null
+  source_at?: string | null
+  created?: string | null
+  updated?: string | null
 }
 
 export interface MemoryCardBeat {
@@ -1417,17 +1786,30 @@ export function isSeedPhaseActive(
   return (conv!.seed_injected_index ?? 0) < ids.length
 }
 
+export type ChatTokenUsage = {
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
+}
+
 export type ChatStreamEvent = {
-  type: 'token' | 'reasoning' | 'memory' | 'tool' | 'done' | 'error' | 'warn'
+  type: 'token' | 'reasoning' | 'memory' | 'persona' | 'tool' | 'conflict' | 'done' | 'error' | 'warn' | 'status'
   message?: string
   content?: string
   items?: MemoryRef[]
+  injection?: PersonaInjectionDebug
+  conflicts?: ConflictReportEntry[]
   name?: string
   result?: string
+  status?: 'running' | 'done'
+  phase?: string
   message_id?: string
   thinking?: string | null
   tool_actions?: ChatToolAction[]
   error?: string
+  model?: string
+  usage?: ChatTokenUsage | null
+  timing?: ChatTurnTiming
 }
 
 export interface BreathHit {

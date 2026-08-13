@@ -178,6 +178,153 @@ async def update_memory_group_style_profile(group_id: str, payload: dict = Body(
         logger.exception("update_memory_group_style_profile failed")
         return _err(f"update style profile error: {e}", 500)
 
+
+@router.post("/api/memory-groups")
+async def create_memory_group(payload: dict = Body(default={})):
+    """Create an empty memory group (e.g. persona-reference-only, no cards)."""
+    try:
+        from memory_group_store import MemoryGroupStore
+
+        body = payload or {}
+        label = str(body.get("label") or "").strip()
+        source_kind = str(body.get("source_kind") or "persona_ref").strip() or "persona_ref"
+        source_ref = str(body.get("source_ref") or "").strip() or None
+        collection = str(body.get("collection") or "").strip() or None
+        store = MemoryGroupStore(config)
+        group = store.create(
+            label or "persona",
+            source_kind=source_kind,
+            source_ref=source_ref,
+            collection=collection,
+        )
+        return _ok({"memory_group": group})
+    except Exception as e:
+        logger.exception("create_memory_group failed")
+        return _err(f"create memory group error: {e}", 500)
+
+
+@router.post("/api/memory-groups/{group_id}/style-profile/calibrate")
+async def calibrate_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
+    """Run style calibration loop; writes pending report only (does not apply tone_anchor)."""
+    try:
+        from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
+        from persona_calibration import run_calibration
+
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return _err("memory group id required", 422)
+        if is_default_live_group(gid):
+            return _err("本地对话组不支持风格校准", 422)
+
+        text = str((payload or {}).get("text") or "").strip()
+        mode = str((payload or {}).get("mode") or "auto").strip() or "auto"
+        persona_speaker = str((payload or {}).get("persona_speaker") or "").strip() or None
+        strategy = str((payload or {}).get("strategy") or "").strip() or None
+        result = await run_calibration(
+            config,
+            gid,
+            text=text,
+            mode=mode,
+            persona_speaker=persona_speaker,
+            strategy=strategy,
+            group_store=MemoryGroupStore(config),
+        )
+        if not result.get("ok"):
+            return _err(result.get("skip_reason") or "calibration failed", int(result.get("status_code") or 422))
+        updated = MemoryGroupStore(config).get(gid)
+        return _ok({
+            "memory_group": updated,
+            "style_profile": result.get("style_profile"),
+            "calibration": result.get("calibration"),
+        })
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
+    except Exception as e:
+        logger.exception("calibrate_memory_group_style_profile failed")
+        return _err(f"calibrate style profile error: {e}", 500)
+
+
+@router.post("/api/persona/sample-preview")
+async def preview_persona_sample(payload: dict = Body(default={})):
+    """Local-only preview of pasted calibration sample format (#32)."""
+    try:
+        from persona_sample_parser import detect_sample_format, parse_sample
+
+        body = payload or {}
+        text = str(body.get("text") or "")
+        mode = str(body.get("mode") or "auto").strip() or "auto"
+        ps = str(body.get("persona_speaker") or "").strip() or None
+        detected = detect_sample_format(text)
+        parsed = parse_sample(text, persona_speaker=ps, mode=mode)
+        rounds = parsed.get("rounds") or []
+        segments = parsed.get("segments") or []
+        return _ok({
+            **detected,
+            "warnings": list(dict.fromkeys((detected.get("warnings") or []) + (parsed.get("warnings") or []))),
+            "round_count": len(rounds),
+            "segment_count": len(segments),
+            "corpus_chars": parsed.get("corpus_chars") or detected.get("corpus_chars") or 0,
+            "corpus_sufficient": bool(segments) or bool(detected.get("corpus_sufficient")),
+        })
+    except Exception as e:
+        logger.exception("preview_persona_sample failed")
+        return _err(f"preview persona sample error: {e}", 500)
+
+
+@router.post("/api/memory-groups/{group_id}/style-profile/apply")
+async def apply_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
+    """Apply or reject a pending calibration report."""
+    try:
+        from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
+        from persona_calibration import apply_pending_calibration
+
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return _err("memory group id required", 422)
+        if is_default_live_group(gid):
+            return _err("本地对话组不支持风格校准", 422)
+
+        action = str((payload or {}).get("action") or "apply").strip().lower()
+        result = apply_pending_calibration(
+            config,
+            gid,
+            action=action,
+            group_store=MemoryGroupStore(config),
+        )
+        if not result.get("ok"):
+            return _err(result.get("skip_reason") or "apply failed", int(result.get("status_code") or 422))
+        updated = MemoryGroupStore(config).get(gid)
+        return _ok({
+            "memory_group": updated,
+            "style_profile": result.get("style_profile"),
+            "action": action,
+        })
+    except MemoryImmutableError as e:
+        return _err(str(e), 403)
+    except Exception as e:
+        logger.exception("apply_memory_group_style_profile failed")
+        return _err(f"apply style profile error: {e}", 500)
+
+@router.get("/api/memory-groups/{group_id}/persona")
+async def get_memory_group_persona(group_id: str):
+    """Effective persona anchor for a memory group (#28c)."""
+    try:
+        from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
+        from topic_mode import resolve_persona_anchor_info
+
+        gid = normalize_group_id(group_id)
+        if not gid:
+            return _err("invalid group id", 422)
+        if not is_default_live_group(gid):
+            group = MemoryGroupStore(config).get(gid)
+            if not group:
+                return _err("memory group not found", 404)
+        info = resolve_persona_anchor_info(config, gid)
+        return _ok({"persona": info, "group_id": gid})
+    except Exception as e:
+        logger.exception("get_memory_group_persona failed")
+        return _err(f"get memory group persona error: {e}", 500)
+
 @router.get("/api/memory-groups/default-live")
 async def get_default_live_memory_group():
     """Ensure and return the shared group for in-app chat without explicit import."""
@@ -499,6 +646,7 @@ async def get_card(card_id: str):
     """Single v3 memory card for detail panel / surfacing ref drill-down."""
     try:
         from card_store import CardStore
+        from memory_vault_helpers import _card_importance
 
         cid = str(card_id or "").strip()
         if not cid or cid.startswith("_"):
@@ -520,6 +668,11 @@ async def get_card(card_id: str):
                 "chain_id": card.get("chain_id"),
                 "node_start": card.get("node_start"),
                 "node_end": card.get("node_end"),
+                "importance": _card_importance(card),
+                "score": card.get("score"),
+                "source_at": card.get("source_at") or None,
+                "created": card.get("created") or None,
+                "updated": card.get("updated") or None,
                 "beats": [
                     {"node_index": b.get("node_index"), "note": b.get("note") or ""}
                     for b in beats[:12]

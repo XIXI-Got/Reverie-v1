@@ -138,6 +138,10 @@ async def active_memory_query(
                 hits = sa_merge(hits, activation_map, config, score_field="score")
             except Exception as e:
                 logger.warning(f"Spreading activation failed (fallback to score-sort): {e}")
+        # Min score gate for vector-only path too
+        ms = float(mm.get("min_score", 0.0))
+        if ms > 0:
+            hits = [h for h in hits if float(h.get("score", 0)) >= ms]
         return hits[:limit]
 
     hits: list[dict] = []
@@ -153,9 +157,8 @@ async def active_memory_query(
                 title = node.get("legacy_name") or f"节点{node.get('index', '?')}"
                 body = node.get("content") or ""
                 searchable = f"{title}\n{body}"
-                if not text_matches_query(searchable, kw, mode, extra_keywords=kws):
+                if not text_matches_query(searchable, kw, mode, extra_keywords=kws, min_keyword_ratio=min_kw_ratio):
                     continue
-                bid = str(node.get("legacy_bucket_id") or f"chain:{cid}:{node.get('index')}")
                 if bid in seen_ids:
                     continue
                 seen_ids.add(bid)
@@ -192,9 +195,15 @@ async def active_memory_query(
     anchor_penalty = float(mm.get("content_anchor_penalty", 0.15))
     anchor_enabled = bool(mm.get("content_anchor_enabled", True))
 
+    # ── New scoring knobs (Phase: precision tuning) ──
+    min_kw_ratio = float(mm.get("min_keyword_ratio", 0.0))
+    prox_bonus = float(mm.get("proximity_bonus", 0.0))
+    prox_window = int(mm.get("proximity_window", 200))
+
     # Phase 3: score chain nodes WITH df
     for cc in chain_candidates:
-        sc = score_text_match(cc["searchable"], kw, mode, df=bigram_df)
+        sc = score_text_match(cc["searchable"], kw, mode, df=bigram_df,
+                              proximity_bonus=prox_bonus, proximity_window=prox_window)
         hits.append({
             "id": cc["bid"],
             "title": cc["title"],
@@ -221,10 +230,11 @@ async def active_memory_query(
         searchable = f"{title}\n{body}"
         if embed_text:
             searchable += f"\n{embed_text}"
-        if not text_matches_query(searchable, kw, mode, extra_keywords=kws):
+        if not text_matches_query(searchable, kw, mode, extra_keywords=kws, min_keyword_ratio=min_kw_ratio):
             continue
         seen_ids.add(bid)
-        sc = score_text_match(searchable, kw, mode, df=bigram_df)
+        sc = score_text_match(searchable, kw, mode, df=bigram_df,
+                              proximity_bonus=prox_bonus, proximity_window=prox_window)
         hits.append({
             "id": bid,
             "title": title,
@@ -289,6 +299,17 @@ async def active_memory_query(
             hits = sa_merge(hits, activation_map, config, score_field="score")
         except Exception as e:
             logger.warning(f"Spreading activation failed (fallback to score-sort): {e}")
+
+    # ── Min score gate: drop low-confidence noise ──
+    min_score_val = float(mm.get("min_score", 0.0))
+    if min_score_val > 0:
+        filtered = [h for h in hits if float(h.get("score", 0)) >= min_score_val]
+        if len(filtered) < len(hits):
+            logger.debug(
+                "min_score=%.2f filtered %d->%d hits for query %r",
+                min_score_val, len(hits), len(filtered), kw[:60],
+            )
+        hits = filtered
 
     return hits[:limit]
 

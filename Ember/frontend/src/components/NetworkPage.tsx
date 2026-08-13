@@ -1,26 +1,28 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { api, type BucketMeta, type NetworkNode, type NetworkEdge } from '../lib/api'
 import {
-  NODE_COLORS,
-  NETWORK_MIN_SPEED,
+  NETWORK_NODE_LEGEND,
+  NETWORK_EDGE_LEGEND,
   NETWORK_TUNING_DEFAULTS,
   getNetworkNodeColor,
+  networkNodeVisualKey,
   hexToRgba,
   networkCanvasPoint,
+  networkApplyClusterOffsets,
   networkCollectDragNeighbors,
   networkComputeInitialLayout,
-  networkDrawPos,
   networkEdgeKey,
   networkEdgeWeight,
   networkEnsureVel,
+  networkFilterEdges,
   networkGetFocusSets,
-  networkHasMotion,
   networkHitTest,
   networkLayoutTuning,
   networkNodeGlow,
   networkNodeRadius,
   networkPinchDistance,
   networkPinchMidpoint,
+  networkRelaxOverlaps,
   networkScreenToWorld,
   networkStepPhysics,
   readCssVar,
@@ -33,19 +35,30 @@ import { useIsMobile } from '../lib/useIsMobile'
 
 export function NetworkPage({
   onSelect,
-  buckets,
 }: {
   onSelect: (item: Partial<BucketMeta> & { id: string }) => void
-  buckets: BucketMeta[]
 }) {
   const { t } = useT()
   const isMobile = useIsMobile()
 
   function networkTypeLabel(type: string): string {
     switch (type) {
+      case '个人记忆':
+      case 'personal':
+        return t('memories.categoryPersonal')
+      case '工作记忆':
+      case '观点讨论':
+        return t('memories.categoryWork')
+      case '技术记忆':
+      case '技术知识':
+        return t('memories.categoryTech')
+      case '未分类':
+        return t('memories.uncategorized')
+      case 'card':
+        return t('network.typeCard')
       case 'dynamic':   return t('network.typeDynamic')
       case 'permanent': return t('network.typePermanent')
-      case 'feel':      return t('network.typeFeel')
+      case 'feel':      return 'feel'
       case 'chain':     return t('network.typeChain')
       case 'archived':  return t('network.typeArchived')
       default:          return type
@@ -95,6 +108,7 @@ export function NetworkPage({
   const seedRef = useRef<{ nodes: NetworkNode[]; edges: NetworkEdge[]; layout: Record<string, { x: number; y: number }> } | null>(null)
   const tuningRef = useRef<NetworkTuning>(NETWORK_TUNING_DEFAULTS)
   const [loading, setLoading] = useState(true)
+  const [nodeCount, setNodeCount] = useState(0)
   const [error,   setError]   = useState('')
   const [tooltip, setTooltip] = useState<{
     node: NetworkNode
@@ -105,9 +119,11 @@ export function NetworkPage({
   const settleLayout = useCallback((nodes: NetworkNode[], edges: NetworkEdge[], positions: Record<string, { x: number; y: number }>, tuning: NetworkTuning) => {
     const emptyDrag = new Set<string>()
     const v0: Record<string, NetworkVel> = {}
-    for (let iter = 0; iter < 80; iter++) {
+    networkApplyClusterOffsets(nodes, positions)
+    for (let iter = 0; iter < 400; iter++) {
       networkStepPhysics({ nodes, edges, positions }, v0, 0.022, emptyDrag, tuning)
     }
+    networkRelaxOverlaps(nodes, positions, 88, 120)
   }, [])
 
   const syncCanvas = useCallback((canvas: HTMLCanvasElement) => {
@@ -128,7 +144,7 @@ export function NetworkPage({
     return { ctx: ctxRef.current, W, H }
   }, [])
 
-  const draw = useCallback((now = performance.now()) => {
+  const draw = useCallback(() => {
     const canvas = canvasRef.current
     const data = dataRef.current
     if (!canvas || !data) return
@@ -142,7 +158,6 @@ export function NetworkPage({
     const hoveredId = hoveredIdRef.current
     const focusId = hoveredId ?? selectedIdRef.current
     const { neighbors, linkedEdges } = networkGetFocusSets(focusId, edges)
-    const tSec = (now - animStartRef.current) / 1000
     const view = viewRef.current
     const edgeRgb = readCssVar('--network-edge-rgb', '138, 93, 30')
     const relationRgb = readCssVar('--network-edge-relation-rgb', '45, 120, 165')
@@ -161,10 +176,10 @@ export function NetworkPage({
       const sim = networkEdgeWeight(e)
       const kind = e.kind || 'similarity'
       const isLinked = !!(focusId && linkedEdges.has(networkEdgeKey(e)))
-      const ax = draggingNodesRef.current.has(e.source) ? a.x : networkDrawPos(a, e.source, tSec, tuning).x
-      const ay = draggingNodesRef.current.has(e.source) ? a.y : networkDrawPos(a, e.source, tSec, tuning).y
-      const bx = draggingNodesRef.current.has(e.target) ? b.x : networkDrawPos(b, e.target, tSec, tuning).x
-      const by = draggingNodesRef.current.has(e.target) ? b.y : networkDrawPos(b, e.target, tSec, tuning).y
+      const ax = draggingNodesRef.current.has(e.source) ? a.x : a.x
+      const ay = draggingNodesRef.current.has(e.source) ? a.y : a.y
+      const bx = draggingNodesRef.current.has(e.target) ? b.x : b.x
+      const by = draggingNodesRef.current.has(e.target) ? b.y : b.y
       const edgeDim = focusId && !isLinked ? tuning.glowDimEdge : 1
       const edgeBoost = isLinked ? tuning.glowEdgeBoost : 1
       let strokeStyle: string
@@ -207,17 +222,18 @@ export function NetworkPage({
     nodes.forEach(n => {
       const base = positions[n.id]
       if (!base) return
-      const vel = velocitiesRef.current[n.id]
-      const inMotion = vel && (Math.abs(vel.vx) > NETWORK_MIN_SPEED || Math.abs(vel.vy) > NETWORK_MIN_SPEED)
-      const dragging = draggingNodesRef.current.has(n.id)
-      const p = dragging || inMotion ? base : networkDrawPos(base, n.id, tSec, tuning)
+      const p = base
       const r = networkNodeRadius(n)
-      const color = getNetworkNodeColor(n.type)
+      const color = getNetworkNodeColor(networkNodeVisualKey(n))
       const isFocus = n.id === focusId
       const isNeighbor = neighbors.has(n.id)
       const isHighlighted = isFocus || isNeighbor
       const nodeDim = focusId && !isHighlighted ? tuning.glowDimNode : 1
-      const fillAlpha = isFocus ? 1 : isNeighbor ? 0.92 : 0.8 * nodeDim
+      const fillAlpha = isFocus ? 1 : isNeighbor ? 0.92 : (n.resolved ? 0.5 : 0.8) * nodeDim
+
+      if (n.pinned) {
+        networkNodeGlow(ctx, p.x, p.y, r, color, 0.38 * nodeDim, 2.2)
+      }
 
       if (isFocus) {
         networkNodeGlow(ctx, p.x, p.y, r, color, tuning.glowFocusStrength, tuning.glowFocusSize)
@@ -246,7 +262,6 @@ export function NetworkPage({
 
   const needsAnimation = useCallback(() => {
     if (dragRef.current || pinchRef.current || draggingNodesRef.current.size > 0) return true
-    if (dataRef.current && networkHasMotion(velocitiesRef.current)) return true
     return false
   }, [])
 
@@ -255,13 +270,8 @@ export function NetworkPage({
     animActiveRef.current = true
     lastTickRef.current = performance.now()
     const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTickRef.current) / 1000)
       lastTickRef.current = now
-      const hasMotion = dataRef.current && !dragRef.current && networkHasMotion(velocitiesRef.current)
-      if (hasMotion) {
-        networkStepPhysics(dataRef.current!, velocitiesRef.current, dt, draggingNodesRef.current, tuningRef.current)
-      }
-      if (dataRef.current) draw(now)
+      if (dataRef.current) draw()
       if (needsAnimation()) {
         animFrameRef.current = requestAnimationFrame(tick)
       } else {
@@ -287,7 +297,8 @@ export function NetworkPage({
       .then(data => {
         if (cancelled) return
         const nodes = data.nodes || []
-        const edges = data.edges || []
+        const rawEdges = data.edges || []
+        const edges = networkFilterEdges(rawEdges, 4)
         const layout = data.layout || {}
         const canvas = canvasRef.current
         if (!canvas) return
@@ -301,6 +312,7 @@ export function NetworkPage({
 
         dataRef.current = { nodes, edges, positions }
         velocitiesRef.current = {}
+        setNodeCount(nodes.length)
         setLoading(false)
         draw()
         wakeAnimation()
@@ -308,6 +320,7 @@ export function NetworkPage({
       .catch(e => {
         if (!cancelled) {
           setError(e.message || t('network.loadFailed'))
+          setNodeCount(0)
           setLoading(false)
         }
       })
@@ -548,8 +561,7 @@ export function NetworkPage({
         selectedIdRef.current = drag.hitId
         const n = data?.nodes.find(node => node.id === drag.hitId)
         if (n) {
-          const bucket = buckets.find(b => b.id === drag.hitId)
-          onSelect(bucket ?? { id: n.id, name: n.name, type: n.type })
+          onSelect({ id: n.id, name: n.name, type: n.type, source_type: n.type })
         }
         draw()
       } else {
@@ -582,24 +594,26 @@ export function NetworkPage({
     <div className="network-page">
       <div className="network-top-bar">
         <div className="network-legend">
-          {Object.keys(NODE_COLORS).map(type => (
+          {NETWORK_NODE_LEGEND.map(type => (
             <span key={type} className="legend-item">
               <span className="legend-dot" style={{ background: getNetworkNodeColor(type) }} />
               {networkTypeLabel(type)}
             </span>
           ))}
-          <span className="legend-item">
-            <span className="legend-line legend-line-sim" />
-            {t('network.semanticSimilar')}
-          </span>
-          <span className="legend-item">
-            <span className="legend-line legend-line-rel" />
-            {t('network.sleepRelation')}
-          </span>
-          <span className="legend-item">
-            <span className="legend-line legend-line-both" />
-            {t('network.both')}
-          </span>
+          {NETWORK_EDGE_LEGEND.map(item => (
+            <span key={item.kind} className="legend-item">
+              <span
+                className={`legend-line${
+                  item.kind === 'both'
+                    ? ' legend-line-both'
+                    : item.kind === 'similarity'
+                      ? ' legend-line-sim'
+                      : ' legend-line-rel'
+                }`}
+              />
+              {t(item.labelKey)}
+            </span>
+          ))}
         </div>
         <div className="network-tuning-actions">
           <span className="network-legend-hint">{t('network.legend')}</span>
@@ -608,6 +622,9 @@ export function NetworkPage({
       <div className="network-canvas-wrap">
         {loading && <div className="network-overlay">{t('network.loading')}</div>}
         {error && <div className="network-overlay network-error">{error}</div>}
+        {!loading && !error && nodeCount === 0 && (
+          <div className="network-overlay">{t('network.empty')}</div>
+        )}
         <canvas
           ref={canvasRef}
           className="network-canvas"
@@ -625,8 +642,10 @@ export function NetworkPage({
           >
             <div className="network-tooltip-name">{tooltip.node.name}</div>
             <div className="network-tooltip-meta">
-              {networkTypeLabel(tooltip.node.type)}
+              {networkTypeLabel(networkNodeVisualKey(tooltip.node))}
               {t('network.weight')}{tooltip.node.score.toFixed(2)}
+              {tooltip.node.pinned ? t('network.pinned') : ''}
+              {tooltip.node.resolved ? t('network.resolved') : ''}
             </div>
           </div>
         )}

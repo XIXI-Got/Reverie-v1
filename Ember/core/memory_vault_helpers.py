@@ -171,6 +171,18 @@ def _cards_for_chain(
     return _sort_cards(cards)
 
 
+def _card_importance(card: dict) -> float:
+    raw = card.get("importance")
+    try:
+        val = float(raw) if raw is not None else 0.5
+    except (TypeError, ValueError):
+        val = 0.5
+    # Legacy 1–10 scale → 0–1
+    if val > 1.0:
+        val = val / 10.0
+    return round(max(0.0, min(1.0, val)), 4)
+
+
 def _card_summary(card: dict) -> dict[str, Any]:
     return {
         "id": card.get("id"),
@@ -182,6 +194,11 @@ def _card_summary(card: dict) -> dict[str, Any]:
         "node_start": card.get("node_start"),
         "node_end": card.get("node_end"),
         "chain_id": card.get("chain_id"),
+        "importance": _card_importance(card),
+        "score": card.get("score"),
+        "source_at": card.get("source_at") or None,
+        "created": card.get("created") or None,
+        "updated": card.get("updated") or None,
     }
 
 

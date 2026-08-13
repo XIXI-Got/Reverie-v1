@@ -7,6 +7,9 @@ import {
   type BreathHit,
   type ChatMessage,
   type ChatSettings,
+  resolveMaxOutputTokens,
+  CHAT_MAX_OUTPUT_TOKENS_DEFAULT,
+  type ConflictReportEntry,
   type ConversationDetail,
 } from '../lib/api'
 import {
@@ -29,8 +32,12 @@ import { MessageStream } from './chat/MessageStream'
 
 export function ChatPage({
   onSelectMemory,
+  onOpenConflict,
+  onGroupDetail,
 }: {
   onSelectMemory?: (item: BreathHit) => void
+  onOpenConflict?: (conflicts: ConflictReportEntry[], sessionId: string) => void
+  onGroupDetail?: (groupId: string) => void
 }) {
   const { t, formatTime } = useT()
   const mascotState = useMascotState()
@@ -54,10 +61,13 @@ export function ChatPage({
 
   const [activeId, setActiveId] = useState<string | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  /** Suppress loadConversation while first message creates a new conv (Strict Mode safe). */
+  const suppressLoadForConvIdRef = useRef<string | null>(null)
   const [drawerSearch, setDrawerSearch] = useState('')
   const [settings, setSettings] = useState<ChatSettings>({
     show_thinking: false,
     depth: 'standard',
+    max_output_tokens: CHAT_MAX_OUTPUT_TOKENS_DEFAULT,
     auto_surface: true,
   })
   const [error, setError] = useState('')
@@ -96,7 +106,25 @@ export function ChatPage({
   const loadConversation = useCallback(async (id: string) => {
     try {
       const conv = await api.getConversation(id)
-      setMessages(conv.messages || [])
+      setMessages(prev => {
+        const server = conv.messages || []
+        if (server.length === 0 && prev.length > 0) return prev
+        const serverIds = new Set(server.map(m => m.id))
+        const optimistic = prev.filter(m =>
+          (m.id.startsWith('local-') || m.id.startsWith('asst-'))
+          && !serverIds.has(m.id),
+        )
+        const serverHasAssistant = server.some(m => m.role === 'assistant')
+        const prevHasAssistant = prev.some(m => m.role === 'assistant')
+        if (serverHasAssistant || (!prevHasAssistant && optimistic.length === 0)) {
+          return server
+        }
+        if (optimistic.length > 0) {
+          return [...server, ...optimistic]
+        }
+        if (server.length < prev.length) return prev
+        return server
+      })
       setConvMeta({
         title: conv.title,
         seeded_card_ids: conv.seeded_card_ids,
@@ -108,14 +136,17 @@ export function ChatPage({
         setSettings(prev => ({
           show_thinking: !!conv.settings?.show_thinking,
           depth: conv.settings?.depth || 'standard',
+          max_output_tokens: resolveMaxOutputTokens(conv.settings),
           auto_surface: conv.settings?.auto_surface !== undefined
             ? !!conv.settings.auto_surface
             : prev.auto_surface,
         }))
       }
     } catch (e: unknown) {
-      setMessages([])
-      setConvMeta(null)
+      setMessages(prev => (prev.length > 0 ? prev : []))
+      if (suppressLoadForConvIdRef.current !== id) {
+        setConvMeta(null)
+      }
       toast.error(e instanceof Error ? e.message : t('common.loadFailed'))
     }
   }, [t])
@@ -181,12 +212,20 @@ export function ChatPage({
   }, [isMobile, mobileRailOpen])
 
   useEffect(() => {
-    if (activeId) loadConversation(activeId)
-    else {
+    if (!activeId) {
       setMessages([])
       setConvMeta(null)
+      suppressLoadForConvIdRef.current = null
+      return
     }
+    if (suppressLoadForConvIdRef.current === activeId) return
+    void loadConversation(activeId)
   }, [activeId, loadConversation])
+
+  const reloadConversationAfterStream = useCallback(async (id: string) => {
+    suppressLoadForConvIdRef.current = null
+    await loadConversation(id)
+  }, [loadConversation])
 
   const seedPhaseActive = isSeedPhaseActive(convMeta)
   const hasExplicitScope = convMeta?.memory_scope !== undefined
@@ -217,9 +256,48 @@ export function ChatPage({
     setConfirmDeleteId(null)
   }
 
+  function closeRailPopups() {
+    setNewMenuOpen(false)
+    setMoreOpen(false)
+  }
+
+  /** Open + menu; close more-menu and any drawer (mutual exclusion). */
+  function toggleNewMenu() {
+    setMoreOpen(false)
+    setNewMenuOpen(o => {
+      const next = !o
+      if (next) closeDrawer()
+      return next
+    })
+  }
+
+  /** Open more menu; close + menu and any drawer. */
+  function toggleMoreMenu() {
+    setNewMenuOpen(false)
+    setMoreOpen(o => {
+      const next = !o
+      if (next) closeDrawer()
+      return next
+    })
+  }
+
   function openImportDrawer() {
     if (isMobile) closeMobileRail()
+    closeRailPopups()
     setDrawerMode('import')
+    setDrawerOpen(true)
+    setConfirmDeleteId(null)
+  }
+
+  function openPersonaDrawer() {
+    if (isMobile) closeMobileRail()
+    closeRailPopups()
+    setActiveId(null)
+    setMessages([])
+    setConvMeta(null)
+    setError('')
+    setDraftGroupId(null)
+    setDrawerMode('persona')
     setDrawerOpen(true)
     setConfirmDeleteId(null)
   }
@@ -233,6 +311,7 @@ export function ChatPage({
 
   function openGroupBind() {
     if (isMobile) closeMobileRail()
+    closeRailPopups()
     setDrawerMode('group')
     setDrawerOpen(true)
     setConfirmDeleteId(null)
@@ -279,6 +358,7 @@ export function ChatPage({
 
   function openConversationDrawer() {
     if (isMobile) closeMobileRail()
+    closeRailPopups()
     setDrawerMode('conversations')
     setDrawerOpen(true)
     setConfirmDeleteId(null)
@@ -294,6 +374,7 @@ export function ChatPage({
 
   function openMemorySearch() {
     if (isMobile) closeMobileRail()
+    closeRailPopups()
     setDrawerMode('memories')
     setDrawerOpen(true)
     setConfirmDeleteId(null)
@@ -302,7 +383,15 @@ export function ChatPage({
   async function ensureConversationId(): Promise<string> {
     if (activeId) return activeId
     const conv = await createConversationWithScope()
+    suppressLoadForConvIdRef.current = conv.id
     setActiveId(conv.id)
+    setConvMeta({
+      title: conv.title,
+      seeded_card_ids: conv.seeded_card_ids,
+      seeded_segment_groups: conv.seeded_segment_groups,
+      seed_injected_index: conv.seed_injected_index,
+      memory_scope: conv.memory_scope,
+    })
     return conv.id
   }
 
@@ -472,19 +561,16 @@ export function ChatPage({
               title={t('chat.newConversation')}
               aria-expanded={newMenuOpen}
               aria-haspopup="menu"
-              onClick={() => setNewMenuOpen(o => !o)}
+              onClick={toggleNewMenu}
             >
               <IconPlus />
             </button>
             {newMenuOpen && (
               <div className="chat-more-menu chat-new-menu" role="menu">
-                <button type="button" role="menuitem" onClick={() => { handleNewChat(defaultLiveGroupId); setNewMenuOpen(false) }}>
-                  {t('chat.brandNew')}
-                </button>
                 <button type="button" role="menuitem" onClick={() => { handleNewChat(null); setNewMenuOpen(false) }}>
                   {t('chat.blankNew')}
                 </button>
-                <button type="button" role="menuitem" onClick={() => { handleNewChat(); openImportDrawer(); setNewMenuOpen(false) }}>
+                <button type="button" role="menuitem" onClick={() => { openPersonaDrawer(); setNewMenuOpen(false) }}>
                   {t('chat.importNew')}
                 </button>
               </div>
@@ -515,7 +601,7 @@ export function ChatPage({
             <button
               className={`chat-rail-btn${moreOpen ? ' active' : ''}`}
               title={t('chat.more')}
-              onClick={() => setMoreOpen(o => !o)}
+              onClick={toggleMoreMenu}
             >
               <IconChevronDown />
             </button>
@@ -578,6 +664,7 @@ export function ChatPage({
         setMessages={setMessages}
         settings={settings}
         persistSettings={next => { void persistSettings(next) }}
+        conversationId={activeId}
         convMeta={convMeta}
         seedPhaseActive={seedPhaseActive}
         effectiveGroupId={effectiveGroupId}
@@ -589,12 +676,16 @@ export function ChatPage({
         setError={setError}
         ensureConversationId={ensureConversationId}
         loadList={() => loadList()}
-        loadConversation={loadConversation}
+        loadConversation={reloadConversationAfterStream}
         onSelectMemory={onSelectMemory}
         onCardDetail={setCardDetailId}
         onOpenImportDrawer={openImportDrawer}
         onOpenGroupBind={openGroupBind}
         onCancelMemoryScope={() => { void cancelMemoryScope() }}
+        onOpenGroupDetail={onGroupDetail}
+        onOpenConflict={conflicts => {
+          if (activeId) onOpenConflict?.(conflicts, activeId)
+        }}
       />
 
       {cardDetailId && (

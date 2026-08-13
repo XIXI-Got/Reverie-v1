@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import type { BucketMeta } from '../lib/api'
 import { MemoryVaultPage } from './MemoryVaultPage'
 import { MemoryCard, MemoryCardSkeleton } from './MemoryCard'
@@ -12,15 +12,25 @@ export function MemoriesPage({
   buckets,
   loading,
   onSelect,
+  forceTab,
+  hideTabs = false,
+  embedded = false,
 }: {
   buckets: BucketMeta[]
   loading: boolean
-  onSelect: (b: BucketMeta) => void
+  onSelect: (item: Partial<BucketMeta> & { id: string }) => void
+  forceTab?: 'vault' | 'legacy'
+  hideTabs?: boolean
+  embedded?: boolean
 }) {
   const { t } = useT()
-  const [tab, setTab] = useState<'vault' | 'legacy'>('vault')
+  const [tab, setTab] = useState<'vault' | 'legacy'>(forceTab ?? 'vault')
   const [filter, setFilter] = useState<MemoryFilter>('all')
   const [domainsExpanded, setDomainsExpanded] = useState(false)
+
+  useEffect(() => {
+    if (forceTab) setTab(forceTab)
+  }, [forceTab])
 
   const domains = useMemo(() => {
     const set = new Set<string>()
@@ -78,7 +88,8 @@ export function MemoriesPage({
   )
 
   return (
-    <div className="page memories-page">
+    <div className={embedded ? 'memories-embedded' : 'page memories-page'}>
+      {!hideTabs && (
       <div className="memories-tabs">
         <button
           type="button"
@@ -95,11 +106,12 @@ export function MemoriesPage({
           {t('memories.tabLegacy')}
         </button>
       </div>
+      )}
 
-      {statsRow}
+      {tab === 'legacy' && statsRow}
 
       {tab === 'vault' ? (
-        <MemoryVaultPage />
+        <MemoryVaultPage onSelectCard={embedded ? id => onSelect({ id, type: 'card' }) : undefined} />
       ) : (
         <>
       <div className="filter-bar">

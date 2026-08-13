@@ -1,9 +1,23 @@
 chains:
   enabled: true
-  extraction_sort: narrative
+  extraction_sort: by_topic
   surfacing:
     topic_keywords: {}
   topic_fallback_tail_nodes: 4
+  default_surface_mode: narrative
+  narrative_context_before: 1
+  narrative_context_after: 1
+  narrative_window_max: 2
+  narrative_window_ai_select: true
+  narrative_max_chars: 2400
+  timeline_max_nodes: 12
+  timeline_max_chars: 3200
+  surfacing_fuzzy_fallback: true
+  continuity_enabled: true
+  continuity_context_turns: 3
+  continuity_backfill_nodes: 1
+  continuity_forward_nodes: 2
+  continuity_ttl_messages: 4
 chunk:
   adjacent_window: 1
   embedding_chunk_tokens: 512
@@ -27,13 +41,14 @@ context_buffer:
   trigger_every: 3
   window_size: 5
 decay:
+  skip_startup_cycle: true
   adaptive:
     domain_multipliers:
       news: 3.0
       个人记忆: 1.0
-      技术知识: 0.4
+      技术记忆: 0.4
       未分类: 1.0
-      观点讨论: 0.8
+      工作记忆: 0.8
     enabled: true
     engagement_range:
     - 0.3
@@ -80,18 +95,24 @@ decay:
     strong_multiplier: 0.4
     weak_multiplier: 2.5
   threshold: 0.3
+dedup:
+  run_on_startup: false
 dehydration:
+  model: deepseek-v4-pro
   base_url: https://api.deepseek.com/v1
   max_tokens: 1024
-  model: deepseek-chat
   temperature: 0.1
 dehydrator:
   base_url: https://generativelanguage.googleapis.com/v1beta/openai
   enabled: true
 embedding:
-  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
   enabled: false
   model: text-embedding-v4
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  auto_start_ollama: true
+  pull_on_startup: true
+  warmup_on_startup: true
+  startup_wait_seconds: 90
 import:
   keep_recent_turns: 2
   slice_if_turns_gt: 2
@@ -102,8 +123,11 @@ matching:
 memory:
   merge_at_write: true
 memory_match:
-  min_score: 0.15                # 最低匹配分数（对齐 fuzzy_0.3 profile）
-  content_anchor_enabled: false  # 关闭陷阱抑制，保留纯文本召回能力
+  min_score: 0.0
+  content_anchor_enabled: false
+  min_keyword_ratio: 0.3
+  proximity_bonus: 0.1
+  proximity_window: 200
 merge_threshold: 75
 network:
   include_sleep_relations: true
@@ -117,16 +141,12 @@ persona:
 retrieval:
   bm25_weight: 0.3
   context_weight: 0.3
-  # ── Query expansion: LLM generates synonym queries to boost recall ──
-  # 开启提升 Type A（语义缺口）召回约 +3pp，每次 breath 多 1 次 LLM call
   query_expansion:
     base_url: ''
     enabled: false
     max_expansions: 3
     model: ''
     temperature: 0.3
-  # ── LLM rerank: lightweight relevance re-ranking after breath TOP_K ──
-  # 开启提升 Type B（排名截断）召回约 +1pp，每次 breath 多 1 次 LLM call
   llm_rerank:
     base_url: ''
     enabled: false
@@ -263,6 +283,47 @@ wander:
   min_interest: 0.3
   noise_sigma: 0.01
   sample_size: 5
+context_budget:
+  model_profiles:
+    deepseek-chat:
+      context_limit: 65536
+      budget_ratio: 0.6
+    default:
+      context_limit: 32768
+      budget_ratio: 0.6
+  total_budget: 0
+  memory_share: 0.35
+  per_item_max_tokens: 400
+  surface_max_items: 6
+  surface_tier: 0.5
+  compress_strength: 0.5
+  presets:
+    default:
+      memory_share: 0.35
+      surface_max_items: 6
+    companion:
+      memory_share: 0.4
+      surface_max_items: 8
+      decay:
+        domain_multipliers:
+          个人记忆: 1.0
+          工作记忆: 0.4
+    coding:
+      memory_share: 0.3
+      surface_max_items: 4
+      decay:
+        domain_multipliers:
+          个人记忆: 0.3
+          工作记忆: 1.0
+          技术记忆: 1.0
+    content:
+      memory_share: 0.38
+      surface_max_items: 7
+      decay:
+        domain_multipliers:
+          技术记忆: 1.0
+          个人记忆: 0.5
+          工作记忆: 0.7
 weight_formula:
   activation_power: 0.3
   custom_tag_base: 0.0

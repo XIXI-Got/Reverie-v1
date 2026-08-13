@@ -139,6 +139,64 @@ def _patch_surfacing_config(updates: dict) -> dict:
     return _surfacing_settings_snapshot()
 
 
+
+
+def _context_budget_settings_snapshot() -> dict:
+    from context_budget import budget_cfg, memory_budget_tokens, resolve_total_budget_tokens
+
+    bcfg = budget_cfg(config)
+    chat_model = str((config.get("chat") or {}).get("model") or "")
+    surf = config.get("surfacing", {}) or {}
+    return {
+        "memory_share": float(bcfg.get("memory_share") or 0.35),
+        "surface_tier": float(bcfg.get("surface_tier") if bcfg.get("surface_tier") is not None else 0.5),
+        "surface_max_items": int(bcfg.get("surface_max_items") or 6),
+        "compress_strength": float(bcfg.get("compress_strength") or 0.5),
+        "per_item_max_tokens": int(bcfg.get("per_item_max_tokens") or 400),
+        "total_budget": int(bcfg.get("total_budget") or 0),
+        "total_budget_resolved": resolve_total_budget_tokens(config, chat_model),
+        "memory_budget_resolved": memory_budget_tokens(config, chat_model),
+        "min_retrieval_score": float(surf.get("min_retrieval_score") or 0.65),
+        "max_per_message": int(surf.get("max_per_message") or 2),
+    }
+
+
+def _patch_context_budget_config(updates: dict) -> dict:
+    global config
+    from context_budget import budget_cfg
+
+    allowed = {
+        "memory_share", "surface_tier", "surface_max_items",
+        "compress_strength", "per_item_max_tokens", "total_budget",
+    }
+    bcfg = dict(budget_cfg(config))
+    for key, val in updates.items():
+        if key not in allowed:
+            continue
+        if key == "memory_share":
+            bcfg[key] = max(0.05, min(float(val), 0.85))
+        elif key == "surface_tier":
+            bcfg[key] = max(0.0, min(float(val), 1.0))
+        elif key == "compress_strength":
+            bcfg[key] = max(0.1, min(float(val), 1.0))
+        elif key in ("surface_max_items", "per_item_max_tokens", "total_budget"):
+            bcfg[key] = max(0, int(val))
+    config["context_budget"] = bcfg
+    try:
+        on_disk: dict = {}
+        if os.path.isfile(_CONFIG_PATH):
+            with open(_CONFIG_PATH, "r", encoding="utf-8") as f:
+                on_disk = yaml.safe_load(f) or {}
+        on_disk["context_budget"] = {
+            **(on_disk.get("context_budget") or {}),
+            **{k: bcfg[k] for k in allowed if k in bcfg},
+        }
+        with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
+            yaml.safe_dump(on_disk, f, allow_unicode=True, sort_keys=False)
+    except Exception as e:
+        logger.warning(f"context_budget config persist failed: {e}")
+    return _context_budget_settings_snapshot()
+
 def _patch_memory_match_config(updates: dict) -> dict:
     global config
     allowed = {

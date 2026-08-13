@@ -8,9 +8,11 @@
 # Uses the exact same engine components as the MCP server.
 # 独立于 server.py；复用 BucketManager / IngestEngine 等组件。
 #
-# Startup:
-#   python api.py                 # default port 1314
-#   API_PORT=9000 python api.py
+# Startup (daily):
+#   python api.py                 # default API port 1315
+#   cd frontend && npm run dev    # UI http://localhost:1314 (proxies /api → :1315)
+#   API_PORT=9000 python api.py   # override API port
+#   EMBER_SERVE_DIST=1            # opt-in: serve frontend/dist from this process
 #
 # All responses: { "success": bool, "data": ..., "error": str|null }
 # CORS enabled for local frontend development.
@@ -18,6 +20,15 @@
 
 import os
 import sys
+
+# ── Parse --config and --port CLI args BEFORE any imports ──
+# This must happen before `from routers.deps import config` loads config.ember.yaml
+for i, arg in enumerate(sys.argv):
+    if arg == "--config" and i + 1 < len(sys.argv):
+        os.environ["EMBER_CONFIG"] = sys.argv[i + 1]
+    elif arg == "--port" and i + 1 < len(sys.argv):
+        os.environ["API_PORT"] = sys.argv[i + 1]
+
 import logging
 import asyncio
 from contextlib import asynccontextmanager
@@ -42,6 +53,7 @@ from routers import (
     auth,
     breath,
     chat,
+    context,
     demo,
     health,
     host_vault,
@@ -77,6 +89,8 @@ from routers.deps import (
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import time as _time
+    _t0 = _time.time()
     try:
         from snapshot import ensure_repo
         ensure_repo()
@@ -86,13 +100,14 @@ async def lifespan(app: FastAPI):
         from integrity import verify_all
         report = verify_all()
         if report.ok:
-            logger.info("Startup integrity verify: ok")
+            logger.info("Startup integrity verify: ok (%.1fs)", _time.time() - _t0)
         else:
             logger.warning(
-                "Startup integrity verify: broken_chain=%s modified=%d missing=%d",
+                "Startup integrity verify: broken_chain=%s modified=%d missing=%d (%.1fs)",
                 report.broken_chain,
                 len(report.modified),
                 len(report.missing),
+                _time.time() - _t0,
             )
     except Exception as e:
         logger.warning("Startup integrity verify skipped: %s", e)
@@ -163,8 +178,8 @@ app = FastAPI(
 
 _cors_origins = os.environ.get(
     "REVERIE_CORS_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,"
-    "http://localhost:1314,https://localhost,capacitor://localhost",
+    "http://localhost:1314,http://127.0.0.1:1314,http://localhost:1315,"
+    "http://127.0.0.1:1315,http://localhost:8000,https://localhost,capacitor://localhost",
 ).split(",")
 app.add_middleware(
     CORSMiddleware,
@@ -179,7 +194,7 @@ app.add_middleware(
 _AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
 _AUTH_EXEMPT_READ_PATHS = {"/api/config", "/api/status"}
 # Test mode: bypass auth for memory test endpoints when no password set
-_AUTH_EXEMPT_ALWAYS = {"/api/memories", "/api/breath", "/api/contextualize", "/api/cards/search"}
+_AUTH_EXEMPT_ALWAYS = {"/api/memories", "/api/memories/purge", "/api/breath", "/api/contextualize", "/api/cards/search"}
 
 
 @app.middleware("http")
@@ -224,6 +239,7 @@ for _router in (
     host_vault.router,
     vault.router,
     chat.router,
+    context.router,
 ):
     app.include_router(_router)
 
@@ -231,7 +247,17 @@ _FRONTEND_DIST = Path(__file__).resolve().parent / "frontend" / "dist"
 
 
 def _mount_frontend_spa() -> None:
-    """Serve built React app with SPA fallback; never intercept /api/* or /auth/*."""
+    """Serve built React app with SPA fallback; never intercept /api/* or /auth/*.
+
+    Daily workflow uses Vite on :1314 (HMR) with API on :1315 — dist is NOT mounted
+    unless EMBER_SERVE_DIST=1 (release/static smoke). Release port is chosen at ship time.
+    """
+    if os.environ.get("EMBER_SERVE_DIST", "").strip() not in ("1", "true", "yes", "on"):
+        logger.info(
+            "frontend dist mount skipped (daily: Vite :1314 → API :1315). "
+            "Set EMBER_SERVE_DIST=1 to serve frontend/dist from this process."
+        )
+        return
     if not _FRONTEND_DIST.is_dir():
         logger.info("frontend/dist not found — static UI disabled (run: cd frontend && npm run build)")
         return
@@ -256,7 +282,7 @@ _mount_frontend_spa()
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("API_PORT", "1314"))
+    port = int(os.environ.get("API_PORT", "1315"))
     logger.info(f"Starting Ember API on 0.0.0.0:{port}")
     uvicorn.run(
         "api:app",

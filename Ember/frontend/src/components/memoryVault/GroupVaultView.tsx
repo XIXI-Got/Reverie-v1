@@ -6,52 +6,87 @@ import type {
 } from '../../lib/api'
 import { api } from '../../lib/api'
 import { useT } from '../../contexts/LanguageContext'
+import { cardTimeIso, displayTopicLabels, formatImportance01, timeAgo } from '../../lib/memoryUi'
 
 const CATEGORY_LABEL_KEYS: Record<string, string> = {
   '个人记忆': 'memories.categoryPersonal',
-  '技术知识': 'memories.categoryTech',
-  '观点讨论': 'memories.categoryOpinion',
+  '工作记忆': 'memories.categoryWork',
+  '技术记忆': 'memories.categoryTech',
   '未分类': 'memories.uncategorized',
+  // legacy aliases (old cards)
+  '技术知识': 'memories.categoryTech',
+  '观点讨论': 'memories.categoryWork',
 }
 
-const DOMAIN_FILTER_VISIBLE = 5
-const CARD_CATEGORIES = ['个人记忆', '技术知识', '观点讨论', '未分类'] as const
+const CARD_CATEGORIES = ['个人记忆', '工作记忆', '技术记忆'] as const
 
-export type VaultFilter = 'all' | 'pinned' | 'feel' | string
+export type VaultFilter = 'all' | string
+
+function normalizeCardCategory(category: string | undefined): string {
+  const raw = (category || '未分类').trim()
+  if (raw === '技术知识') return '技术记忆'
+  if (raw === '观点讨论') return '工作记忆'
+  return raw || '未分类'
+}
 
 function matchesVaultFilter(card: MemoryVaultCard, filter: VaultFilter): boolean {
   if (filter === 'all') return true
-  const labels = card.topic_labels || []
-  const category = card.category || '未分类'
-  if (filter === 'pinned') return labels.some(t => t.toLowerCase() === 'pinned' || t === '已固定')
-  if (filter === 'feel') {
-    return category.toLowerCase().includes('feel')
-      || labels.some(t => t.toLowerCase().includes('feel'))
-  }
+  const category = normalizeCardCategory(card.category)
   if (CARD_CATEGORIES.includes(filter as typeof CARD_CATEGORIES[number])) {
     return category === filter
   }
-  return labels.includes(filter)
+  return false
 }
 
 function VaultSliceCard({
   card,
+  chainTitle,
   onSelect,
 }: {
   card: MemoryVaultCard
+  chainTitle?: string
   onSelect: (id: string) => void
 }) {
   const { t } = useT()
-  const tags = (card.topic_labels || []).slice(0, 4)
   const preview = card.summary || ''
-  const category = card.category || '未分类'
+  const category = normalizeCardCategory(card.category)
+  const tags = displayTopicLabels(card.topic_labels, category).slice(0, 4)
   const categoryLabel = CATEGORY_LABEL_KEYS[category] ? t(CATEGORY_LABEL_KEYS[category]) : category
+  const nodeStart = card.node_start
+  const nodeEnd = card.node_end
+  const hasNodeRange =
+    typeof nodeStart === 'number' && typeof nodeEnd === 'number' && nodeEnd >= nodeStart
+  const rawChainTitle = (card.chain_title || chainTitle || '').trim()
+  const chainId = (card.chain_id || '').trim()
+  const shortChainId = chainId.replace(/^live_/, '')
+  const genericTitle = !rawChainTitle || rawChainTitle === '新对话' || rawChainTitle === '会话链'
+  const surfaceChain = shortChainId
+    ? (genericTitle
+        ? t('common.chainLabel', { id: shortChainId })
+        : `${t('common.chainLabel', { id: shortChainId })} · ${rawChainTitle}`)
+    : rawChainTitle
+
+  const impLabel = formatImportance01(card.importance)
+  const when = cardTimeIso(card)
 
   return (
     <div className="memory-card vault-slice-card" onClick={() => onSelect(card.id)}>
       <div className="card-top">
-        <span className="tag-pill tag-pill-ref">{categoryLabel}</span>
+        <span className="va-text card-importance-i">I: {impLabel}</span>
+        <span className="card-time">{timeAgo(when, t('memories.justNow'))}</span>
       </div>
+      {(surfaceChain || hasNodeRange) && (
+        <div className="card-surface-meta">
+          {surfaceChain ? <span className="card-surface-chain">{surfaceChain}</span> : null}
+          {hasNodeRange && (
+            <span className="card-surface-nodes">
+              {nodeStart === nodeEnd
+                ? t('common.nodeLabel', { n: nodeStart })
+                : t('common.nodeRange', { start: nodeStart!, end: nodeEnd! })}
+            </span>
+          )}
+        </div>
+      )}
       <div className="card-title">{card.title || card.id}</div>
       {preview && preview !== card.title && (
         <div className="card-content">{preview}</div>
@@ -64,6 +99,7 @@ function VaultSliceCard({
         </div>
       )}
       <div className="card-footer">
+        <span className="filter-btn filter-btn-category active card-category-tab">{categoryLabel}</span>
         <button
           type="button"
           className="detail-btn"
@@ -155,7 +191,7 @@ function ChainCardRow({
         <div ref={containerRef} className="vault-chain-card-track vault-chain-card-track-measure">
           {cards.map(card => (
             <div key={card.id} data-chain-card className="vault-chain-card-slot">
-              <VaultSliceCard card={card} onSelect={onSelectCard} />
+              <VaultSliceCard card={card} chainTitle={chain.title} onSelect={onSelectCard} />
             </div>
           ))}
         </div>
@@ -173,7 +209,7 @@ function ChainCardRow({
                   <Fragment key={card.id}>
                     {cardIndex > 0 && <div className="vault-chain-connector" aria-hidden />}
                     <div data-chain-card className="vault-chain-card-slot">
-                      <VaultSliceCard card={card} onSelect={onSelectCard} />
+                      <VaultSliceCard card={card} chainTitle={chain.title} onSelect={onSelectCard} />
                     </div>
                   </Fragment>
                 ))}
@@ -191,69 +227,36 @@ export function GroupVaultView({
   loading,
   groupLabel,
   filter,
-  domainsExpanded,
   collectionSuggestions,
   onFilterChange,
-  onToggleDomainsExpanded,
   onBack,
   onSelectCard,
   onRetrySlice,
-  onBackfillSlice,
   onCollectionUpdated,
   slicing,
-  backfillLoading,
-  sliceBackfillBusy,
 }: {
   vault: MemoryGroupVault | null
   loading: boolean
   groupLabel: string
   filter: VaultFilter
-  domainsExpanded: boolean
   collectionSuggestions?: string[]
   onFilterChange: (f: VaultFilter) => void
-  onToggleDomainsExpanded: (expanded: boolean) => void
   onBack: () => void
   onSelectCard: (id: string) => void
   onRetrySlice: (chainId: string) => void
-  onBackfillSlice: () => void
   onCollectionUpdated?: () => void | Promise<void>
   slicing: string | null
-  backfillLoading?: boolean
-  sliceBackfillBusy?: boolean
 }) {
   const { t } = useT()
   const [collectionEdit, setCollectionEdit] = useState('')
   const [savingCollection, setSavingCollection] = useState(false)
   const [collectionMsg, setCollectionMsg] = useState('')
+  const [collectionEditOpen, setCollectionEditOpen] = useState(false)
 
   useEffect(() => {
     setCollectionEdit((vault?.group.collection || '').trim())
     setCollectionMsg('')
   }, [vault?.group.id, vault?.group.collection])
-  const domains = useMemo(() => {
-    const set = new Set<string>()
-    for (const chain of vault?.chains || []) {
-      for (const card of chain.cards || []) {
-        for (const d of card.topic_labels || []) set.add(d)
-      }
-    }
-    return Array.from(set).sort()
-  }, [vault])
-
-  const visibleDomains = useMemo(() => {
-    const base = domainsExpanded ? domains : domains.slice(0, DOMAIN_FILTER_VISIBLE)
-    if (
-      filter !== 'all' && filter !== 'pinned' && filter !== 'feel'
-      && !CARD_CATEGORIES.includes(filter as typeof CARD_CATEGORIES[number])
-      && domains.includes(filter) && !base.includes(filter)
-    ) {
-      return [...base, filter]
-    }
-    return base
-  }, [domains, domainsExpanded, filter])
-
-  const hiddenDomainCount = Math.max(0, domains.length - DOMAIN_FILTER_VISIBLE)
-
   const contextHeroes = useMemo(() => {
     return (vault?.chains || [])
       .filter(ch => (ch.context_tail?.turns?.length ?? 0) > 0)
@@ -314,9 +317,40 @@ export function GroupVaultView({
           {t('common.memoriesCount', { n: vault.group.memory_count ?? 0 })}
           {vault.group.source_ref ? ` · ${vault.group.source_ref}` : ''}
         </div>
-        <div className="memory-vault-collection-row">
+      </div>
+
+      <div className="filter-bar vault-filter-bar">
+        <button
+          type="button"
+          className={`filter-btn${filter === 'all' ? ' active' : ''}`}
+          onClick={() => onFilterChange('all')}
+        >
+          {t('common.all')}
+        </button>
+        {CARD_CATEGORIES.map(cat => (
+          <button
+            key={cat}
+            type="button"
+            className={`filter-btn filter-btn-category${filter === cat ? ' active' : ''}`}
+            onClick={() => onFilterChange(cat)}
+          >
+            {CATEGORY_LABEL_KEYS[cat] ? t(CATEGORY_LABEL_KEYS[cat]) : cat}
+          </button>
+        ))}
+        <span className="vault-filter-divider" aria-hidden />
+        <button
+          type="button"
+          className={`filter-btn filter-btn-collection${collectionEditOpen ? ' active' : ''}`}
+          onClick={() => setCollectionEditOpen(o => !o)}
+        >
+          {t('memories.collection')}: {(collectionEdit || '').trim() || t('memories.noCollection')}
+        </button>
+      </div>
+
+      {collectionEditOpen && (
+        <div className="memory-vault-collection-row memory-vault-collection-inline">
           <label className="memory-vault-collection-field">
-            <span className="memory-vault-collection-label">{t('memories.collection')}</span>
+            <span className="memory-vault-collection-label">{t('memories.collectionAdjust')}</span>
             <input
               className="import-input memory-vault-collection-input"
               list="memory-vault-collection-suggestions"
@@ -349,71 +383,7 @@ export function GroupVaultView({
           </button>
           {collectionMsg && <span className="memory-vault-collection-msg">{collectionMsg}</span>}
         </div>
-        <button
-          type="button"
-          className="filter-btn memory-vault-backfill-btn"
-          disabled={backfillLoading || sliceBackfillBusy}
-          onClick={onBackfillSlice}
-        >
-          {sliceBackfillBusy ? t('memories.backfillInProgress') : t('memories.backfillSlice')}
-        </button>
-      </div>
-
-      <div className="filter-bar vault-filter-bar">
-        {([
-          ['all', t('common.all')],
-          ['pinned', t('common.pinned')],
-          ['feel', t('memories.filterFeel')],
-        ] as const).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            className={`filter-btn${filter === key ? ' active' : ''}`}
-            onClick={() => onFilterChange(key)}
-          >
-            {label}
-          </button>
-        ))}
-        {visibleDomains.map(d => (
-          <button
-            key={d}
-            type="button"
-            className={`filter-btn filter-btn-domain${filter === d ? ' active' : ''}`}
-            onClick={() => onFilterChange(d)}
-          >
-            {d}
-          </button>
-        ))}
-        {hiddenDomainCount > 0 && !domainsExpanded && (
-          <button
-            type="button"
-            className="filter-btn filter-btn-more"
-            onClick={() => onToggleDomainsExpanded(true)}
-          >
-            {t('common.moreDomains', { n: hiddenDomainCount })}
-          </button>
-        )}
-        {domainsExpanded && domains.length > DOMAIN_FILTER_VISIBLE && (
-          <button
-            type="button"
-            className="filter-btn filter-btn-more"
-            onClick={() => onToggleDomainsExpanded(false)}
-          >
-            {t('common.collapse')}
-          </button>
-        )}
-        <span className="vault-filter-divider" aria-hidden />
-        {CARD_CATEGORIES.map(cat => (
-          <button
-            key={cat}
-            type="button"
-            className={`filter-btn filter-btn-category${filter === cat ? ' active' : ''}`}
-            onClick={() => onFilterChange(cat)}
-          >
-            {CATEGORY_LABEL_KEYS[cat] ? t(CATEGORY_LABEL_KEYS[cat]) : cat}
-          </button>
-        ))}
-      </div>
+      )}
 
       {contextHeroes.length > 0 && (
         <div className="vault-context-heroes">

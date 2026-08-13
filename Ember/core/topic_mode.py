@@ -151,3 +151,57 @@ def format_fresh_page_injection(config: dict, group_id: str | None = None) -> st
         "除非用户在本条中明确点名。\n"
         + format_persona_injection(config, group_id)
     )
+
+def resolve_persona_anchor_info(config: dict, group_id: str | None = None) -> dict[str, Any]:
+    """Effective persona anchor metadata for session UI (#28c)."""
+    gid = str(group_id or "").strip() or None
+    profile: dict[str, Any] | None = None
+    if gid:
+        try:
+            from persona_analyzer import get_group_style_profile
+
+            profile = get_group_style_profile(config, gid)
+        except Exception:
+            profile = None
+
+    anchor = get_persona_anchor(config, gid)
+    source = "default"
+    adopted_at: str | None = None
+    calibration_score: float | None = None
+    constraints: dict | None = None
+
+    group_anchor = str((profile or {}).get("tone_anchor") or "").strip()
+    if profile and group_anchor:
+        cal = profile.get("calibration") if isinstance(profile.get("calibration"), dict) else None
+        if cal and cal.get("status") == "applied":
+            source = "calibration"
+            try:
+                calibration_score = float(cal["score"]) if cal.get("score") is not None else None
+            except (TypeError, ValueError):
+                calibration_score = None
+            adopted_at = str(cal.get("applied_at") or cal.get("calibrated_at") or "").strip() or None
+        else:
+            source = "group"
+        raw_c = profile.get("constraints")
+        constraints = raw_c if isinstance(raw_c, dict) else None
+    elif (_persona_cfg(config).get("tone_anchor") or "").strip():
+        source = "default"
+
+    constraints_text = ""
+    try:
+        from persona_calibration import compress_constraints
+
+        constraints_text = compress_constraints(constraints).strip()
+    except Exception:
+        constraints_text = ""
+
+    return {
+        "anchor": anchor,
+        "source": source,
+        "group_id": gid,
+        "constraints": constraints,
+        "constraints_text": constraints_text,
+        "adopted_at": adopted_at,
+        "calibration_score": calibration_score,
+    }
+

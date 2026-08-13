@@ -11,11 +11,15 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024  # 50 MB
 ALLOWED_EXTENSIONS = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp",
     ".pdf", ".txt", ".md", ".json", ".csv",
 }
+
+TEXT_INJECT_EXTS = {".txt", ".md", ".json", ".csv"}
+# Injected into the LLM prompt; leftover is noted as truncated.
+MAX_INJECT_CHARS = 120_000
 
 _MIME_BY_EXT = {
     ".png": "image/png",
@@ -111,3 +115,55 @@ def resolve_attachment_path(buckets_dir: str, attach_id: str) -> tuple[dict[str,
     if not path or not os.path.isfile(path):
         return None
     return meta, path
+
+
+def read_text_attachment(path: str, *, max_chars: int = MAX_INJECT_CHARS) -> tuple[str, bool]:
+    """Return (text, truncated). Binary/undecodable files yield empty text."""
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return "", False
+    for enc in ("utf-8", "utf-8-sig", "gb18030"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            text = None
+    else:
+        return "", False
+    if len(text) <= max_chars:
+        return text, False
+    return text[:max_chars], True
+
+
+def format_attachments_for_llm(
+    buckets_dir: str,
+    attachments: list[dict] | None,
+) -> str:
+    """Expand uploaded files into prompt text. Names-only was why the model could not read them."""
+    if not attachments:
+        return ""
+    blocks: list[str] = []
+    for meta in attachments:
+        aid = str(meta.get("id") or "").strip()
+        name = str(meta.get("filename") or aid or "file")
+        mime = str(meta.get("mime_type") or "")
+        resolved = resolve_attachment_path(buckets_dir, aid) if aid else None
+        if not resolved:
+            blocks.append(f"[附件 {name}：文件已丢失，无法读取]")
+            continue
+        _meta, path = resolved
+        ext = Path(name).suffix.lower()
+        if ext in TEXT_INJECT_EXTS or mime.startswith("text/") or mime in (
+            "application/json", "text/markdown", "text/csv",
+        ):
+            body, truncated = read_text_attachment(path)
+            note = f"\n…[附件过长，已截断至 {MAX_INJECT_CHARS} 字]" if truncated else ""
+            blocks.append(f"[附件 {name}]\n{body}{note}")
+        else:
+            size = meta.get("size") or 0
+            blocks.append(
+                f"[附件 {name}（{mime or ext or 'binary'}，{size} bytes）已上传；"
+                f"当前仅文本类附件会进入模型上下文]"
+            )
+    return "\n\n".join(blocks)

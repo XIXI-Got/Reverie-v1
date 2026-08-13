@@ -28,7 +28,14 @@ async def network():
     v3: prefers CardStore backend when available, falls back to legacy.
     """
     try:
-        if ember_embedding and ember_embedding.enabled:
+        # Prefer CardStore graph whenever cards exist (embedding optional).
+        # Legacy bucket graph is only used when there are no cards.
+        has_cards = False
+        try:
+            has_cards = bool(card_store and card_store.list_all())
+        except Exception:
+            has_cards = False
+        if has_cards or (ember_embedding and ember_embedding.enabled):
             graph = await build_cognitive_network_graph(
                 card_store, ember_embedding, config,
             )

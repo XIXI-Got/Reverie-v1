@@ -9,6 +9,13 @@ import {
   useSurfacingSettingsQuery,
 } from '../lib/queries'
 import { useT } from '../contexts/LanguageContext'
+import { BUDGET_PRESET_META } from '../lib/budgetPresets'
+import { MemoryBudgetPanel } from './MemoryBudgetPanel'
+import { ScenePresetPanel } from './ScenePresetPanel'
+import { BudgetUsageDebugPanel } from './BudgetUsageDebugPanel'
+import { SurfacingPreviewPanel } from './SurfacingPreviewPanel'
+import { ConflictReportPanel } from './ConflictReportPanel'
+import { TestPage } from './TestPage'
 
 const LLM_PRESET_MODELS = [
   'deepseek-chat',
@@ -54,6 +61,13 @@ export function ConfigPage() {
   const [autoSurface, setAutoSurface] = useState(true)
   const [surfaceSaving, setSurfaceSaving] = useState(false)
   const [surfaceMsg, setSurfaceMsg] = useState('')
+  const [lastAppliedPreset, setLastAppliedPreset] = useState<string | null>(null)
+
+  useEffect(() => {
+    api.getContextBudgetSettings()
+      .then(s => setLastAppliedPreset(s.last_applied_preset ?? null))
+      .catch(() => { /* optional */ })
+  }, [])
 
   useEffect(() => {
     if (!status && !chainsSettings && !surfacingSettings && !runtimeConfig) return
@@ -183,6 +197,16 @@ export function ConfigPage() {
     }
   }
 
+  const activePresetKey = lastAppliedPreset
+  const activePresetMeta = activePresetKey ? BUDGET_PRESET_META[activePresetKey] : null
+  const activePresetShort = activePresetMeta
+    ? t(activePresetMeta.labelKey)
+    : t('config.currentPresetCustomShort')
+
+  function scrollToScenePreset() {
+    document.getElementById('scene-preset-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   return (
     <div className="page config-page">
       <h2 className="page-title">{t('config.title')}</h2>
@@ -300,17 +324,16 @@ export function ConfigPage() {
                   </span>
                 </div>
               </div>
-              <div className="config-cell">
-                <div className="config-cell-lbl">{t('config.decayMode')}</div>
-                <div className="config-cell-val">
-                  {status?.decay_mode === 'natural' ? t('config.decayModeNatural') : (status?.decay_mode || t('config.decayModeNatural'))}
-                </div>
-              </div>
-              <div className="config-cell">
-                <div className="config-cell-lbl">{t('config.storageDir')}</div>
-                <div className="config-cell-val config-cell-sm">{status?.buckets_dir || '—'}</div>
-              </div>
+              <button
+                type="button"
+                className="config-cell config-cell-clickable"
+                onClick={scrollToScenePreset}
+              >
+                <div className="config-cell-lbl">{t('config.activePreset')}</div>
+                <div className="config-cell-val">{activePresetShort}</div>
+              </button>
             </div>
+            <p className="config-hint">{t('config.decayExplainHint')}</p>
           </section>
 
           {/* ---- Memory Surfacing ---- */}
@@ -338,7 +361,7 @@ export function ConfigPage() {
             {surfaceMsg && <div className="config-hint" style={{ marginTop: '0.5rem' }}>{surfaceMsg}</div>}
           </section>
 
-          {/* ---- Extraction Sort ---- */}
+          {/* ---- Extraction Sort (product: narrative only) ---- */}
           <section className="config-section">
             <div className="config-section-title">{t('config.extractionSort')}</div>
             <div className="config-hint">{t('config.extractionHint')}</div>
@@ -351,6 +374,47 @@ export function ConfigPage() {
               >
                 {t('config.narrative')}
               </button>
+            </div>
+            {extractionSort !== 'narrative' && (
+              <div className="config-hint" style={{ marginTop: '0.5rem' }}>
+                {t('config.extractionDebugActive', {
+                  mode: extractionSort === 'timeline' ? t('config.timeline') : t('config.byTopic'),
+                })}
+              </div>
+            )}
+            {sortMsg && <div className="config-hint" style={{ marginTop: '0.5rem' }}>{sortMsg}</div>}
+          </section>
+
+          {/* ---- Memory budget (#42 / #38) ---- */}
+          <section className="config-section">
+            <div className="config-section-title">{t('config.memoryBudget')}</div>
+            <div className="config-hint">{t('config.memoryBudgetHint')}</div>
+            <MemoryBudgetPanel />
+          </section>
+
+          {/* ---- Scene presets ---- */}
+          <section className="config-section">
+            <div className="config-section-title">{t('config.scenePreset')}</div>
+            <ScenePresetPanel />
+          </section>
+
+          {/* ---- Conflict report (#39 / #38) ---- */}
+          <section className="config-section">
+            <div className="config-section-title">{t('config.conflicts')}</div>
+            <div className="config-hint">{t('config.conflictsHint')}</div>
+            <ConflictReportPanel />
+          </section>
+
+          {/* ---- Debug tools ---- */}
+          <section className="config-section config-debug-section">
+            <div className="config-section-title">{t('config.debugTools')}</div>
+            <div className="config-form-label">{t('config.surfacingPreview')}</div>
+            <SurfacingPreviewPanel />
+            <div className="config-form-label" style={{ marginTop: '1rem' }}>{t('config.budgetUsageDebug')}</div>
+            <BudgetUsageDebugPanel />
+            <div className="config-form-label" style={{ marginTop: '1rem' }}>{t('config.extractionDebug')}</div>
+            <div className="config-hint">{t('config.extractionDebugHint')}</div>
+            <div className="config-form" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: '0.75rem' }}>
               <button
                 type="button"
                 className={`filter-btn${extractionSort === 'timeline' ? ' active' : ''}`}
@@ -368,7 +432,12 @@ export function ConfigPage() {
                 {t('config.byTopic')}
               </button>
             </div>
-            {sortMsg && <div className="config-hint" style={{ marginTop: '0.5rem' }}>{sortMsg}</div>}
+            {status?.buckets_dir && (
+              <div className="config-hint" style={{ marginTop: '0.75rem' }}>
+                {t('config.storageDir')}: <code>{status.buckets_dir}</code>
+              </div>
+            )}
+            <TestPage embedded />
           </section>
 
           {/* ---- Password ---- */}

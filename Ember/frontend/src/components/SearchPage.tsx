@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { toast } from 'sonner'
 import { api, type BucketMeta, type BreathHit } from '../lib/api'
 import { useT } from '../contexts/LanguageContext'
 
-function mapBreathHitsToResults(hits: BreathHit[]): BreathHit[] {
+function mapQueryHitsToResults(hits: BreathHit[]): BreathHit[] {
   const maxScore = Math.max(...hits.map(h => h.retrieval_score ?? h.score ?? 0), 0.001)
   return hits.map(h => ({
     ...h,
@@ -13,23 +13,11 @@ function mapBreathHitsToResults(hits: BreathHit[]): BreathHit[] {
 
 export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> & { id: string }) => void }) {
   const { t } = useT()
-  const [query,   setQuery]   = useState('')
+  const [query, setQuery] = useState('')
   const [results, setResults] = useState<BreathHit[]>([])
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
-  const [surfacingMode, setSurfacingMode] = useState(false)
   const [matchMode, setMatchMode] = useState<'fuzzy' | 'exact'>('fuzzy')
-
-  function networkTypeLabel(type: string): string {
-    switch (type) {
-      case 'dynamic':   return t('search.typeDynamic')
-      case 'permanent': return t('search.typePermanent')
-      case 'feel':      return 'feel'
-      case 'chain':     return t('search.typeChain')
-      case 'archived':  return t('search.typeArchived')
-      default:          return type
-    }
-  }
 
   useEffect(() => {
     api.memoryMatchSettings()
@@ -37,51 +25,18 @@ export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> 
       .catch(e => toast.error(e instanceof Error ? e.message : t('common.loadFailed')))
   }, [t])
 
-  const loadSurfacing = useCallback(async () => {
-    setLoading(true)
-    setSearched(true)
-    setSurfacingMode(true)
-    try {
-      const data = await api.breath({ query: '', top_k: 30 })
-      const hits: BreathHit[] = (data?.hits ?? data?.results ?? []).map((h: BreathHit) => ({
-        id: h.id,
-        name: h.name || h.title,
-        title: h.title,
-        content_preview: h.content_preview || h.summary,
-        summary: h.summary,
-        timestamp: h.timestamp,
-        chain_id: h.chain_id,
-        node_index: h.node_index,
-        score: h.score,
-        retrieval_score: h.retrieval_score ?? h.score,
-        type: h.type,
-        valence: h.valence,
-        arousal: h.arousal,
-        last_active: h.last_active,
-      }))
-      setResults(mapBreathHitsToResults(hits))
-    } catch {
-      setResults([])
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    loadSurfacing()
-  }, [loadSurfacing])
-
   async function handleSearch() {
     const q = query.trim()
-    if (!q) {
-      await loadSurfacing()
-      return
-    }
+    if (!q) return
     setLoading(true)
     setSearched(true)
-    setSurfacingMode(false)
     try {
-      const data = await api.queryMemories(q, { limit: 30, match_mode: matchMode })
+      const data = await api.queryMemories(q, {
+        limit: 30,
+        match_mode: matchMode,
+        semantic: false,
+        timeoutMs: 90000,
+      })
       const hits: BreathHit[] = (data?.hits ?? []).map(h => ({
         id: h.id,
         name: h.title || h.name,
@@ -96,9 +51,11 @@ export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> 
         match_mode: h.match_mode,
         source: h.source,
       }))
-      setResults(mapBreathHitsToResults(hits))
-    } catch {
+      setResults(mapQueryHitsToResults(hits))
+    } catch (e: unknown) {
       setResults([])
+      const msg = e instanceof Error ? e.message : t('common.loadFailed')
+      toast.error(msg === 'search timeout' ? t('search.timeout') : msg)
     } finally {
       setLoading(false)
     }
@@ -112,18 +69,18 @@ export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> 
   }
 
   return (
-    <div className="page search-page">
+    <div className="search-page search-page--explore">
       <div className="search-header">
-        <div className="search-subtitle">{t('search.subtitle')}</div>
+        <div className="search-subtitle">{t('search.exploreSubtitle')}</div>
         <div className="search-bar">
           <input
             className="search-input"
             placeholder={t('search.placeholder')}
             value={query}
             onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') handleSearch() }}
+            onKeyDown={e => { if (e.key === 'Enter') void handleSearch() }}
           />
-          <button className="search-btn" onClick={handleSearch} disabled={loading}>
+          <button className="search-btn" onClick={() => void handleSearch()} disabled={loading || !query.trim()}>
             {loading ? '…' : t('search.query')}
           </button>
         </div>
@@ -142,23 +99,17 @@ export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> 
           >
             {t('search.exactMatch')}
           </button>
-          <span className="config-hint" style={{ alignSelf: 'center' }} dangerouslySetInnerHTML={{ __html: t('search.hint') }} />
         </div>
-        {surfacingMode && !loading && (
-          <div className="search-surfacing-hint">{t('search.surfacingMode')}</div>
-        )}
       </div>
 
-      {loading && (
-        <div className="loading-text">
-          {surfacingMode && !query.trim() ? t('search.loadingSurfacing') : t('search.searching')}
-        </div>
-      )}
+      {loading && <div className="loading-text">{t('search.searching')}</div>}
 
       {!loading && searched && results.length === 0 && (
-        <div className="loading-text">
-          {surfacingMode ? t('search.noSurfacing') : t('search.noResults')}
-        </div>
+        <div className="loading-text">{t('search.noResults')}</div>
+      )}
+
+      {!loading && !searched && (
+        <div className="loading-text config-hint">{t('search.exploreHint')}</div>
       )}
 
       {!loading && results.length > 0 && (
@@ -170,9 +121,7 @@ export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> 
                 <div className="search-result-top">
                   <span className="search-result-title">{r.name || r.id}</span>
                   <span className="search-result-va">
-                    {surfacingMode
-                      ? (r.type ? networkTypeLabel(r.type) : t('search.surfaced'))
-                      : (r.chain_id ? t('common.chainLabel', { id: r.chain_id }) : (r.source || ''))}
+                    {r.chain_id ? t('common.chainLabel', { id: r.chain_id }) : (r.source || '')}
                   </span>
                 </div>
                 {r.timestamp && (

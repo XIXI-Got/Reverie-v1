@@ -269,9 +269,6 @@ export function MemoryGroupList({
   onToggleExpand,
   onOpenGroup,
   onImportClick,
-  onBackfillClick,
-  backfillLoading,
-  backfillPolling,
 }: {
   groups: MemoryGroupSummary[]
   loading: boolean
@@ -281,15 +278,26 @@ export function MemoryGroupList({
   onToggleExpand: (group: MemoryGroupSummary, e: React.MouseEvent) => void
   onOpenGroup: (group: MemoryGroupSummary) => void
   onImportClick: () => void
-  onBackfillClick: () => void
-  backfillLoading?: boolean
-  backfillPolling?: boolean
 }) {
   const { t } = useT()
-  const backfillBusy = backfillLoading || backfillPolling
   const [sectionExpanded, setSectionExpanded] = useState<Record<string, boolean>>(loadCollectionExpanded)
 
   const { uncategorized, collections } = useMemo(() => partitionGroups(groups), [groups])
+
+  const listStats = useMemo(() => {
+    const totalMemories = groups.reduce(
+      (sum, g) => sum + (g.memory_count ?? g.card_count ?? 0),
+      0,
+    )
+    let latest: string | null = null
+    for (const g of groups) {
+      if (!g.updated) continue
+      if (!latest || new Date(g.updated).getTime() > new Date(latest).getTime()) {
+        latest = g.updated
+      }
+    }
+    return { totalMemories, groupCount: groups.length, latest }
+  }, [groups])
 
   const toggleSection = useCallback((name: string) => {
     setSectionExpanded(prev => {
@@ -306,18 +314,29 @@ export function MemoryGroupList({
 
   return (
     <>
+      <div className="stats-row memory-group-list-stats">
+        <div className="stat-block">
+          <div className="stat-label">{t('memories.totalCount')}</div>
+          <div className="stat-num">{loading ? '…' : listStats.totalMemories}</div>
+          <div className="stat-sub">{t('common.memoriesUnit')}</div>
+        </div>
+        <div className="stat-block">
+          <div className="stat-label">{t('memories.groupCountLabel')}</div>
+          <div className="stat-num">{loading ? '…' : listStats.groupCount}</div>
+          <div className="stat-sub">{t('memories.groupCountUnit')}</div>
+        </div>
+        {listStats.latest && (
+          <div className="stat-block">
+            <div className="stat-label">{t('memories.latestUpdate')}</div>
+            <div className="stat-num-date">{timeAgo(listStats.latest, t('memories.justNow'))}</div>
+          </div>
+        )}
+      </div>
+
       <div className="filter-bar">
         <button type="button" className="filter-btn active">{t('common.all')}</button>
         <button type="button" className="filter-btn filter-btn-seed" onClick={onImportClick}>
           {t('memories.importMemory')}
-        </button>
-        <button
-          type="button"
-          className="filter-btn"
-          disabled={backfillBusy}
-          onClick={onBackfillClick}
-        >
-          {backfillPolling ? t('memories.backfillInProgress') : t('memories.backfillSlice')}
         </button>
       </div>
 

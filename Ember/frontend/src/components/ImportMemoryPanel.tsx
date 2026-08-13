@@ -1,10 +1,13 @@
 import { useEffect, useState, useRef } from 'react'
 import { useT } from '../contexts/LanguageContext'
-import { api, type ImportConversationResult } from '../lib/api'
+import { api, type ImportConversationResult, type StyleCalibration, type StyleProfile } from '../lib/api'
+import { submitConversationImport } from '../lib/importConversation'
 import { useMemoryChainsQuery } from '../lib/queries'
+import { PersonaCalibrationLab } from './PersonaCalibrationLab'
 
 type Props = {
-  onClose: () => void
+  onClose?: () => void
+  embedded?: boolean
   batchGroupId?: string | null
   onImported?: (result: ImportConversationResult) => void
   onViewGroup?: (groupId: string) => void
@@ -24,6 +27,7 @@ function sliceStatusLabel(status: string | undefined, t: (key: string) => string
 
 export function ImportMemoryPanel({
   onClose,
+  embedded = false,
   batchGroupId,
   onImported,
   onViewGroup,
@@ -35,6 +39,9 @@ export function ImportMemoryPanel({
   const [groupLabel, setGroupLabel] = useState('')
   const [collection, setCollection] = useState('')
   const [sourceRef, setSourceRef] = useState('')
+  const [conversationDate, setConversationDate] = useState('')
+  const [dateRangeStart, setDateRangeStart] = useState('')
+  const [dateRangeEnd, setDateRangeEnd] = useState('')
   const [applySlice, setApplySlice] = useState(true)
   const [importing, setImporting] = useState(false)
   const [slicing, setSlicing] = useState(false)
@@ -43,6 +50,10 @@ export function ImportMemoryPanel({
   const [toneAnchorEdit, setToneAnchorEdit] = useState('')
   const [savingStyle, setSavingStyle] = useState(false)
   const [styleSaveMsg, setStyleSaveMsg] = useState('')
+  const [calibrating, setCalibrating] = useState(false)
+  const [applyingCal, setApplyingCal] = useState(false)
+  const [calibMsg, setCalibMsg] = useState('')
+  const [calibration, setCalibration] = useState<StyleCalibration | null>(null)
   const [batchDir, setBatchDir] = useState('')
   const [batchFiles, setBatchFiles] = useState<File[]>([])
   const [batchImporting, setBatchImporting] = useState(false)
@@ -50,6 +61,10 @@ export function ImportMemoryPanel({
   const [batchCollection, setBatchCollection] = useState('')
   const [batchMsg, setBatchMsg] = useState('')
   const batchInputRef = useRef<HTMLInputElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [runPersonaCalibration, setRunPersonaCalibration] = useState(false)
+  const [personaLabGroupId, setPersonaLabGroupId] = useState<string | null>(null)
   const [pollChainId, setPollChainId] = useState<string | null>(null)
   const [pollGroupId, setPollGroupId] = useState<string | null>(null)
 
@@ -88,24 +103,35 @@ export function ImportMemoryPanel({
 
   async function handleSubmit() {
     const body = text.trim()
-    if (!body || importing) return
+    const hasGroup = Boolean(batchGroupId || groupLabel.trim())
+    if (!body || !hasGroup || importing) return
     setImporting(true)
     setError('')
     setPollChainId(null)
     setPollGroupId(null)
     try {
-      const res = await api.importConversation({
+      const res = await submitConversationImport({
         text: body,
-        ...(title.trim() ? { title: title.trim() } : {}),
-        ...(groupLabel.trim() ? { memory_group_label: groupLabel.trim() } : {}),
-        ...(batchGroupId ? { memory_group_id: batchGroupId } : {}),
-        ...(sourceRef.trim() ? { source_ref: sourceRef.trim() } : {}),
-        ...(collection.trim() ? { collection: collection.trim() } : {}),
-        apply_slice: applySlice,
+        title: title.trim(),
+        groupLabel: groupLabel.trim(),
+        memoryGroupId: batchGroupId ?? undefined,
+        sourceRef: sourceRef.trim(),
+        collection: collection.trim(),
+        conversationDate: conversationDate.trim(),
+        dateRangeStart: dateRangeStart.trim(),
+        dateRangeEnd: dateRangeEnd.trim(),
+        applySlice,
       })
       setResult(res)
       const sp = res.style_profile ?? res.memory_group?.style_profile
       setToneAnchorEdit(sp?.tone_anchor ?? '')
+      setCalibration(sp?.calibration ?? null)
+      setCalibMsg('')
+      if (runPersonaCalibration && res.memory_group_id) {
+        setPersonaLabGroupId(res.memory_group_id)
+      } else {
+        setPersonaLabGroupId(null)
+      }
       onImported?.(res)
 
       if (
@@ -191,11 +217,60 @@ export function ImportMemoryPanel({
           ? { ...prev.memory_group, style_profile: sp ?? prev.memory_group.style_profile }
           : prev.memory_group,
       } : prev)
+      if (sp?.calibration) setCalibration(sp.calibration)
       setStyleSaveMsg(t('common.saved'))
     } catch (e: unknown) {
       setStyleSaveMsg(e instanceof Error ? e.message : t('common.saveFailed'))
     } finally {
       setSavingStyle(false)
+    }
+  }
+
+  function patchStyleResult(sp: StyleProfile | null | undefined) {
+    if (!sp) return
+    setResult(prev => prev ? {
+      ...prev,
+      style_profile: sp,
+      memory_group: prev.memory_group
+        ? { ...prev.memory_group, style_profile: sp }
+        : prev.memory_group,
+    } : prev)
+    setToneAnchorEdit(sp.tone_anchor ?? '')
+    setCalibration(sp.calibration ?? null)
+  }
+
+  async function handleCalibrate() {
+    const gid = result?.memory_group_id
+    if (!gid || calibrating) return
+    setCalibrating(true)
+    setCalibMsg('')
+    try {
+      const res = await api.calibrateGroupStyle(gid, text.trim() || undefined)
+      const sp = res.style_profile ?? res.memory_group?.style_profile
+      patchStyleResult(sp ?? undefined)
+      setCalibration(res.calibration ?? sp?.calibration ?? null)
+      setCalibMsg(t('import.calibratePending'))
+    } catch (e: unknown) {
+      setCalibMsg(e instanceof Error ? e.message : t('import.calibrateFailed'))
+    } finally {
+      setCalibrating(false)
+    }
+  }
+
+  async function handleApplyCal(action: 'apply' | 'reject') {
+    const gid = result?.memory_group_id
+    if (!gid || applyingCal) return
+    setApplyingCal(true)
+    setCalibMsg('')
+    try {
+      const res = await api.applyGroupStyle(gid, action)
+      const sp = res.style_profile ?? res.memory_group?.style_profile
+      patchStyleResult(sp ?? undefined)
+      setCalibMsg(action === 'apply' ? t('common.saved') : t('import.calibrateReject'))
+    } catch (e: unknown) {
+      setCalibMsg(e instanceof Error ? e.message : t('common.saveFailed'))
+    } finally {
+      setApplyingCal(false)
     }
   }
 
@@ -206,10 +281,12 @@ export function ImportMemoryPanel({
     const detectedStyle = result.style_profile ?? result.memory_group?.style_profile
 
     return (
-      <div className="import-memory-panel">
+      <div className={`import-memory-panel${embedded ? ' import-memory-panel--embedded' : ''}`}>
         <div className="import-memory-head">
           <h2 className="import-memory-title">{busy ? t('import.titleSlicing') : t('import.titleDone')}</h2>
-          <button type="button" className="import-memory-close" onClick={onClose}>✕</button>
+          {onClose && (
+            <button type="button" className="import-memory-close" onClick={onClose}>✕</button>
+          )}
         </div>
         <div className="import-result-grid">
           <div className="import-result-cell">
@@ -267,151 +344,326 @@ export function ImportMemoryPanel({
             >
               {savingStyle ? t('import.savingStyle') : t('import.saveStyle')}
             </button>
+            <button
+              type="button"
+              className="detail-action-btn"
+              disabled={!gid || calibrating}
+              onClick={() => { void handleCalibrate() }}
+              title={t('import.calibrateHint')}
+            >
+              {calibrating ? t('import.calibrating') : t('import.calibrate')}
+            </button>
             {styleSaveMsg && <span className="import-style-save-msg">{styleSaveMsg}</span>}
+            {calibMsg && <span className="import-style-save-msg">{calibMsg}</span>}
           </div>
+          {calibration?.status === 'pending_confirm' && (
+            <div className="import-calib-report">
+              <div className="import-result-lbl">
+                {t('import.calibratePending')}
+                {typeof calibration.score === 'number' && (
+                  <span> · {t('import.calibrateScore')} {Math.round(calibration.score)}</span>
+                )}
+              </div>
+              {(calibration.below_min_score
+                || (typeof calibration.score === 'number'
+                  && typeof calibration.min_score_to_apply === 'number'
+                  && calibration.score < calibration.min_score_to_apply)) && (
+                <p className="import-memory-hint import-calib-warn">{t('import.calibrateBelowMin')}</p>
+              )}
+              {typeof calibration.skipped_holdout === 'number' && calibration.skipped_holdout > 0 && (
+                <p className="import-memory-hint">
+                  {t('import.calibrateSkippedHoldout')}: {calibration.skipped_holdout}
+                </p>
+              )}
+              {calibration.pending_tone_anchor && (
+                <p className="import-style-detected">{calibration.pending_tone_anchor}</p>
+              )}
+              {calibration.dimensions && Object.keys(calibration.dimensions).length > 0 && (
+                <div className="import-calib-dims">
+                  <span className="import-result-lbl">{t('import.calibrateDims')}</span>
+                  <ul>
+                    {Object.entries(calibration.dimensions).slice(0, 8).map(([k, v]) => (
+                      <li key={k}>{k}: {Math.round(Number(v))}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {(calibration.samples || []).slice(0, 2).map((s, i) => (
+                <div key={i} className="import-calib-sample">
+                  {s.user && <p className="import-memory-hint">Q: {s.user}</p>}
+                  <div className="import-calib-pair">
+                    <div>
+                      <div className="import-result-lbl">{t('import.calibrateRef')}</div>
+                      <p>{s.reference}</p>
+                    </div>
+                    <div>
+                      <div className="import-result-lbl">{t('import.calibrateTrial')}</div>
+                      <p>{s.trial}</p>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              <div className="import-style-actions">
+                <button
+                  type="button"
+                  className="detail-action-btn memory-card-start-chat"
+                  disabled={applyingCal}
+                  onClick={() => { void handleApplyCal('apply') }}
+                >
+                  {t('import.calibrateApply')}
+                </button>
+                <button
+                  type="button"
+                  className="detail-action-btn"
+                  disabled={applyingCal}
+                  onClick={() => { void handleApplyCal('reject') }}
+                >
+                  {t('import.calibrateReject')}
+                </button>
+                <button
+                  type="button"
+                  className="detail-action-btn"
+                  disabled={calibrating}
+                  onClick={() => { void handleCalibrate() }}
+                >
+                  {t('import.calibrateRerun')}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         <p className="import-memory-hint">{t('import.noAutoChat')}</p>
+        {personaLabGroupId && (
+          <div className="import-persona-lab" style={{ marginTop: '1rem' }}>
+            <div className="import-result-lbl">{t('import.personaCalibrationLab')}</div>
+            <PersonaCalibrationLab lockedGroupId={personaLabGroupId} />
+          </div>
+        )}
         <div className="detail-actions">
           {gid && onViewGroup && (
             <button type="button" className="detail-action-btn" onClick={() => onViewGroup(gid)}>
               {t('import.viewGroup')}
             </button>
           )}
-          <button type="button" className="detail-action-btn" onClick={onClose}>{t('common.close')}</button>
+          {onClose && (
+            <button type="button" className="detail-action-btn" onClick={onClose}>{t('common.close')}</button>
+          )}
         </div>
       </div>
     )
   }
 
   return (
-    <div className="import-memory-panel">
+    <div className={`import-memory-panel${embedded ? ' import-memory-panel--embedded' : ''}`}>
       <div className="import-memory-head">
         <h2 className="import-memory-title">{t('import.title')}</h2>
-        <button type="button" className="import-memory-close" onClick={onClose}>✕</button>
+        {onClose && (
+          <button type="button" className="import-memory-close" onClick={onClose}>✕</button>
+        )}
       </div>
       <p className="import-memory-hint">{t('import.description')}</p>
+
+      <label className="import-field">
+        <span>{t('import.groupNameRequired')}</span>
+        <input
+          className="import-input"
+          placeholder={t('import.groupPlaceholder')}
+          value={groupLabel}
+          onChange={e => setGroupLabel(e.target.value)}
+          required
+        />
+      </label>
+
       <label className="import-field">
         <span>{t('import.conversationText')}</span>
         <textarea
           className="import-textarea"
-          rows={12}
+          rows={10}
           placeholder={t('import.textPlaceholder')}
           value={text}
           onChange={e => setText(e.target.value)}
         />
       </label>
+
       <div className="import-field-row">
-        <label className="import-field">
-          <span>{t('import.chainTitle')}</span>
-          <input className="import-input" value={title} onChange={e => setTitle(e.target.value)} />
-        </label>
-        <label className="import-field">
-          <span>{t('import.groupName')}</span>
-          <input
-            className="import-input"
-            placeholder={t('import.groupPlaceholder')}
-            value={groupLabel}
-            onChange={e => setGroupLabel(e.target.value)}
-          />
-        </label>
-      </div>
-      <label className="import-field">
-        <span>{t('import.sourceFilename')}</span>
-        <input className="import-input" value={sourceRef} onChange={e => setSourceRef(e.target.value)} />
-      </label>
-      <label className="import-field">
-        <span>{t('import.collection')}</span>
-        <input
-          className="import-input"
-          placeholder={t('import.collectionPlaceholder')}
-          value={collection}
-          onChange={e => setCollection(e.target.value)}
-        />
-      </label>
-      <label className="import-checkbox">
-        <input type="checkbox" checked={applySlice} onChange={e => setApplySlice(e.target.checked)} />
-        {t('import.autoSlice')}
-      </label>
-      {/* ── Batch directory import ── */}
-      <div className="import-batch-section">
-        <hr className="import-batch-divider" />
-        <h3 className="import-memory-hint" style={{ fontWeight: 600, marginBottom: '0.5rem' }}>{t('import.batchTitle')}</h3>
-        <p className="import-memory-hint" style={{ fontSize: '0.85rem' }}>{t('import.batchHint')}</p>
-        <div className="import-field-row" style={{ marginTop: '0.75rem' }}>
-          <button
-            type="button"
-            className="detail-action-btn"
-            style={{ flex: 1 }}
-            onClick={() => batchInputRef.current?.click()}
-          >
-            {batchFiles.length > 0
-              ? t('import.filesSelected', { n: batchFiles.length })
-              : t('import.chooseFolder')}
-          </button>
-          <input
-            ref={batchInputRef}
-            type="file"
-            // @ts-ignore webkitdirectory is widely supported
-            webkitdirectory=""
-            directory=""
-            multiple
-            style={{ display: 'none' }}
-            onChange={e => {
-              const files = Array.from(e.target.files || [])
-              setBatchFiles(files)
-              if (files.length > 0) {
-                // infer folder name from first file's relative path
-                const rel = files[0].webkitRelativePath || files[0].name
-                const folder = rel.split('/')[0] || ''
-                setBatchDir(folder)
-              }
-            }}
-          />
-          {batchFiles.length > 0 && (
-            <button
-              type="button"
-              className="detail-action-btn"
-              style={{ minWidth: 'auto', padding: '0 0.75rem' }}
-              onClick={() => { setBatchFiles([]); setBatchDir('') }}
-              title={t('common.clear')}
-            >✕</button>
-          )}
-        </div>
-        <label className="import-checkbox">
-          <input type="checkbox" checked={batchApplySlice} onChange={e => setBatchApplySlice(e.target.checked)} />
-          {t('import.autoSlice')}
-        </label>
-        <label className="import-field" style={{ marginTop: '0.5rem' }}>
-          <span>{t('import.collection')}</span>
-          <input
-            className="import-input"
-            placeholder={t('import.collectionPlaceholder')}
-            value={batchCollection}
-            onChange={e => setBatchCollection(e.target.value)}
-          />
-        </label>
-        {batchMsg && <div className="chat-hint" style={{ marginTop: '0.5rem' }}>{batchMsg}</div>}
         <button
           type="button"
-          className="detail-action-btn memory-card-start-chat"
-          disabled={(batchFiles.length === 0 && !batchDir.trim()) || batchImporting}
-          style={{ marginTop: '0.75rem' }}
-          onClick={handleBatchImport}
+          className="detail-action-btn"
+          onClick={() => fileInputRef.current?.click()}
         >
-          {batchImporting ? t('import.batchImporting') : t('import.batchStart')}
+          {t('import.chooseFile')}
         </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".txt,.md,.json,.csv,.log"
+          style={{ display: 'none' }}
+          onChange={e => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (!file) return
+            const reader = new FileReader()
+            reader.onload = () => {
+              const content = String(reader.result || '')
+              setText(content)
+              if (!sourceRef.trim()) setSourceRef(file.name)
+            }
+            reader.readAsText(file)
+          }}
+        />
       </div>
+
+      <button
+        type="button"
+        className="import-advanced-toggle"
+        aria-expanded={advancedOpen}
+        onClick={() => setAdvancedOpen(o => !o)}
+      >
+        <span className={`import-advanced-chevron${advancedOpen ? ' open' : ''}`} aria-hidden>▸</span>
+        {t('import.advancedOptions')}
+      </button>
+
+      {advancedOpen && (
+        <div className="import-advanced-panel">
+          <label className="import-field">
+            <span>{t('import.chainTitle')}</span>
+            <input className="import-input" value={title} onChange={e => setTitle(e.target.value)} />
+          </label>
+          <label className="import-field">
+            <span>{t('import.sourceFilename')}</span>
+            <input className="import-input" value={sourceRef} onChange={e => setSourceRef(e.target.value)} />
+          </label>
+          <label className="import-field">
+            <span>{t('import.collection')}</span>
+            <input
+              className="import-input"
+              placeholder={t('import.collectionPlaceholder')}
+              value={collection}
+              onChange={e => setCollection(e.target.value)}
+            />
+          </label>
+          <div className="import-field-row">
+            <label className="import-field">
+              <span>{t('import.conversationDate')}</span>
+              <input
+                className="import-input"
+                type="date"
+                value={conversationDate}
+                onChange={e => setConversationDate(e.target.value)}
+              />
+            </label>
+            <label className="import-field">
+              <span>{t('import.dateRangeStart')}</span>
+              <input
+                className="import-input"
+                type="date"
+                value={dateRangeStart}
+                onChange={e => setDateRangeStart(e.target.value)}
+              />
+            </label>
+            <label className="import-field">
+              <span>{t('import.dateRangeEnd')}</span>
+              <input
+                className="import-input"
+                type="date"
+                value={dateRangeEnd}
+                onChange={e => setDateRangeEnd(e.target.value)}
+              />
+            </label>
+          </div>
+          <p className="import-memory-hint" style={{ fontSize: '0.85rem' }}>
+            {t('import.conversationDateHint')}
+          </p>
+          <label className="import-checkbox">
+            <input type="checkbox" checked={applySlice} onChange={e => setApplySlice(e.target.checked)} />
+            {t('import.autoSlice')}
+          </label>
+          <label className="import-checkbox">
+            <input
+              type="checkbox"
+              checked={runPersonaCalibration}
+              onChange={e => setRunPersonaCalibration(e.target.checked)}
+            />
+            {t('import.runPersonaCalibration')}
+          </label>
+          <p className="import-memory-hint" style={{ fontSize: '0.85rem' }}>
+            {t('import.runPersonaCalibrationHint')}
+          </p>
+
+          <div className="import-batch-section">
+            <hr className="import-batch-divider" />
+            <h3 className="import-memory-hint" style={{ fontWeight: 600, marginBottom: '0.5rem' }}>{t('import.batchTitle')}</h3>
+            <p className="import-memory-hint" style={{ fontSize: '0.85rem' }}>{t('import.batchHint')}</p>
+            <div className="import-field-row" style={{ marginTop: '0.75rem' }}>
+              <button
+                type="button"
+                className="detail-action-btn"
+                style={{ flex: 1 }}
+                onClick={() => batchInputRef.current?.click()}
+              >
+                {batchFiles.length > 0
+                  ? t('import.filesSelected', { n: batchFiles.length })
+                  : t('import.chooseFolder')}
+              </button>
+              <input
+                ref={batchInputRef}
+                type="file"
+                // @ts-expect-error webkitdirectory
+                webkitdirectory=""
+                directory=""
+                multiple
+                style={{ display: 'none' }}
+                onChange={e => {
+                  const files = Array.from(e.target.files || [])
+                  setBatchFiles(files)
+                  if (files.length > 0) {
+                    const rel = files[0].webkitRelativePath || files[0].name
+                    const folder = rel.split('/')[0] || ''
+                    setBatchDir(folder)
+                  }
+                }}
+              />
+            </div>
+            <label className="import-checkbox">
+              <input type="checkbox" checked={batchApplySlice} onChange={e => setBatchApplySlice(e.target.checked)} />
+              {t('import.autoSlice')}
+            </label>
+            <label className="import-field" style={{ marginTop: '0.5rem' }}>
+              <span>{t('import.collection')}</span>
+              <input
+                className="import-input"
+                placeholder={t('import.collectionPlaceholder')}
+                value={batchCollection}
+                onChange={e => setBatchCollection(e.target.value)}
+              />
+            </label>
+            {batchMsg && <div className="chat-hint" style={{ marginTop: '0.5rem' }}>{batchMsg}</div>}
+            <button
+              type="button"
+              className="detail-action-btn memory-card-start-chat"
+              disabled={(batchFiles.length === 0 && !batchDir.trim()) || batchImporting}
+              style={{ marginTop: '0.75rem' }}
+              onClick={handleBatchImport}
+            >
+              {batchImporting ? t('import.batchImporting') : t('import.batchStart')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {error && <div className="chat-error">{error}</div>}
       <div className="detail-actions">
         <button
           type="button"
           className="detail-action-btn memory-card-start-chat"
-          disabled={!text.trim() || importing}
+          disabled={!text.trim() || !(batchGroupId || groupLabel.trim()) || importing}
           onClick={handleSubmit}
         >
           {importing ? t('import.importing') : t('import.startImport')}
         </button>
-        <button type="button" className="detail-action-btn" onClick={onClose}>{t('common.cancel')}</button>
+        {onClose && (
+          <button type="button" className="detail-action-btn" onClick={onClose}>{t('common.cancel')}</button>
+        )}
       </div>
     </div>
   )

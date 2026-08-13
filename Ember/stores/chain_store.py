@@ -145,16 +145,16 @@ class ChainStore:
             line = f"节点{idx}"
             if topics:
                 line += f"({topics})"
-            body = (n.get("content") or "").strip()
+            body = str(n.get("content") or "").replace("\r\n", "\n").replace("\r", "\n").strip()
             if len(body) > 600:
                 body = body[:600] + "…"
-            chunk = f"{line}: {body}"
+            chunk = f"{line}\n{body}" if body else line
             if used + len(chunk) > max_chars:
                 parts.append(f"…(节点{idx}起省略)")
                 break
             parts.append(chunk)
-            used += len(chunk)
-        return "\n".join(parts)
+            used += len(chunk) + 2
+        return "\n\n".join(parts)
 
     def format_nodes_text(
         self,

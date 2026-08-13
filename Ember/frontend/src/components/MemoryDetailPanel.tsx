@@ -11,11 +11,15 @@ export function MemoryDetail({
   onClose,
   onNavigate,
   onUpdated,
+  variant = 'modal',
+  hideTraceActions = false,
 }: {
   bucket: BucketMeta
   onClose: () => void
   onNavigate: (id: string) => void
   onUpdated: () => void
+  variant?: 'modal' | 'embedded'
+  hideTraceActions?: boolean
 }) {
   const { t } = useT()
   const queryClient = useQueryClient()
@@ -37,7 +41,7 @@ export function MemoryDetail({
   }
 
   const meta = (detail ?? bucket) as MemoryDetailResponse & BucketMeta
-  const content = detail?.content ?? bucket.content ?? ''
+  const content = detail?.content ?? bucket.content ?? bucket.content_preview ?? ''
   const v = meta.valence ?? bucket.valence ?? 0.5
   const a = meta.arousal ?? bucket.arousal ?? 0.3
   const vPos = Math.round(v * 100)
@@ -62,9 +66,8 @@ export function MemoryDetail({
     ) },
   ]
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-panel" onClick={e => e.stopPropagation()}>
+  const inner = (
+    <>
         <div className="modal-header">
           <button className="modal-close" onClick={onClose}>✕</button>
           <span className="modal-icon">{icon}</span>
@@ -153,6 +156,7 @@ export function MemoryDetail({
                 </div>
               )}
 
+              {!hideTraceActions && (
               <div className="detail-actions">
                 <button
                   type="button"
@@ -171,9 +175,27 @@ export function MemoryDetail({
                   {meta.resolved ? t('memoryDetail.reactivate') : t('memoryDetail.markResolved')}
                 </button>
               </div>
+              )}
             </>
           )}
         </div>
+    </>
+  )
+
+  if (variant === 'embedded') {
+    return (
+      <aside className="memory-detail-sidebar">
+        <div className="memory-detail-sidebar-inner modal-panel embedded">
+          {inner}
+        </div>
+      </aside>
+    )
+  }
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" onClick={e => e.stopPropagation()}>
+        {inner}
       </div>
     </div>
   )

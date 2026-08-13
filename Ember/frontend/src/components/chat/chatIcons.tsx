@@ -6,6 +6,22 @@ export function IconPlus() {
   )
 }
 
+export function IconSendUp() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden>
+      <path d="M9 14V4.5M5 8l4-4 4 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+export function IconStopSquare() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden>
+      <rect x="2.5" y="2.5" width="9" height="9" rx="1.2" />
+    </svg>
+  )
+}
+
 export function IconChat() {
   return (
     <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden>

@@ -166,6 +166,8 @@ def verify_any_password(password: str, config: dict | None = None) -> bool:
     from env_config import get_env
     env_pwd = get_env("REVERIE_DASHBOARD_PASSWORD")
     if env_pwd:
+        if len(password) != len(env_pwd):
+            return False
         return hmac.compare_digest(password, env_pwd)
     stored = load_password_hash(config)
     if not stored:

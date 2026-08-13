@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useT } from '../contexts/LanguageContext'
 import { api, DEFAULT_LIVE_GROUP_ID, type MemoryGroupSummary } from '../lib/api'
+import { submitConversationImport } from '../lib/importConversation'
 import { MemoryGroupPicker } from './MemoryGroupPicker'
 
 type ImportTarget = 'new' | 'existing'
@@ -53,16 +54,13 @@ export function ChatMemoryImportPanel({ onClose, onImported }: Props) {
       if (target === 'existing' && pendingGroupId && selectedGroupFull) {
         await api.clearGroupImportedChain(pendingGroupId)
       }
-      const res = await api.importConversation({
+      const res = await submitConversationImport({
         text: text.trim(),
-        ...(title.trim() ? { title: title.trim() } : {}),
-        ...(target === 'existing' && pendingGroupId
-          ? { memory_group_id: pendingGroupId }
-          : groupLabel.trim()
-            ? { memory_group_label: groupLabel.trim() }
-            : {}),
-        ...(sourceRef.trim() ? { source_ref: sourceRef.trim() } : {}),
-        apply_slice: applySlice,
+        title: title.trim(),
+        memoryGroupId: target === 'existing' ? pendingGroupId ?? undefined : undefined,
+        groupLabel: target === 'new' ? groupLabel.trim() : undefined,
+        sourceRef: sourceRef.trim(),
+        applySlice,
       })
       const gid = res.memory_group_id
       const label = res.memory_group?.label || pendingGroup?.label || groupLabel || gid

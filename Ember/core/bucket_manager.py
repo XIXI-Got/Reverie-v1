@@ -155,6 +155,24 @@ class BucketManager:
             else None
         )
 
+        # --- Auto-detect index inflation: rebuild if index >> actual files ---
+        if self.meta_index and os.path.isdir(self.base_dir):
+            try:
+                file_count = sum(
+                    1 for p in self._iter_bucket_file_paths(include_archive=False)
+                )
+                idx_count = self.meta_index.row_count(include_archive=False)
+                if idx_count > 0 and (file_count == 0 or idx_count > file_count * 1.5):
+                    logger.warning(
+                        f"bucket_meta index inflated: {idx_count} entries vs {file_count} files; rebuilding"
+                    )
+                    self.meta_index.rebuild(
+                        self._collect_list_entries(include_archive=False)
+                    )
+                    logger.info("bucket_meta index rebuilt after inflation detected")
+            except Exception as e:
+                logger.warning(f"bucket_meta auto-detect skipped: {e}")
+
         # --- T11: memory correction / feedback loop ---
         mem_fb = (config.get("memory", {}) or {}).get("feedback", {}) or {}
         know_fb = config.get("knowledge", {}) or {}

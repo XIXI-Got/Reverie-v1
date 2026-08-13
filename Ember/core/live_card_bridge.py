@@ -25,9 +25,10 @@ def clear_state(conv_id: str) -> None:
 
 _CATEGORY_MAP = {
     "personal": "个人记忆",
-    "technical": "技术知识",
-    "opinion": "观点讨论",
-    "project": "技术知识",
+    "technical": "技术记忆",
+    "work": "工作记忆",
+    "opinion": "工作记忆",
+    "project": "工作记忆",
     "uncategorized": "未分类",
 }
 
@@ -37,11 +38,12 @@ TOPIC_SEEDS = {
                  "情绪", "心情", "累", "困", "饿", "家里", "回忆"],
     "technical": ["代码", "bug", "部署", "API", "数据", "设计", "前端",
                   "后端", "架构", "性能", "测试", "重构", "优化",
-                  "接口", "数据库", "服务", "配置", "环境", "编译", "调试"],
-    "opinion": ["觉得", "应该", "建议", "想法", "对比", "选择", "决定",
-                "考虑", "推荐", "方案", "可能", "也许", "不同", "意见"],
-    "project": ["项目", "进度", "完成", "开始", "目标", "计划", "任务",
-                "需求", "截止", "交付", "版本", "迭代", "发布"],
+                  "接口", "数据库", "服务", "配置", "环境", "编译", "调试",
+                  "算法", "模型", "协议", "框架", "库", "类型", "实现"],
+    "work": ["项目", "进度", "完成", "开始", "目标", "计划", "任务",
+             "需求", "截止", "交付", "版本", "迭代", "发布",
+             "觉得", "应该", "建议", "想法", "对比", "选择", "决定",
+             "考虑", "推荐", "方案", "会议", "协作", "排期", "复盘"],
 }
 
 def _detect_boundary(acc_kw, cur_kw, cur_chars, max_chars=3000, overlap=3):
@@ -127,9 +129,20 @@ class LiveCardBridge:
         cid = "card_" + uuid.uuid4().hex[:12]
         sg = "live:" + conv_id
         prev = st["last_card"]
+        # Keep summary short; full dialogue belongs in excerpt (detail body).
+        summary = title
+        if body:
+            first_line = next(
+                (ln.strip() for ln in body.splitlines()
+                 if ln.strip() and not ln.strip().startswith("[")),
+                "",
+            )
+            if first_line:
+                summary = first_line[:120]
 
         card = {
-            "id": cid, "title": title, "summary": body, "content": body,
+            "id": cid, "title": title, "summary": summary, "excerpt": body,
+            "content": body,
             "category": category, "segment_group": sg,
             "segment_index": len(card_store.cards_in_group(sg)) + 1,
             "segment_total": 0, "node_start": si, "node_end": se,
@@ -176,6 +189,8 @@ class LiveCardBridge:
     def _title(self, nodes):
         for n in nodes:
             c = (n.get("content") or "").strip()
-            if "[user]" in c:
-                return c.split("[user]", 1)[-1].strip()[:40]
+            for marker in ("[用户]", "[User]", "[user]"):
+                if marker in c:
+                    rest = c.split(marker, 1)[-1].strip()
+                    return rest.split("\n", 1)[0].strip()[:40] or "chat segment"
         return "chat segment"

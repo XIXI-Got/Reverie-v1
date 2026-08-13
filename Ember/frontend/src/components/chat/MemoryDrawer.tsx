@@ -4,9 +4,10 @@ import { useT } from '../../contexts/LanguageContext'
 import { ChatGroupBindPanel } from '../ChatGroupBindPanel'
 import { ConversationList } from './ConversationList'
 import { ImportPanel } from './ImportPanel'
+import { ChatPersonaImportPanel } from '../ChatPersonaImportPanel'
 import type { ConversationListProps } from './ConversationList'
 
-export type DrawerMode = 'conversations' | 'memories' | 'import' | 'group'
+export type DrawerMode = 'conversations' | 'memories' | 'import' | 'persona' | 'group'
 
 export type MemoryDrawerProps = {
   open: boolean
@@ -125,6 +126,8 @@ export function MemoryDrawer({
           </>
         ) : mode === 'import' ? (
           <ImportPanel onClose={onClose} onImported={onImported} />
+        ) : mode === 'persona' ? (
+          <ChatPersonaImportPanel onClose={onClose} onReady={onImported} />
         ) : mode === 'group' ? (
           <ChatGroupBindPanel
             value={draftGroupId}

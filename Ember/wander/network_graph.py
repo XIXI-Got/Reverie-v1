@@ -384,8 +384,8 @@ async def build_cognitive_network_graph(
 ) -> dict[str, Any]:
     """Build nodes + edges from CardStore cards.
 
-    Edge kinds: chain_next, segment (same chain_id), source_shared (topic_labels),
-    similarity.
+    Edge kinds: chain_next, source_shared (topic_labels), similarity.
+    (Same-chain clique edges removed — too dense; adjacency kept via chain_next.)
     Returns same {nodes, edges, layout, meta} dict as legacy build_network_graph()
     for API backward compatibility.
     """
@@ -405,6 +405,12 @@ async def build_cognitive_network_graph(
     nodes: list[dict] = []
     embeddings: dict[str, list[float]] = {}
     card_ids: set[str] = set()
+
+    # Category names are not useful as shared-label edges (creates giant cliques).
+    _skip_shared_labels = {
+        "个人记忆", "工作记忆", "技术记忆", "未分类",
+        "技术知识", "观点讨论",
+    }
 
     for card in cards:
         sid = card.get("id")
@@ -431,7 +437,7 @@ async def build_cognitive_network_graph(
     # --- Build edges ---
     edge_map: dict[tuple[str, str], dict] = {}
 
-    # chain_next edges
+    # chain_next edges (timeline neighbors only — not full same-chain clique)
     for card in cards:
         sid = card.get("id")
         if not sid:
@@ -446,25 +452,7 @@ async def build_cognitive_network_graph(
                         kind="chain_next",
                     ).to_dict()
 
-    # segment edges (same chain_id)
-    by_chain: dict[str, list[str]] = {}
-    for card in cards:
-        cid = card.get("id")
-        chain_id = card.get("chain_id") or ""
-        if cid and chain_id:
-            by_chain.setdefault(chain_id, []).append(cid)
-    for chain_id, members in by_chain.items():
-        for i, a in enumerate(members):
-            for b in members[i + 1:]:
-                key = _canonical_pair(a, b)
-                if key not in edge_map:
-                    edge_map[key] = NetworkEdge(
-                        source=key[0], target=key[1],
-                        similarity=edge_weights.segment,
-                        kind="segment",
-                    ).to_dict()
-
-    # source_shared edges (shared topic_labels)
+    # source_shared edges (shared topic_labels; skip category-like labels)
     by_label: dict[str, set[str]] = {}
     for card in cards:
         cid = card.get("id")
@@ -472,7 +460,7 @@ async def build_cognitive_network_graph(
             continue
         for label in card.get("topic_labels") or []:
             label_s = str(label).strip()
-            if label_s:
+            if label_s and label_s not in _skip_shared_labels:
                 by_label.setdefault(label_s, set()).add(cid)
     for label, member_set in by_label.items():
         members = list(member_set)

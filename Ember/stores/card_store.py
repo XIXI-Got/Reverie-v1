@@ -26,7 +26,39 @@ _write_lock = threading.Lock()
 CARD_SCHEMA = "memory-card-v1"
 LABEL_SCHEMA = "label-index-v1"
 
-VALID_CATEGORIES = frozenset({"个人记忆", "技术知识", "观点讨论", "未分类"})
+VALID_CATEGORIES = frozenset({"个人记忆", "工作记忆", "技术记忆", "未分类"})
+
+# Legacy aliases → canonical (read/write normalize)
+CATEGORY_ALIASES = {
+    "技术知识": "技术记忆",
+    "观点讨论": "工作记忆",
+    "technical": "技术记忆",
+    "opinion": "工作记忆",
+    "personal": "个人记忆",
+    "project": "工作记忆",
+    "work": "工作记忆",
+}
+
+
+def normalize_category(cat: str | None) -> str:
+    raw = (cat or "").strip() or "未分类"
+    mapped = CATEGORY_ALIASES.get(raw, raw)
+    return mapped if mapped in VALID_CATEGORIES else "未分类"
+
+
+def clean_topic_labels(labels: list | None) -> list[str]:
+    """Drop empty / category-duplicating labels (avoids 未分类 tag + category tab)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    skip = set(VALID_CATEGORIES) | set(CATEGORY_ALIASES.keys())
+    for x in labels or []:
+        s = str(x).strip()
+        if not s or s in skip or s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    return out
+
 
 
 def _cards_dir(config: dict | None = None) -> str:
@@ -108,7 +140,7 @@ class CardStore:
         if not card.get("created"):
             card["created"] = card["updated"]
         cat = str(card.get("category") or "未分类").strip()
-        card["category"] = cat if cat in VALID_CATEGORIES else "未分类"
+        card["category"] = normalize_category(cat)
         path = self._path(cid)
         with _write_lock:
             with cross_process_file_lock(path):
@@ -156,20 +188,38 @@ class CardStore:
         *,
         max_chars: int = 3200,
     ) -> str:
-        """Cut dialogue text from chain nodes in order."""
+        """Cut dialogue text from chain nodes in order.
+
+        Preserves in-node newlines and separates turns with blank lines.
+        Prefixes a speaker label when ``source``/``role`` is known and the
+        body does not already start with one.
+        """
         chain = self.chains.get(chain_id)
         if not chain or not node_order:
             return ""
         index_map = {int(n.get("index", 0)): n for n in (chain.get("nodes") or [])}
+        role_map = {
+            "user": "用户",
+            "human": "用户",
+            "assistant": "助手",
+            "ai": "助手",
+            "system": "系统",
+        }
+        speaker_re = re.compile(r"^\[(用户|助手|系统|User|Assistant|System)\]", re.I)
         parts: list[str] = []
         used = 0
         for idx in node_order:
             n = index_map.get(int(idx))
             if not n:
                 continue
-            body = (n.get("content") or "").strip()
+            body = str(n.get("content") or "")
+            body = body.replace("\r\n", "\n").replace("\r", "\n").strip()
             if not body:
                 continue
+            source = str(n.get("source") or n.get("role") or "").strip().lower()
+            label = role_map.get(source)
+            if label and not speaker_re.match(body):
+                body = f"[{label}]\n{body}"
             if used + len(body) > max_chars:
                 remain = max_chars - used
                 if remain > 80:

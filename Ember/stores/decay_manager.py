@@ -26,9 +26,11 @@ logger = logging.getLogger("ember.decay")
 # CardStore 中文分类 → 衰减公式分类
 CATEGORY_MAP: dict[str, str] = {
     "个人记忆": "personal",
-    "技术知识": "technical",
-    "观点讨论": "opinion",
-    "未分类": "opinion",  # 保守半衰期（opinion 15 天）
+    "工作记忆": "work",
+    "技术记忆": "technical",
+    "技术知识": "technical",  # legacy alias
+    "观点讨论": "work",       # legacy alias
+    "未分类": "work",  # 保守：归入工作半衰期
 }
 
 # ── Ebbinghaus 公式参数 ─────────────────────────────────────

@@ -31,6 +31,8 @@ DEPTH_PARAMS = {
     "standard": {"max_tokens": 2048, "temperature": 0.7},
     "deep": {"max_tokens": 4096, "temperature": 0.6},
 }
+# Explicit slider cap only. 0 / None = omit max_tokens (provider/model default).
+ABSOLUTE_MAX_OUTPUT_TOKENS = 32768
 
 MAX_TOOL_ROUNDS = 4
 
@@ -631,6 +633,7 @@ class ConversationStore:
         memory_refs: list[dict] | None = None,
         attachments: list[dict] | None = None,
         tool_actions: list[dict] | None = None,
+        timing: dict | None = None,
     ) -> dict | None:
         data = await self._read()
         for c in data.get("conversations", []):
@@ -651,6 +654,8 @@ class ConversationStore:
                 msg["attachments"] = attachments
             if tool_actions:
                 msg["tool_actions"] = tool_actions
+            if timing:
+                msg["timing"] = timing
             c.setdefault("messages", []).append(msg)
             c["updated_at"] = now
             if role == "user" and c.get("title") == "新对话" and content.strip():
@@ -665,7 +670,7 @@ class ConversationStore:
             if c.get("id") != conv_id:
                 continue
             cur = c.setdefault("settings", {})
-            for k in ("show_thinking", "depth", "auto_surface"):
+            for k in ("show_thinking", "depth", "auto_surface", "max_output_tokens"):
                 if k in settings:
                     cur[k] = settings[k]
             await self._write(data)
@@ -1435,11 +1440,12 @@ class ChatEngine:
         self,
         messages: list[dict],
         params: dict,
-    ) -> tuple[list[dict], list[dict]]:
-        """Non-streaming tool rounds; returns updated messages and tool action log."""
+    ) -> AsyncIterator[dict]:
+        """Yield SSE-ready tool events; last event is ``{"_result": (messages, actions)}``."""
         tool_actions: list[dict] = []
         if not self.memory_service:
-            return messages, tool_actions
+            yield {"_result": (messages, tool_actions)}
+            return
 
         for _ in range(MAX_TOOL_ROUNDS):
             comp = await self.client.chat.completions.create(
@@ -1447,7 +1453,7 @@ class ChatEngine:
                 messages=messages,
                 tools=CHAT_TOOLS,
                 tool_choice="auto",
-                max_tokens=min(params["max_tokens"], 1536),
+                max_tokens=min(int(params["max_tokens"] or 2048), 2048),
                 temperature=params["temperature"],
             )
             choice = comp.choices[0].message
@@ -1463,14 +1469,22 @@ class ChatEngine:
                     args = json.loads(fn.arguments or "{}")
                 except json.JSONDecodeError:
                     args = {}
+                yield {"type": "tool", "name": fn.name, "status": "running"}
                 result = await self.memory_service.execute_tool(fn.name, args)
-                tool_actions.append({"name": fn.name, "result": result[:500]})
+                preview = result[:500]
+                tool_actions.append({"name": fn.name, "result": preview})
+                yield {
+                    "type": "tool",
+                    "name": fn.name,
+                    "status": "done",
+                    "result": preview,
+                }
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc.id,
                     "content": result,
                 })
-        return messages, tool_actions
+        yield {"_result": (messages, tool_actions)}
 
     async def stream_reply(
         self,
@@ -1480,6 +1494,7 @@ class ChatEngine:
         depth: str = "standard",
         attachments: list[dict] | None = None,
         client_message_id: str | None = None,
+        max_output_tokens: int | None = None,
     ) -> AsyncIterator[str]:
         """Yield SSE lines (data: {...}\\n\\n)."""
         if not self.available:
@@ -1517,12 +1532,30 @@ class ChatEngine:
         _recent_send_fp[fp] = now
 
         depth = depth if depth in DEPTH_PARAMS else "standard"
-        params = DEPTH_PARAMS[depth]
+        params = dict(DEPTH_PARAMS[depth])
+        try:
+            requested = int(max_output_tokens) if max_output_tokens is not None else 0
+        except (TypeError, ValueError):
+            requested = 0
+        if requested > 0:
+            params["max_tokens"] = max(256, min(ABSOLUTE_MAX_OUTPUT_TOKENS, requested))
+        else:
+            # 0 = unlimited: do not send max_tokens (depth 2048 was the silent cutoff).
+            params["max_tokens"] = None
 
         llm_content = content
         if attachments:
-            names = ", ".join(a.get("filename") or a.get("id", "") for a in attachments)
-            llm_content = f"{content}\n\n[用户附件: {names}]"
+            from attachment_store import format_attachments_for_llm
+
+            file_ctx = format_attachments_for_llm(
+                self.config.get("buckets_dir", "buckets"),
+                attachments,
+            )
+            if file_ctx:
+                llm_content = f"{content}\n\n{file_ctx}".strip()
+            else:
+                names = ", ".join(a.get("filename") or a.get("id", "") for a in attachments)
+                llm_content = f"{content}\n\n[用户附件: {names}]"
         llm_content = f"{llm_content}\n\n[meta·t={_time_annotation()}]"
 
         from memory_query import active_memory_query, format_query_results, parse_active_query_command
@@ -1551,11 +1584,17 @@ class ChatEngine:
             })
             return
 
+        t_start = time.perf_counter()
+        timing: dict[str, int] = {}
+
+        yield _sse({"type": "status", "phase": "memory"})
+        t_mem = time.perf_counter()
         seed_out = await self._get_seed_injection(conv)
         if seed_out:
             mem_ctx, mem_refs, mem_meta = seed_out
         else:
             mem_ctx, mem_refs, mem_meta = await self._memory_context(content, conv=conv)
+        timing["memory_ms"] = round((time.perf_counter() - t_mem) * 1000)
         if mem_ctx:
             logger.info(
                 "surfacing injected conv=%s ctx_chars=%d refs=%d popup=%s",
@@ -1613,30 +1652,48 @@ class ChatEngine:
         tool_actions: list[dict] = []
 
         try:
-            messages, tool_actions = await self._run_tool_loop(messages, params)
-            for ta in tool_actions:
-                yield _sse({"type": "tool", "name": ta["name"], "result": ta["result"]})
+            yield _sse({"type": "status", "phase": "tools"})
+            t_tools = time.perf_counter()
+            async for ev in self._run_tool_loop(messages, params):
+                if "_result" in ev:
+                    messages, tool_actions = ev["_result"]
+                else:
+                    yield _sse(ev)
+            timing["tools_ms"] = round((time.perf_counter() - t_tools) * 1000)
 
+            yield _sse({"type": "status", "phase": "llm"})
             full_text = ""
             reasoning_text = ""
             think_buffer = ""
             in_think_tag = False
-            stream = await self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                stream=True,
-                max_tokens=params["max_tokens"],
-                temperature=params["temperature"],
-            )
+            t_llm = time.perf_counter()
+            first_out = True
+            finish_reason = None
+            stream_kwargs: dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "stream": True,
+                "temperature": params["temperature"],
+            }
+            if params.get("max_tokens"):
+                stream_kwargs["max_tokens"] = params["max_tokens"]
+            stream = await self.client.chat.completions.create(**stream_kwargs)
             async for chunk in stream:
                 if not chunk.choices:
                     continue
-                delta = chunk.choices[0].delta
+                choice0 = chunk.choices[0]
+                fr = getattr(choice0, "finish_reason", None)
+                if fr:
+                    finish_reason = fr
+                delta = choice0.delta
                 reasoning_delta = _delta_reasoning_content(delta)
                 if reasoning_delta and show_thinking:
                     reasoning_text += reasoning_delta
                     yield _sse({"type": "reasoning", "content": reasoning_delta})
                 content_delta = getattr(delta, "content", None) if delta is not None else None
+                if (reasoning_delta or content_delta) and first_out:
+                    timing["llm_first_token_ms"] = round((time.perf_counter() - t_llm) * 1000)
+                    first_out = False
                 if content_delta:
                     full_text += content_delta
                     if show_thinking:
@@ -1666,11 +1723,24 @@ class ChatEngine:
                     else:
                         yield _sse({"type": "token", "content": content_delta})
 
+            timing["llm_ms"] = round((time.perf_counter() - t_llm) * 1000)
+            if first_out:
+                timing["llm_first_token_ms"] = timing["llm_ms"]
+            if finish_reason == "length":
+                cap = params.get("max_tokens")
+                hint = (
+                    f"回复因输出上限被截断（max_tokens={cap}）。可在模式调整里改为不限制。"
+                    if cap
+                    else "回复被模型自身输出上限截断（Ember 未设置 max_tokens）。"
+                )
+                yield _sse({"type": "warn", "message": hint})
+
             thinking, saved = _resolve_thinking_and_content(
                 full_text,
                 reasoning_text,
                 show_thinking=show_thinking,
             )
+            t_persist = time.perf_counter()
             msg = await self.store.append_message(
                 conv_id,
                 "assistant",
@@ -1678,7 +1748,10 @@ class ChatEngine:
                 thinking=thinking or None,
                 memory_refs=mem_refs or None,
                 tool_actions=tool_actions or None,
+                timing=timing or None,
             )
+            t_live = time.perf_counter()
+            new_card_id = None
             from live_chain import LiveChainStore, live_chain_enabled
 
             if live_chain_enabled(self.config):
@@ -1701,7 +1774,6 @@ class ChatEngine:
                     assistant_msg_id=(msg or {}).get("id"),
                 )
                 # ── Live card bridge: auto-slice to card_store on semantic boundaries ──
-                new_card_id = None
                 try:
                     from live_card_bridge import LiveCardBridge
                     bridge = LiveCardBridge(
@@ -1716,6 +1788,23 @@ class ChatEngine:
                     )
                 except Exception as e:
                     logger.debug(f"live_card_bridge check failed: {e}")
+            timing["live_ms"] = round((time.perf_counter() - t_live) * 1000)
+            timing["persist_ms"] = round((time.perf_counter() - t_persist) * 1000)
+            timing["total_ms"] = round((time.perf_counter() - t_start) * 1000)
+            if msg:
+                msg["timing"] = timing
+            logger.info(
+                "chat timing conv=%s memory=%dms tools=%dms llm_ttft=%dms llm=%dms live=%dms persist=%dms total=%dms tools_n=%d",
+                conv_id,
+                timing.get("memory_ms", 0),
+                timing.get("tools_ms", 0),
+                timing.get("llm_first_token_ms", 0),
+                timing.get("llm_ms", 0),
+                timing.get("live_ms", 0),
+                timing.get("persist_ms", 0),
+                timing.get("total_ms", 0),
+                len(tool_actions),
+            )
             yield _sse({
                 "type": "done",
                 "message_id": msg.get("id") if msg else None,
@@ -1723,6 +1812,7 @@ class ChatEngine:
                 "content": saved,
                 "tool_actions": tool_actions or None,
                 "live_card_id": new_card_id or None,
+                "timing": timing,
             })
         except Exception as e:
             logger.exception("chat stream failed")

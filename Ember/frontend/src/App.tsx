@@ -1,55 +1,49 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { auth, api, mapMemoryToBucketMeta } from './lib/api'
-import type { BucketMeta } from './lib/api'
+import { auth, api, mapMemoryToBucketMeta, type BucketMeta, type ConflictReportEntry } from './lib/api'
 import { memoryDetailToBucketMeta, queryKeys, useBucketsQuery } from './lib/queries'
 import { DashboardAuthGate } from './components/DashboardAuthGate'
 import { HomePage } from './components/HomePage'
 import { ChatPage } from './components/ChatPage'
-import { MemoriesPage } from './components/MemoriesPage'
-import { SearchPage } from './components/SearchPage'
-import { NetworkPage } from './components/NetworkPage'
-import { ReviewPage } from './components/ReviewPage'
+import { MemoryHubPage, type MemoryHubTab } from './components/MemoryHubPage'
+import { ImportPage } from './components/ImportPage'
 import { ConfigPage } from './components/ConfigPage'
-import { TestPage } from './components/TestPage'
 import { MemoryDetail } from './components/MemoryDetailPanel'
-import { ThemeToggle } from './components/ThemeToggle'
+import { ConflictConfirmPanel } from './components/ConflictConfirmPanel'
+import { AppearanceSettings } from './components/AppearanceSettings'
 import { LanguageToggle } from './components/LanguageToggle'
-import { UiStyleSwitcher } from './components/UiStyleSwitcher'
 import { getInitialUiStyle, type UiStyleId } from './lib/uiStyle'
 import { useIsMobile } from './lib/useIsMobile'
 import { useT } from './contexts/LanguageContext'
 
-type Page = 'home' | 'chat' | 'memories' | 'search' | 'network' | 'review' | 'config' | 'test'
+type Page = 'home' | 'chat' | 'memory' | 'import' | 'config'
 
-const NAV_KEYS: { key: Page; labelKey: string; test?: boolean }[] = [
-  { key: 'home',     labelKey: 'nav.home' },
-  { key: 'chat',     labelKey: 'nav.chat' },
-  { key: 'memories', labelKey: 'nav.memories' },
-  { key: 'search',   labelKey: 'nav.search' },
-  { key: 'network',  labelKey: 'nav.network' },
-  { key: 'review',   labelKey: 'nav.review' },
-  { key: 'config',   labelKey: 'nav.config' },
-  { key: 'test',     labelKey: 'nav.test', test: true },
+const NAV_KEYS: { key: Page; labelKey: string }[] = [
+  { key: 'home', labelKey: 'nav.home' },
+  { key: 'chat', labelKey: 'nav.chat' },
+  { key: 'memory', labelKey: 'nav.memories' },
+  { key: 'import', labelKey: 'nav.import' },
+  { key: 'config', labelKey: 'nav.config' },
 ]
 
-const BOTTOM_TAB_KEYS: Page[] = ['home', 'chat', 'memories', 'network']
-const MENU_NAV_KEYS: Page[] = ['search', 'review', 'config', ...(import.meta.env.DEV ? (['test'] as Page[]) : [])]
+const LEGACY_REDIRECT: Record<string, { page: Page; memoryTab?: MemoryHubTab }> = {
+  memories: { page: 'memory', memoryTab: 'vault' },
+  browse: { page: 'config' },
+  search: { page: 'memory', memoryTab: 'search' },
+  network: { page: 'memory', memoryTab: 'network' },
+  review: { page: 'memory', memoryTab: 'review' },
+  test: { page: 'config' },
+}
 
-const IS_DEV = import.meta.env.DEV
-const VISIBLE_NAV = NAV_KEYS.filter(item => !item.test || IS_DEV)
-const BOTTOM_TABS = NAV_KEYS.filter(item => BOTTOM_TAB_KEYS.includes(item.key))
-const MENU_NAV = NAV_KEYS.filter(item => MENU_NAV_KEYS.includes(item.key))
-
-function NavBottomIcon({ tab }: { tab: (typeof BOTTOM_TAB_KEYS)[number] }) {
+function NavBottomIcon({ tab }: { tab: Page }) {
   const svgProps = { width: 25, height: 25, viewBox: '0 0 20 20', fill: 'none' as const, 'aria-hidden': true as const }
   switch (tab) {
     case 'home':
       return (
         <svg {...svgProps}>
           <path
-            d="M4 8.5 10 3.5l6 5V16a1.5 1.5 0 0 1-1.5 1.5H5.5A1.5 1.5 0 0 1 4 16V8.5Z"
+            d="M3.5 9.5 10 3.5l6.5 6V16a1 1 0 0 1-1 1h-3.5v-4.5H8V17H4.5a1 1 0 0 1-1-1V9.5Z"
             stroke="currentColor"
             strokeWidth="1.35"
             strokeLinejoin="round"
@@ -67,26 +61,31 @@ function NavBottomIcon({ tab }: { tab: (typeof BOTTOM_TAB_KEYS)[number] }) {
           />
         </svg>
       )
-    case 'memories':
+    case 'memory':
       return (
         <svg {...svgProps}>
-          <path
-            d="M5 4.5h10v11H5V4.5Z"
-            stroke="currentColor"
-            strokeWidth="1.35"
-            strokeLinejoin="round"
-          />
+          <path d="M5 4.5h10v11H5V4.5Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
           <path d="M8 4.5V3.5a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
           <path d="M8 9h4M8 12h4" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
         </svg>
       )
-    case 'network':
+    case 'import':
       return (
         <svg {...svgProps}>
-          <circle cx="6" cy="6" r="2.25" stroke="currentColor" strokeWidth="1.35" />
-          <circle cx="14" cy="6" r="2.25" stroke="currentColor" strokeWidth="1.35" />
-          <circle cx="10" cy="14" r="2.25" stroke="currentColor" strokeWidth="1.35" />
-          <path d="M7.6 7.6 8.4 12M12.4 12l.8-4.4M8.1 7.8h3.8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <path d="M9 3v8M6 8l3 3 3-3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M4 14h10" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      )
+    case 'config':
+      return (
+        <svg {...svgProps}>
+          <circle cx="10" cy="10" r="2.5" stroke="currentColor" strokeWidth="1.35" />
+          <path
+            d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.8 4.8l1.4 1.4M13.8 13.8l1.4 1.4M4.8 15.2l1.4-1.4M13.8 6.2l1.4-1.4"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
         </svg>
       )
     default:
@@ -98,13 +97,16 @@ export default function App() {
   const { t } = useT()
   const isMobile = useIsMobile()
   const queryClient = useQueryClient()
-  const [authed,        setAuthed]        = useState<boolean | null>(null)
+  const [authed, setAuthed] = useState<boolean | null>(null)
   const [connectFailed, setConnectFailed] = useState(false)
-  const [setupNeeded,   setSetupNeeded]   = useState(false)
-  const [page,        setPage]        = useState<Page>('home')
-  const [selected,    setSelected]    = useState<BucketMeta | null>(null)
-  const [navOpen,     setNavOpen]     = useState(false)
-  const [uiStyle,     setUiStyle]     = useState<UiStyleId>(getInitialUiStyle)
+  const [setupNeeded, setSetupNeeded] = useState(false)
+  const [page, setPage] = useState<Page>('home')
+  const [memoryTab, setMemoryTab] = useState<MemoryHubTab>('vault')
+  const [selected, setSelected] = useState<BucketMeta | null>(null)
+  const [chatConflicts, setChatConflicts] = useState<ConflictReportEntry[] | null>(null)
+  const [chatSessionId, setChatSessionId] = useState('')
+  const [navOpen, setNavOpen] = useState(false)
+  const [uiStyle, setUiStyle] = useState<UiStyleId>(getInitialUiStyle)
 
   const { data: buckets = [], isLoading: loading } = useBucketsQuery(authed === true)
 
@@ -163,14 +165,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', handler)
   }, [])
 
-  const goToPage = useCallback((key: Page) => {
-    setPage(key)
+  const goToPage = useCallback((key: string) => {
+    const mapped = LEGACY_REDIRECT[key] ?? { page: key as Page }
+    setPage(mapped.page)
+    if (mapped.memoryTab) setMemoryTab(mapped.memoryTab)
     setNavOpen(false)
   }, [])
-
-  useEffect(() => {
-    if (!IS_DEV && page === 'test') setPage('home')
-  }, [page])
 
   if (authed === null) return null
 
@@ -184,23 +184,13 @@ export default function App() {
   return (
     <>
       <nav className={`nav-root${isMobile ? ' nav-root--mobile' : ''}`}>
-        <span className="nav-brand">
-          {t('nav.brand')}
-          {IS_DEV && (
-            <span
-              style={{ fontSize: '0.55em', letterSpacing: '1px', color: '#f59e0b', marginLeft: '0.35em' }}
-              aria-label="Live reload probe"
-            >
-              live
-            </span>
-          )}
-        </span>
+        <span className="nav-brand">{t('nav.brand')}</span>
         {!isMobile && (
           <div className={`nav-tabs${navOpen ? ' nav-tabs-open' : ''}`}>
-            {VISIBLE_NAV.map(item => (
+            {NAV_KEYS.map(item => (
               <div
                 key={item.key}
-                className={`nav-tab${item.test ? ' nav-test nav-tab-test' : ''}${page === item.key ? ' active' : ''}`}
+                className={`nav-tab${page === item.key ? ' active' : ''}`}
                 onClick={() => goToPage(item.key)}
               >
                 {t(item.labelKey)}
@@ -222,17 +212,7 @@ export default function App() {
         ) : (
           <div className="nav-right">
             <LanguageToggle />
-            {uiStyle === '1' && <ThemeToggle />}
-            <UiStyleSwitcher style={uiStyle} onStyleChange={setUiStyle} />
-            <button
-              type="button"
-              className={`nav-icon-btn${navOpen ? ' active' : ''}`}
-              title={t('nav.menu')}
-              aria-label={t('nav.openMenu')}
-              onClick={() => setNavOpen(o => !o)}
-            >
-              ≡
-            </button>
+            <AppearanceSettings style={uiStyle} onStyleChange={setUiStyle} />
           </div>
         )}
       </nav>
@@ -246,12 +226,12 @@ export default function App() {
             onClick={() => setNavOpen(false)}
           />
           <div className="nav-menu-panel" role="menu">
-            {MENU_NAV.map(item => (
+            {NAV_KEYS.map(item => (
               <button
                 key={item.key}
                 type="button"
                 role="menuitem"
-                className={`nav-menu-item${item.test ? ' nav-menu-item-test' : ''}${page === item.key ? ' active' : ''}`}
+                className={`nav-menu-item${page === item.key ? ' active' : ''}`}
                 onClick={() => goToPage(item.key)}
               >
                 {t(item.labelKey)}
@@ -259,8 +239,7 @@ export default function App() {
             ))}
             <div className="nav-menu-actions">
               <LanguageToggle />
-              {uiStyle === '1' && <ThemeToggle />}
-              <UiStyleSwitcher style={uiStyle} onStyleChange={setUiStyle} menuInline />
+              <AppearanceSettings style={uiStyle} onStyleChange={setUiStyle} inline />
             </div>
           </div>
         </>
@@ -268,7 +247,7 @@ export default function App() {
 
       {isMobile && (
         <nav className="nav-bottom-bar" aria-label={t('nav.menu')}>
-          {BOTTOM_TABS.map(item => (
+          {NAV_KEYS.map(item => (
             <button
               key={item.key}
               type="button"
@@ -285,18 +264,34 @@ export default function App() {
         </nav>
       )}
 
-      {page === 'home'     && <HomePage onEnterChat={() => setPage('chat')} />}
-      {page === 'chat'     && <ChatPage onSelectMemory={showDetail} />}
-      {page === 'memories' && (
-        <MemoriesPage buckets={buckets} loading={loading} onSelect={showDetail} />
+      {page === 'home' && (
+        <HomePage onEnterChat={() => goToPage('chat')} />
       )}
-      {page === 'search'  && <SearchPage onSelect={showDetail} />}
-      {page === 'network' && <NetworkPage onSelect={showDetail} buckets={buckets} />}
-      {page === 'review'  && <ReviewPage onSelect={showDetail} />}
-      {page === 'config'  && <ConfigPage />}
-      {page === 'test'    && <TestPage />}
+      {page === 'chat' && (
+        <ChatPage
+          onSelectMemory={showDetail}
+          onOpenConflict={(conflicts, sessionId) => {
+            setChatConflicts(conflicts)
+            setChatSessionId(sessionId)
+            setSelected(null)
+          }}
+          onGroupDetail={() => {
+            setPage('memory')
+            setMemoryTab('vault')
+          }}
+        />
+      )}
+      {page === 'memory' && (
+        <MemoryHubPage
+          initialTab={memoryTab}
+          buckets={buckets}
+          loading={loading}
+        />
+      )}
+      {page === 'import' && <ImportPage />}
+      {page === 'config' && <ConfigPage />}
 
-      {selected && (
+      {page === 'chat' && selected && (
         <MemoryDetail
           bucket={selected}
           onClose={() => setSelected(null)}
@@ -315,6 +310,23 @@ export default function App() {
           }}
           onUpdated={loadMemories}
         />
+      )}
+
+      {page === 'chat' && chatConflicts && chatConflicts.length > 0 && (
+        <aside className="chat-conflict-sidebar memory-detail-sidebar">
+          <div className="memory-detail-sidebar-inner conflict-sidebar-inner">
+            <ConflictConfirmPanel
+              conflicts={chatConflicts}
+              sessionId={chatSessionId}
+              onClose={() => setChatConflicts(null)}
+              onCardSelect={id => {
+                setChatConflicts(null)
+                showDetail({ id })
+              }}
+              onConfirmed={() => setChatConflicts(null)}
+            />
+          </div>
+        </aside>
       )}
     </>
   )

@@ -5,19 +5,30 @@ import {
   type ChatAttachment,
   type ChatMessage,
   type ChatSettings,
+  type ChatTokenUsage,
+  type ChatTurnTiming,
+  CHAT_MAX_OUTPUT_TOKENS_MAX,
+  CHAT_MAX_OUTPUT_TOKENS_MIN,
   type ConversationDetail,
   type MemoryRef,
+  type PersonaAnchorInfo,
 } from '../../lib/api'
 import { parseCardIdFromMemoryRef } from '../../lib/memoryCardRef'
 import { ChatMarkdown } from '../ChatMarkdown'
 import { useT } from '../../contexts/LanguageContext'
 import { useIsMobile } from '../../lib/useIsMobile'
-import { IconPlus } from './chatIcons'
+import { queryKeys, useConfigQuery } from '../../lib/queries'
+import { useQueryClient } from '@tanstack/react-query'
+import { BUDGET_PRESET_META } from '../../lib/budgetPresets'
+import { IconPlus, IconSendUp, IconStopSquare } from './chatIcons'
 import { parseThinkingStream, useChatStream } from './useChatStream'
+import { ChatThinkingIndicator, ChatTimingStrip, ChatToolCalls } from './ChatStreamChrome'
+import { formatRelativeChatTime } from '../../lib/formatRelativeTime'
+import type { ConflictReportEntry } from '../../lib/api'
 
-function ChatThinkingBlock({ content }: { content: string }) {
+function ChatThinkingBlock({ content, defaultOpen = false }: { content: string; defaultOpen?: boolean }) {
   const { t } = useT()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   const trimmed = content.trim()
   if (!trimmed) return null
   return (
@@ -52,6 +63,7 @@ export type MessageStreamProps = {
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>
   settings: ChatSettings
   persistSettings: (next: ChatSettings) => void
+  conversationId: string | null
   convMeta: Pick<
     ConversationDetail,
     'seeded_card_ids' | 'seeded_segment_groups' | 'seed_injected_index' | 'title' | 'memory_scope'
@@ -72,13 +84,105 @@ export type MessageStreamProps = {
   onOpenImportDrawer: () => void
   onOpenGroupBind: () => void
   onCancelMemoryScope: () => void
+  onOpenGroupDetail?: (groupId: string) => void
+  onOpenConflict?: (conflicts: ConflictReportEntry[]) => void
 }
+
+const ATTACH_ACCEPT_EXTS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.pdf', '.txt', '.md', '.json', '.csv',
+])
+
+const ATTACH_ACCEPT_MIME = new Set([
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+  'application/pdf', 'text/plain', 'text/markdown', 'application/json', 'text/csv',
+])
+
+function fileExt(name: string): string {
+  const i = name.lastIndexOf('.')
+  return i >= 0 ? name.slice(i).toLowerCase() : ''
+}
+
+function isAttachableFile(file: File): boolean {
+  if (ATTACH_ACCEPT_EXTS.has(fileExt(file.name || ''))) return true
+  if (file.type && (file.type.startsWith('image/') || ATTACH_ACCEPT_MIME.has(file.type))) return true
+  return false
+}
+
+function filesFromDataTransfer(data: DataTransfer | null): File[] {
+  if (!data) return []
+  const seen = new Set<string>()
+  const out: File[] = []
+  const push = (f: File | null) => {
+    if (!f || !isAttachableFile(f)) return
+    const key = `${f.name}|${f.size}|${f.type}|${f.lastModified}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(f)
+  }
+  for (const f of Array.from(data.files || [])) push(f)
+  for (const item of Array.from(data.items || [])) {
+    if (item.kind !== 'file') continue
+    push(item.getAsFile())
+  }
+  return out
+}
+
+function looksLikeLocalFilePath(text: string): boolean {
+  const t = text.trim().replace(/^"+|"+$/g, '')
+  if (!t || t.includes(String.fromCharCode(10)) || t.length > 512) return false
+  const hasSep = t.includes('/') || t.indexOf(String.fromCharCode(92)) >= 0
+  if (/^[a-zA-Z]:/.test(t) && hasSep) return true
+  if (t.startsWith(String.fromCharCode(92, 92))) return true
+  if (t.toLowerCase().startsWith('file:')) return true
+  return ATTACH_ACCEPT_EXTS.has(fileExt(t)) && hasSep
+}
+
+const PASTE_AS_FILE_CHARS = 8000
+
+async function filesFromClipboardApi(): Promise<File[]> {
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') return []
+  try {
+    const items = await navigator.clipboard.read()
+    const out: File[] = []
+    for (const item of items) {
+      for (const type of item.types) {
+        // Don't turn ordinary copied text into a .txt attachment — that stole
+        // short pastes. Long text is handled in handleComposerPaste.
+        if (type === 'text/plain' || type === 'text/html') continue
+        if (!type.startsWith('image/') && !ATTACH_ACCEPT_MIME.has(type)) continue
+        const blob = await item.getType(type)
+        const ext =
+          type === 'image/png' ? '.png'
+          : type === 'image/jpeg' ? '.jpg'
+          : type === 'image/webp' ? '.webp'
+          : type === 'image/gif' ? '.gif'
+          : type === 'application/pdf' ? '.pdf'
+          : ''
+        if (!ext) continue
+        out.push(new File([blob], `clipboard-${Date.now()}${ext}`, { type: blob.type || type }))
+      }
+    }
+    return out.filter(isAttachableFile)
+  } catch {
+    return []
+  }
+}
+
+
+
+const LLM_PRESET_MODELS = [
+  'deepseek-chat',
+  'deepseek-reasoner',
+  'deepseek-v4-flash',
+  'deepseek-v4-pro',
+]
 
 export function MessageStream({
   messages,
   setMessages,
   settings,
   persistSettings,
+  conversationId,
   convMeta,
   seedPhaseActive,
   effectiveGroupId,
@@ -96,24 +200,50 @@ export function MessageStream({
   onOpenImportDrawer,
   onOpenGroupBind,
   onCancelMemoryScope,
+  onOpenGroupDetail,
+  onOpenConflict,
 }: MessageStreamProps) {
-  const { t } = useT()
+  const { t, formatTime } = useT()
   const isMobile = useIsMobile()
+  const queryClient = useQueryClient()
+  const { data: runtimeConfig } = useConfigQuery()
 
   const [input, setInput] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [streamBuf, setStreamBuf] = useState('')
   const [streamReasoning, setStreamReasoning] = useState('')
-  const [streamTools, setStreamTools] = useState<Array<{ name: string; result: string }>>([])
+  const [streamTools, setStreamTools] = useState<Array<{ name: string; result: string; status?: 'running' | 'done' }>>([])
+  const [streamPhase, setStreamPhase] = useState<string | null>(null)
+  const [streamTiming, setStreamTiming] = useState<ChatTurnTiming | null>(null)
   const [memoryRefs, setMemoryRefs] = useState<MemoryRef[]>([])
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([])
   const [uploading, setUploading] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [modelDrawerOpen, setModelDrawerOpen] = useState(false)
+  const [sessionPersona, setSessionPersona] = useState<PersonaAnchorInfo | null>(null)
+  const [sessionPersonaLoading, setSessionPersonaLoading] = useState(false)
+  const [scenePreset, setScenePreset] = useState<string | null>(null)
+  const [chatModel, setChatModel] = useState<string | null>(null)
+  const [modelSaving, setModelSaving] = useState(false)
+  const [modelDraft, setModelDraft] = useState('')
+  const [modelCustomMode, setModelCustomMode] = useState(false)
+  const [lastTurnTokens, setLastTurnTokens] = useState<number | null>(null)
+  const [conversationTokens, setConversationTokens] = useState(0)
+  const [localMaxTokens, setLocalMaxTokens] = useState(settings.max_output_tokens)
+
+  useEffect(() => {
+    setLocalMaxTokens(settings.max_output_tokens)
+  }, [settings.max_output_tokens])
 
   const bottomRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const composerAreaRef = useRef<HTMLDivElement>(null)
+  const uploadingRef = useRef(false)
   const settingsRef = useRef<HTMLDivElement>(null)
+  const modelDrawerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  const [streamConflicts, setStreamConflicts] = useState<ConflictReportEntry[]>([])
 
   const streamHandlers = useMemo(() => ({
     onReset: () => {
@@ -121,14 +251,43 @@ export function MessageStream({
       setStreamReasoning('')
       setStreamTools([])
       setMemoryRefs([])
+      setStreamConflicts([])
+      setStreamPhase(null)
+      setStreamTiming(null)
     },
     onToken: setStreamBuf,
     onReasoning: setStreamReasoning,
-    onTool: (tool: { name: string; result: string }) => {
-      setStreamTools(prev => [...prev, tool])
+    onTool: (tool: { name: string; result: string; status?: 'running' | 'done' }) => {
+      setStreamTools(prev => {
+        if (tool.status === 'done') {
+          const idx = [...prev].reverse().findIndex(p => p.name === tool.name && p.status === 'running')
+          if (idx >= 0) {
+            const real = prev.length - 1 - idx
+            const next = [...prev]
+            next[real] = { ...tool, status: 'done' }
+            return next
+          }
+        }
+        return [...prev, { ...tool, status: tool.status || (tool.result ? 'done' : 'running') }]
+      })
     },
     onMemory: setMemoryRefs,
+    onPersona: () => {},
+    onConflict: (conflicts: ConflictReportEntry[] | undefined) => {
+      if (conflicts?.length) setStreamConflicts(conflicts)
+    },
+    onStatus: setStreamPhase,
+    onTiming: setStreamTiming,
   }), [])
+
+  const handleTurnMeta = useCallback((meta: { model?: string; usage?: ChatTokenUsage | null }) => {
+    if (meta.model) setChatModel(meta.model)
+    const total = meta.usage?.total_tokens
+    if (typeof total === 'number' && total > 0) {
+      setLastTurnTokens(total)
+      setConversationTokens(prev => prev + total)
+    }
+  }, [])
 
   const { send, cancelStream } = useChatStream({
     settings,
@@ -140,21 +299,57 @@ export function MessageStream({
     onReloadConversation: id => { void loadConversation(id) },
     onError: setError,
     onStreamingChange: setStreaming,
+    onTurnMeta: handleTurnMeta,
     streamHandlers,
     t,
   })
 
-  const streamTagParsed = settings.show_thinking ? parseThinkingStream(streamBuf) : null
-  const streamDisplay = settings.show_thinking
-    ? {
-        thinking: streamReasoning || streamTagParsed?.thinking || '',
-        content: streamReasoning ? streamBuf : (streamTagParsed?.content || streamBuf),
-      }
-    : { thinking: '', content: streamBuf }
+  const streamTagParsed = parseThinkingStream(streamBuf)
+  const streamDisplay = {
+    thinking: streamReasoning || streamTagParsed.thinking || '',
+    content: streamReasoning ? streamBuf : (streamTagParsed.content || streamBuf),
+  }
+
+  const displayModel = chatModel || runtimeConfig?.dehydration?.model || '—'
+
+  useEffect(() => {
+    setLastTurnTokens(null)
+    setConversationTokens(0)
+  }, [conversationId])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, streamBuf])
+  }, [messages, streamBuf, streamTools, streamPhase, streaming])
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    let cancelled = false
+    setSessionPersonaLoading(true)
+    void (async () => {
+      try {
+        let info: PersonaAnchorInfo | null = null
+        if (conversationId) {
+          const res = await api.getConversationPersona(conversationId)
+          info = res.persona
+        } else if (effectiveGroupId) {
+          const res = await api.getMemoryGroupPersona(effectiveGroupId)
+          info = res.persona
+        }
+        if (!cancelled) setSessionPersona(info)
+      } catch {
+        if (!cancelled) setSessionPersona(null)
+      } finally {
+        if (!cancelled) setSessionPersonaLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [settingsOpen, conversationId, effectiveGroupId])
+
+  function personaSourceLabel(source: PersonaAnchorInfo['source']): string {
+    if (source === 'group') return t('chat.personaSourceGroup')
+    if (source === 'calibration') return t('chat.personaSourceCalibration')
+    return t('chat.personaSourceDefault')
+  }
 
   useEffect(() => {
     if (!settingsOpen) return
@@ -166,6 +361,59 @@ export function MessageStream({
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
   }, [settingsOpen])
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    let cancelled = false
+    void api.getContextBudgetSettings()
+      .then(s => {
+        if (!cancelled) setScenePreset(s.last_applied_preset ?? null)
+      })
+      .catch(() => {
+        if (!cancelled) setScenePreset(null)
+      })
+    return () => { cancelled = true }
+  }, [settingsOpen])
+
+  useEffect(() => {
+    if (!modelDrawerOpen) return
+    const close = (e: MouseEvent) => {
+      if (modelDrawerRef.current && !modelDrawerRef.current.contains(e.target as Node)) {
+        setModelDrawerOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [modelDrawerOpen])
+
+  useEffect(() => {
+    if (!modelDrawerOpen) return
+    const current = (chatModel || runtimeConfig?.dehydration?.model || '').trim()
+    const lower = current.toLowerCase()
+    if (current && LLM_PRESET_MODELS.includes(lower)) {
+      setModelDraft(lower)
+      setModelCustomMode(false)
+    } else {
+      setModelDraft(current)
+      setModelCustomMode(true)
+    }
+  }, [modelDrawerOpen, chatModel, runtimeConfig?.dehydration?.model])
+
+  async function saveChatModel(nextModel: string) {
+    const model = nextModel.trim()
+    if (!model || modelSaving) return
+    setModelSaving(true)
+    try {
+      await api.updateConfig({ dehydration: { model } })
+      setChatModel(model)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.config })
+      setModelDrawerOpen(false)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : t('config.configSaveFailed'))
+    } finally {
+      setModelSaving(false)
+    }
+  }
 
   useEffect(() => {
     const el = textareaRef.current
@@ -201,21 +449,74 @@ export function MessageStream({
     )
   }, [handleMemoryRefClick, t])
 
-  async function handleAttachPick(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file || uploading) return
+  async function uploadFiles(files: File[]) {
+    const list = files.filter(isAttachableFile)
+    if (!list.length || uploadingRef.current || streaming) return
     setError('')
+    uploadingRef.current = true
     setUploading(true)
     try {
       const convId = await ensureConversationId()
-      const meta = await api.uploadAttachment(convId, file)
-      setPendingAttachments(prev => [...prev, meta])
+      for (const file of list) {
+        const meta = await api.uploadAttachment(convId, file)
+        setPendingAttachments(prev => [...prev, meta])
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : t('chat.uploadFailed'))
     } finally {
+      uploadingRef.current = false
       setUploading(false)
     }
+  }
+
+  async function handleAttachPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!picked.length) return
+    await uploadFiles(picked)
+  }
+
+  async function ingestClipboard(data: DataTransfer | null, plainText: string) {
+    let files = filesFromDataTransfer(data)
+    if (!files.length) files = await filesFromClipboardApi()
+    if (files.length) {
+      await uploadFiles(files)
+      return true
+    }
+    if (looksLikeLocalFilePath(plainText)) {
+      setError(t('chat.pasteFileBlocked'))
+      return true
+    }
+    if (plainText.length >= PASTE_AS_FILE_CHARS) {
+      const file = new File(
+        [plainText],
+        `paste-${Date.now()}.txt`,
+        { type: 'text/plain' },
+      )
+      await uploadFiles([file])
+      return true
+    }
+    return false
+  }
+
+  function handleComposerPaste(e: React.ClipboardEvent) {
+    const plain = e.clipboardData?.getData('text/plain') || ''
+    const syncFiles = filesFromDataTransfer(e.clipboardData)
+    if (syncFiles.length || looksLikeLocalFilePath(plain) || plain.length >= PASTE_AS_FILE_CHARS) {
+      e.preventDefault()
+    }
+    void ingestClipboard(e.clipboardData, plain)
+  }
+
+  function handleComposerDrop(e: React.DragEvent) {
+    const files = filesFromDataTransfer(e.dataTransfer)
+    if (!files.length) {
+      setError(t('chat.dropFileUnsupported'))
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+    void uploadFiles(files)
   }
 
   function removePendingAttachment(id: string) {
@@ -234,6 +535,21 @@ export function MessageStream({
 
   return (
     <div className="chat-main">
+      {conversationId && (
+        <div className="chat-title-bar">
+          <h1 className="chat-title">{convMeta?.title?.trim() || t('chat.untitled')}</h1>
+          {effectiveGroupId && (
+            <button
+              type="button"
+              className="chat-title-group"
+              onClick={() => onOpenGroupDetail?.(effectiveGroupId)}
+              title={t('chat.openMemoryGroup')}
+            >
+              {groupLabel(effectiveGroupId)}
+            </button>
+          )}
+        </div>
+      )}
       {effectiveGroupId ? (
         <div className="chat-seed-banner">
           <span>
@@ -271,13 +587,30 @@ export function MessageStream({
           {messages.length === 0 && !streaming && (
             <div className="chat-empty">{t('chat.emptyState')}</div>
           )}
-          {messages.map(m => (
+          {messages.map(m => {
+            const ts = formatRelativeChatTime(m.created_at, t, formatTime)
+            return (
             <div key={m.id} className={`chat-bubble-wrap ${m.role}`}>
+              <div className="chat-bubble-meta">
+                <time className="chat-msg-time" dateTime={m.created_at} title={ts.full}>{ts.label}</time>
+              </div>
               <div className={`chat-bubble ${m.role}`}>
-                {m.role === 'assistant' && m.thinking && settings.show_thinking && (
-                  <ChatThinkingBlock content={m.thinking} />
+                {m.role === 'assistant' && m.thinking && (
+                  <ChatThinkingBlock
+                    content={m.thinking}
+                    defaultOpen={!m.content?.trim()}
+                  />
                 )}
-                <ChatMarkdown content={m.content} />
+                {m.content?.trim() ? <ChatMarkdown content={m.content} /> : null}
+                {m.role === 'assistant' && m.conflict_hint && m.conflicts?.length ? (
+                  <button
+                    type="button"
+                    className="chat-conflict-badge"
+                    onClick={() => onOpenConflict?.(m.conflicts!)}
+                  >
+                    ⚠ {t('chat.memoryConflict')}
+                  </button>
+                ) : null}
                 {m.attachments && m.attachments.length > 0 && (
                   <div className="chat-attachments">
                     {m.attachments.map(a => (
@@ -303,26 +636,36 @@ export function MessageStream({
                   </div>
                 )}
                 {m.tool_actions && m.tool_actions.length > 0 && (
-                  <div className="chat-memory-refs">
-                    {t('chat.memoryTools', { names: m.tool_actions.map(a => a.name).join(' · ') })}
-                  </div>
+                  <ChatToolCalls tools={m.tool_actions} />
+                )}
+                {m.role === 'assistant' && m.timing && (
+                  <ChatTimingStrip timing={m.timing} />
                 )}
               </div>
             </div>
-          ))}
-          {streaming && streamTools.length > 0 && (
-            <div className="chat-memory-refs" style={{ margin: '0 0 8px 12px' }}>
-              {t('chat.processingMemory', { names: streamTools.map(st => st.name).join(' · ') })}
-            </div>
-          )}
-          {streaming && (streamBuf || streamDisplay.thinking) && (
+          )})}
+          {streaming && (
             <div className="chat-bubble-wrap assistant">
-              <div className="chat-bubble assistant streaming">
-                {streamDisplay.thinking && settings.show_thinking && (
-                  <ChatThinkingBlock content={streamDisplay.thinking} />
+              <div className={`chat-bubble assistant streaming`}>
+                {(!streamBuf && !streamDisplay.thinking) && (
+                  <ChatThinkingIndicator phase={streamPhase} />
+                )}
+                {streamTools.length > 0 && <ChatToolCalls tools={streamTools} />}
+                {streamDisplay.thinking && (
+                  <ChatThinkingBlock content={streamDisplay.thinking} defaultOpen />
                 )}
                 {streamDisplay.content && <ChatMarkdown content={streamDisplay.content} />}
-                <span className="chat-cursor">▍</span>
+                {streamConflicts.length > 0 && (
+                  <button
+                    type="button"
+                    className="chat-conflict-badge"
+                    onClick={() => onOpenConflict?.(streamConflicts)}
+                  >
+                    ⚠ {t('chat.memoryConflict')}
+                  </button>
+                )}
+                {(streamBuf || streamDisplay.thinking) && <span className="chat-cursor">▍</span>}
+                {streamTiming && <ChatTimingStrip timing={streamTiming} />}
               </div>
             </div>
           )}
@@ -331,12 +674,23 @@ export function MessageStream({
         </div>
       </div>
 
-      <div className="chat-input-area">
+      <div
+        ref={composerAreaRef}
+        className="chat-input-area"
+        onDragOver={e => {
+          if (Array.from(e.dataTransfer?.types || []).includes('Files')) {
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'copy'
+          }
+        }}
+        onDrop={handleComposerDrop}
+      >
         <input
           ref={fileInputRef}
           type="file"
           className="chat-file-input"
           accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.md,.json,.csv"
+          multiple
           onChange={handleAttachPick}
         />
         {pendingAttachments.length > 0 && (
@@ -374,6 +728,7 @@ export function MessageStream({
                 rows={1}
                 value={input}
                 onChange={e => setInput(e.target.value)}
+                onPaste={handleComposerPaste}
                 onKeyDown={e => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault()
@@ -388,6 +743,81 @@ export function MessageStream({
                 }}
                 disabled={streaming}
               />
+            </div>
+          </div>
+          <div className="chat-input-footer">
+            <div className="chat-input-meta" ref={modelDrawerRef}>
+              <button
+                type="button"
+                className={`chat-input-meta-model chat-model-adjust-btn${modelDrawerOpen ? ' open' : ''}`}
+                onClick={() => setModelDrawerOpen(o => !o)}
+                title={t('chat.modelAdjust')}
+              >
+                {displayModel}
+              </button>
+              <span className="chat-input-meta-sep" aria-hidden>·</span>
+              <span className="chat-input-meta-tokens">
+                {conversationTokens > 0
+                  ? t('chat.tokenUsage', {
+                      turn: lastTurnTokens ?? 0,
+                      total: conversationTokens,
+                    })
+                  : t('chat.tokenUsageEmpty')}
+              </span>
+              {modelDrawerOpen && (
+                <div className="chat-model-drawer" role="dialog" aria-label={t('chat.modelAdjust')}>
+                  <div className="chat-model-drawer-title">{t('chat.modelAdjust')}</div>
+                  {!modelCustomMode ? (
+                    <div className="model-btn-group">
+                      {LLM_PRESET_MODELS.map(m => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={`filter-btn${modelDraft === m ? ' active' : ''}`}
+                          disabled={modelSaving}
+                          onClick={() => { void saveChatModel(m) }}
+                        >
+                          {m.toUpperCase()}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="filter-btn filter-btn-more"
+                        onClick={() => setModelCustomMode(true)}
+                      >
+                        {t('config.customModel')}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="chat-model-drawer-custom">
+                      <input
+                        className="config-input"
+                        type="text"
+                        value={modelDraft}
+                        onChange={e => setModelDraft(e.target.value)}
+                        placeholder={t('config.modelPlaceholder')}
+                      />
+                      <div className="chat-model-drawer-actions">
+                        <button
+                          type="button"
+                          className="config-btn config-btn-sm"
+                          disabled={modelSaving || !modelDraft.trim()}
+                          onClick={() => { void saveChatModel(modelDraft) }}
+                        >
+                          {modelSaving ? '…' : t('common.save')}
+                        </button>
+                        <button
+                          type="button"
+                          className="detail-action-btn"
+                          onClick={() => setModelCustomMode(false)}
+                        >
+                          {t('config.modelPresets')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <div className="chat-input-actions">
               <div className="chat-settings-wrap" ref={settingsRef}>
@@ -415,18 +845,24 @@ export function MessageStream({
                       />
                       {t('chat.showThinking')}
                     </label>
-                    <div className="chat-settings-label">{t('chat.thinkingDepth')}</div>
-                    {(['fast', 'standard', 'deep'] as const).map(d => (
-                      <label key={d} className="chat-settings-item">
-                        <input
-                          type="radio"
-                          name="depth"
-                          checked={settings.depth === d}
-                          onChange={() => persistSettings({ ...settings, depth: d })}
-                        />
-                        {d === 'fast' ? t('chat.depthFast') : d === 'standard' ? t('chat.depthStandard') : t('chat.depthDeep')}
-                      </label>
-                    ))}
+                    <div className="chat-settings-label">{t('chat.maxOutputTokens')}</div>
+                    <label className="chat-settings-item chat-settings-slider">
+                      <input
+                        type="range"
+                        min={CHAT_MAX_OUTPUT_TOKENS_MIN}
+                        max={CHAT_MAX_OUTPUT_TOKENS_MAX}
+                        step={100}
+                        value={localMaxTokens}
+                        onChange={e => {
+                          const next = parseInt(e.target.value, 10)
+                          setLocalMaxTokens(next)
+                          void persistSettings({ ...settings, max_output_tokens: next })
+                        }}
+                      />
+                      <span className="chat-settings-slider-val">
+                        {localMaxTokens === 0 ? t('chat.maxOutputTokensUnlimited') : localMaxTokens}
+                      </span>
+                    </label>
                     <div className="chat-settings-label">{t('chat.currentMemoryGroup')}</div>
                     <div className="chat-settings-item chat-settings-muted">
                       {groupLabel(effectiveGroupId)}
@@ -450,20 +886,60 @@ export function MessageStream({
                         </button>
                       </>
                     )}
+                    <div className="chat-settings-label">{t('chat.sessionPersona')}</div>
+                    {sessionPersonaLoading ? (
+                      <div className="chat-settings-item chat-settings-muted">{t('common.loading')}</div>
+                    ) : sessionPersona ? (
+                      <>
+                        <div className="chat-settings-item chat-settings-muted">
+                          {t('chat.personaSource')}: {personaSourceLabel(sessionPersona.source)}
+                        </div>
+                        {sessionPersona.adopted_at ? (
+                          <div className="chat-settings-item chat-settings-muted">
+                            {t('chat.personaAdoptedAt')}: {formatTime(new Date(sessionPersona.adopted_at))}
+                          </div>
+                        ) : null}
+                        {sessionPersona.calibration_score != null ? (
+                          <div className="chat-settings-item chat-settings-muted">
+                            {t('chat.personaCalibrationScore')}: {Math.round(sessionPersona.calibration_score)}
+                          </div>
+                        ) : null}
+                        <pre className="chat-settings-persona-anchor">{sessionPersona.anchor}</pre>
+                      </>
+                    ) : (
+                      <div className="chat-settings-item chat-settings-muted">{t('chat.sessionPersonaEmpty')}</div>
+                    )}
+                    <div className="chat-settings-label">{t('chat.scenePresetType')}</div>
+                    <div className="chat-settings-item chat-settings-muted">
+                      {scenePreset && BUDGET_PRESET_META[scenePreset]
+                        ? t(BUDGET_PRESET_META[scenePreset].labelKey)
+                        : (scenePreset || t('config.currentPresetCustomShort'))}
+                    </div>
                     <div className="chat-settings-label chat-settings-muted">{t('chat.conversationMode')}</div>
                     <div className="chat-settings-item chat-settings-muted">{t('chat.projectChatMode')}</div>
                   </div>
                 )}
               </div>
               {streaming ? (
-                <button className="chat-send-btn chat-cancel-btn" onClick={cancelStream}>{t('chat.cancelSend')}</button>
+                <button
+                  type="button"
+                  className="chat-send-btn chat-send-icon-btn chat-cancel-btn"
+                  onClick={cancelStream}
+                  title={t('chat.cancelSend')}
+                  aria-label={t('chat.cancelSend')}
+                >
+                  <IconStopSquare />
+                </button>
               ) : (
                 <button
-                  className="chat-send-btn"
+                  type="button"
+                  className="chat-send-btn chat-send-icon-btn"
                   onClick={() => { void handleSend() }}
                   disabled={!input.trim() && pendingAttachments.length === 0}
+                  title={t('chat.send')}
+                  aria-label={t('chat.send')}
                 >
-                  {t('chat.send')}
+                  <IconSendUp />
                 </button>
               )}
             </div>

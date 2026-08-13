@@ -5,14 +5,38 @@ export function readCssVar(name: string, fallback = ''): string {
 }
 
 export const NODE_COLORS: Record<string, string> = {
-  dynamic:   '#FFBE78',
+  // Card categories (cognitive graph)
+  '个人记忆': '#E88868',
+  '工作记忆': '#FFBE78',
+  '技术记忆': '#5EC4D4',
+  '未分类': '#9A9288',
+  // legacy aliases
+  '技术知识': '#5EC4D4',
+  '观点讨论': '#FFBE78',
+  card: '#FFBE78',
+  // legacy bucket types (only if still returned)
+  dynamic: '#FFBE78',
   permanent: '#E88868',
-  feel:      '#FFEAB8',
-  archived:  '#4A443C',
-  chain:     '#5EC4D4',
+  feel: '#FFEAB8',
+  archived: '#4A443C',
+  chain: '#5EC4D4',
 }
 
+/** Legends that map to backend edge kinds / card categories. */
+export const NETWORK_NODE_LEGEND = ['个人记忆', '工作记忆', '技术记忆', '未分类'] as const
+export const NETWORK_EDGE_LEGEND = [
+  { kind: 'similarity', labelKey: 'network.edgeSimilarity' },
+  { kind: 'chain_next', labelKey: 'network.edgeChainNext' },
+  { kind: 'source_shared', labelKey: 'network.edgeSourceShared' },
+  { kind: 'both', labelKey: 'network.edgeBoth' },
+] as const
+
 const NODE_COLOR_VARS: Record<string, string> = {
+  '个人记忆': '--network-node-personal',
+  '工作记忆': '--network-node-work',
+  '技术记忆': '--network-node-tech',
+  '未分类': '--network-node-uncategorized',
+  card: '--network-node-dynamic',
   dynamic: '--network-node-dynamic',
   permanent: '--network-node-permanent',
   feel: '--network-node-feel',
@@ -20,13 +44,24 @@ const NODE_COLOR_VARS: Record<string, string> = {
   chain: '--network-node-chain',
 }
 
-export function getNetworkNodeColor(type: string): string {
-  const cssVar = NODE_COLOR_VARS[type]
+export function getNetworkNodeColor(typeOrCategory: string): string {
+  const key = typeOrCategory || 'card'
+  const cssVar = NODE_COLOR_VARS[key]
   if (cssVar) {
     const fromCss = readCssVar(cssVar)
     if (fromCss) return fromCss
   }
-  return NODE_COLORS[type] || NODE_COLORS.dynamic
+  return NODE_COLORS[key] || NODE_COLORS.card
+}
+
+export function networkNodeVisualKey(n: NetworkNode): string {
+  const cat = (n.category || '').trim()
+  if (cat) {
+    if (cat === '技术知识') return '技术记忆'
+    if (cat === '观点讨论') return '工作记忆'
+    return cat
+  }
+  return n.type || 'card'
 }
 
 export function hexToRgba(hex: string, alpha: number): string {
@@ -88,21 +123,21 @@ export function networkLayoutTuning(tuning: NetworkTuning, uniformRing: boolean)
 }
 
 export const NETWORK_TUNING_DEFAULTS: NetworkTuning = {
-  repulse: 1120,
+  repulse: 3400,
   springBase: 1,
   springSimScale: 1,
   damping: 8,
-  restBase: 280,
+  restBase: 360,
   restSimScale: 10,
   dragFollowBase: 0.01,
   dragFollowSimScale: 0.01,
-  floatAmp: 0.5,
-  floatSpeed: 0.3,
-  centerSpread: 0.55,
+  floatAmp: 0,
+  floatSpeed: 0,
+  centerSpread: 0.62,
   clusterOffsetX: 0,
   clusterOffsetY: 0.35,
-  wingSpreadX: 0.65,
-  wingSpreadY: 0.36,
+  wingSpreadX: 0.72,
+  wingSpreadY: 0.42,
   isolatedDegreeMax: 2,
   relationLineMul: 0.6,
   bothLineMul: 0.7,
@@ -378,10 +413,123 @@ export function networkEnsureVel(velocities: Record<string, NetworkVel>, id: str
   return velocities[id]
 }
 
+export function networkFilterEdges(edges: NetworkEdge[], topN = 4): NetworkEdge[] {
+  const kept = new Set<string>()
+  const out: NetworkEdge[] = []
+
+  for (const e of edges) {
+    const kind = e.kind || 'similarity'
+    // Same-chain clique edges are intentionally dropped (too dense).
+    if (kind === 'segment') continue
+    const w = networkEdgeWeight(e)
+    const structural = kind === 'relation' || kind === 'both'
+      || kind === 'chain_next' || kind === 'source_shared' || kind === 'sequence'
+    if (structural && w >= 0.4) {
+      const key = networkEdgeKey(e)
+      if (!kept.has(key)) {
+        kept.add(key)
+        out.push(e)
+      }
+    }
+  }
+
+  const byNode = new Map<string, NetworkEdge[]>()
+  for (const e of edges) {
+    for (const id of [e.source, e.target]) {
+      if (!byNode.has(id)) byNode.set(id, [])
+      byNode.get(id)!.push(e)
+    }
+  }
+  for (const list of byNode.values()) {
+    const sorted = [...list].sort((a, b) => networkEdgeWeight(b) - networkEdgeWeight(a))
+    for (const e of sorted.slice(0, topN)) {
+      const key = networkEdgeKey(e)
+      if (!kept.has(key)) {
+        kept.add(key)
+        out.push(e)
+      }
+    }
+  }
+  return out
+}
+
+export function networkClusterKey(node: NetworkNode): string {
+  if (node.id.startsWith('chain:')) {
+    const parts = node.id.split(':')
+    return parts.length >= 2 ? `chain-${parts[1]}` : 'chain'
+  }
+  return networkNodeVisualKey(node)
+}
+
+export function networkApplyClusterOffsets(
+  nodes: NetworkNode[],
+  positions: Record<string, { x: number; y: number }>,
+  spacing = 440,
+): void {
+  const clusters = new Map<string, NetworkNode[]>()
+  for (const n of nodes) {
+    const k = networkClusterKey(n)
+    if (!clusters.has(k)) clusters.set(k, [])
+    clusters.get(k)!.push(n)
+  }
+  const keys = [...clusters.keys()].sort()
+  const cols = Math.max(1, Math.ceil(Math.sqrt(keys.length)))
+  const rows = Math.ceil(keys.length / cols)
+  keys.forEach((k, i) => {
+    const col = i % cols
+    const row = Math.floor(i / cols)
+    const ox = (col - (cols - 1) / 2) * spacing
+    const oy = (row - (rows - 1) / 2) * spacing
+    for (const n of clusters.get(k)!) {
+      const p = positions[n.id]
+      if (p) {
+        p.x += ox
+        p.y += oy
+      }
+    }
+  })
+}
+
 export function networkHasMotion(velocities: Record<string, NetworkVel>): boolean {
   return Object.values(velocities).some(
     v => Math.abs(v.vx) > NETWORK_MIN_SPEED || Math.abs(v.vy) > NETWORK_MIN_SPEED,
   )
+}
+
+/** Push overlapping nodes apart after layout settle (static graphs). */
+export function networkRelaxOverlaps(
+  nodes: NetworkNode[],
+  positions: Record<string, { x: number; y: number }>,
+  minGap = 80,
+  iterations = 120,
+): void {
+  for (let iter = 0; iter < iterations; iter++) {
+    let moved = false
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = positions[nodes[i].id]
+        const b = positions[nodes[j].id]
+        if (!a || !b) continue
+        const ra = networkNodeRadius(nodes[i]) + 10
+        const rb = networkNodeRadius(nodes[j]) + 10
+        const minDist = ra + rb + minGap
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const dist = Math.sqrt(dx * dx + dy * dy) || 0.001
+        if (dist < minDist) {
+          const push = (minDist - dist) / 2
+          const fx = (dx / dist) * push
+          const fy = (dy / dist) * push
+          a.x -= fx
+          a.y -= fy
+          b.x += fx
+          b.y += fy
+          moved = true
+        }
+      }
+    }
+    if (!moved) break
+  }
 }
 
 export function networkStepPhysics(

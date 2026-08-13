@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url))
 
-// https://vite.dev/config/
+// Daily entry: http://localhost:1314 (HMR). API runs on :1315 and is proxied.
 export default defineConfig({
   root: rootDir,
   plugins: [react()],
@@ -15,18 +15,20 @@ export default defineConfig({
     },
   },
   server: {
-    port: 5173,
+    port: 1314,
+    strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:1314',
+        // 127.0.0.1 avoids Windows localhost → ::1 when API binds IPv4 only
+        target: 'http://127.0.0.1:1315',
         changeOrigin: true,
       },
       '/health': {
-        target: 'http://localhost:1314',
+        target: 'http://127.0.0.1:1315',
         changeOrigin: true,
       },
       '/api/auth': {
-        target: 'http://localhost:1314',
+        target: 'http://127.0.0.1:1315',
         changeOrigin: true,
       },
       '/auth': {
@@ -50,5 +52,9 @@ export default defineConfig({
         changeOrigin: true,
       },
     },
+  },
+  preview: {
+    port: 1314,
+    strictPort: true,
   },
 })
