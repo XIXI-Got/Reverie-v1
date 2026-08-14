@@ -10,16 +10,12 @@
 # 核心职责：
 #   - Initialize config, bucket manager, dehydrator, decay engine
 #     初始化配置、记忆桶管理器、脱水器、衰减引擎
-#   - Expose 10 MCP tools (Phase 5: recall + deprecated dream alias + sleep):
-#     暴露 10 个 MCP 工具（Phase 5：recall + dream 兼容别名 + sleep）：
-#       breath — Surface unresolved memories or search by keyword
-#                浮现未解决记忆 或 按关键词检索
-#       hold   — Store a single memory (or write a `feel` reflection)
-#                存储单条记忆（或写 feel 反思）
-#       grow   — Diary digest, auto-split into multiple buckets
-#                日记归档，自动拆分多桶
-#       trace  — Modify metadata / resolved / delete
-#                修改元数据 / resolved 标记 / 删除
+#   - Expose MCP tools:
+#     暴露 MCP 工具：
+#       emerge — 浮现 / 检索记忆卡片（breath 为兼容别名）
+#       hold   — 写入一张记忆卡片（长文本自动拆卡；pinned 钉住）
+#       grow   — 已并入 hold 的兼容别名
+#       trace  — 改卡 / 删卡（浮现测试期间暂停执行）
 #       pulse  — System status + bucket listing
 #                系统状态 + 所有桶列表
 #       recall — (Phase 5 canonical) Surface recent memories for self-digestion / introspection
@@ -76,7 +72,6 @@ from utils import (
 from tool_formatters import (
     format_breath_text,
     format_context_peek_text,
-    format_grow_text,
     format_hold_text,
     format_pulse_text,
     format_recall_text,
@@ -517,14 +512,39 @@ async def ingest_endpoint(request):
 
 
 # =============================================================
-# Tool 1: breath — Breathe
-# 工具 1：breath — 呼吸
-#
-# No args: surface highest-weight unresolved memories (active push)
-# 无参数：浮现权重最高的未解决记忆
-# With args: search by keyword + emotion coordinates
-# 有参数：按关键词+情感坐标检索记忆
+# Tool 1: emerge — surface memory cards
+# 工具 1：emerge — 浮现记忆卡片（breath 为兼容别名）
 # =============================================================
+@mcp.tool()
+async def emerge(
+    query: str = "",
+    max_tokens: int = 10000,
+    max_results: int = 20,
+    importance_min: int = -1,
+    project_id: str = "",
+) -> str:
+    """检索/浮现记忆卡片。query 空=按衰减分（score）浮现；有 query=按标题/摘要/正文/标签检索。返回 [权重:] [card_id:] [分类] 标题：摘要。project_id 做项目过滤；importance_min 为 1–10 的卡片重要度下限；max_results/max_tokens 控制条数与长度。不要用它改写或删除卡片。"""
+    await decay_engine.ensure_started()
+
+    if query and str(query).strip():
+        await _append_and_maybe_trigger(query)
+
+    data = await memory_service.breath_data(
+        query,
+        max_tokens=max_tokens,
+        max_results=max_results,
+        importance_min=importance_min,
+        for_chat=False,
+        project_id=project_id,
+    )
+
+    webhook = data.get("webhook")
+    if webhook:
+        await _fire_webhook("breath", webhook)
+
+    return format_breath_text(data)
+
+
 @mcp.tool()
 async def breath(
     query: str = "",
@@ -538,39 +558,19 @@ async def breath(
     use_context: bool = True,
     project_id: str = "",
 ) -> str:
-    """检索/浮现记忆。不传query或传空=自动浮现,有query=关键词检索。project_id=项目标识(小写规范化);传project_id时硬过滤仅返回该项目记忆;空query+project_id=项目上下文回放(按衰减分排序)。max_tokens控制返回总token上限(默认10000)。domain逗号分隔,valence/arousal 0~1(-1忽略)。max_results控制返回数量上限(默认20,最大50)。importance_min>=1时按重要度批量拉取(不走语义搜索,按importance降序返回最多20条)。include_adjacent_chunks=true 时若命中 chunk 会自动带上同 parent_id 的相邻 chunk（前后各 adjacent_window 个），结果中用 [chunk:parent#idx] 标注来源。
-Phase 7 增强：有 query 时默认启用上下文感知（拼接 buffer 最近 3 轮，权重低于主 query，可用 use_context=false 单次关闭）；内部采用 BM25+cosine 加权融合 + 时间激活因子重排（config: retrieval.* 控制），排序优于旧版直接合并。"""
-    await decay_engine.ensure_started()
-
-    if query and str(query).strip():
-        await _append_and_maybe_trigger(query)
-
-    context_suffix = list(_conv_buffer) if use_context and _conv_buffer else None
-
-    data = await memory_service.breath_data(
-        query,
+    """[已废弃] breath 已更名为 emerge。本次调用已转发。旧参数 domain/valence/arousal/include_adjacent_chunks 已忽略。请改用 emerge。"""
+    logger.warning("breath() is deprecated; use emerge().")
+    return await emerge(
+        query=query,
         max_tokens=max_tokens,
-        domain=domain,
-        valence=valence,
-        arousal=arousal,
         max_results=max_results,
         importance_min=importance_min,
-        include_adjacent_chunks=include_adjacent_chunks,
-        context_suffix=context_suffix,
-        use_context=use_context,
-        for_chat=False,
         project_id=project_id,
     )
 
-    webhook = data.get("webhook")
-    if webhook:
-        await _fire_webhook("breath", webhook)
 
-    return format_breath_text(data)
-
-
-# Tool 2: hold — Hold on to this
-# 工具 2：hold — 握住，留下来
+# Tool 2: hold — write a memory card
+# 工具 2：hold — 写入一张（或拆成多张）记忆卡片
 # =============================================================
 @mcp.tool()
 async def hold(
@@ -578,97 +578,62 @@ async def hold(
     tags: str = "",
     importance: int = 5,
     pinned: bool = False,
-    feel: bool = False,
-    source_bucket: str = "",
-    valence: float = -1,
-    arousal: float = -1,
     project_id: str = "",
-    x_meta_json: str = "",
 ) -> str:
-    """存储单条记忆,自动打标+合并。tags逗号分隔,importance 1-10。pinned=True创建永久钉选桶。feel=True存储你的第一人称感受(不参与普通浮现)。source_bucket=被消化的记忆桶ID(feel模式下,标记源记忆为已消化)。project_id=项目标识(小写规范化,用于隔离合并/去重;空=全局)。x_meta_json=JSON对象字符串,透传结构化字段,不参与检索打分,最大8KB。
-
-    决策记忆(type=decision,存于dynamic/): 通过API传bucket_type=decision创建; frontmatter设resolved=false表示仍有效(still_valid,无独立字段)。x_meta约定: why(理由), alternatives(备选方案数组), outcome(结果,后续trace更新), session_id(来源会话)。失效时用trace(bucket_id, resolved=1); outcome更新用bucket update的x_meta。未resolved的decision桶衰减周期不归档。"""
+    """把一条信息写成记忆卡片。tags 逗号分隔主题标签；importance 1–10，写入后映射为卡片 0–1，影响衰减强度（越大越不容易淡）；pinned=True 钉住，衰减时保持高分并优先浮现。超过约 1500 字会自动拆成多张卡片。project_id 绑定项目。"""
     await decay_engine.ensure_started()
     if not content or not content.strip():
         return "内容为空，无法存储。"
     await _append_and_maybe_trigger(content)
-    from utils import parse_x_meta_input
-
-    try:
-        x_meta = parse_x_meta_input(x_meta_json if x_meta_json else None)
-    except ValueError as e:
-        return f"参数错误: {e}"
     data = await memory_service.hold_data(
         content=content.strip(),
         tags=tags,
         importance=importance,
         pinned=pinned,
-        feel=feel,
-        source_bucket=source_bucket,
-        valence=valence,
-        arousal=arousal,
         project_id=project_id,
-        x_meta=x_meta,
     )
     return format_hold_text(data)
 
 
 # =============================================================
-# Tool 3: grow — Grow, fragments become memories
-# 工具 3：grow — 生长，一天的碎片长成记忆
+# Tool 3: grow — deprecated alias of hold
+# 工具 3：grow — 已并入 hold（长文本自动拆卡）
 # =============================================================
 @mcp.tool()
 async def grow(content: str) -> str:
-    """日记归档,自动拆分为多桶。短内容(<30字)走快速路径。"""
-    await decay_engine.ensure_started()
-    if not content or not content.strip():
-        return "内容为空，无法整理。"
-    await _append_and_maybe_trigger(content)
-    data = await memory_service.grow_data(content.strip())
-    return format_grow_text(data)
+    """[已废弃] grow 已并入 hold。长文本会在 hold 内自动拆成多张卡片。本次调用已转发。"""
+    logger.warning("grow() is deprecated; use hold(). Long text is auto-split.")
+    return await hold(content)
 
 
 # =============================================================
-# Tool 4: trace — Trace, redraw the outline of a memory
-# 工具 4：trace — 描摹，重新勾勒记忆的轮廓
-# Also handles deletion (delete=True)
-# 同时承接删除功能
+# Tool 4: trace — edit/delete a card (PAUSED during emerge tests)
+# 工具 4：trace — 改卡/删卡（浮现测试期间暂停执行）
 # =============================================================
 @mcp.tool()
 async def trace(
-    bucket_id: str,
-    name: str = "",
-    domain: str = "",
-    valence: float = -1,
-    arousal: float = -1,
+    card_id: str = "",
+    bucket_id: str = "",
+    title: str = "",
+    category: str = "",
+    topic_labels: str = "",
     importance: int = -1,
-    tags: str = "",
-    resolved: int = -1,
     pinned: int = -1,
-    digested: int = -1,
-    content: str = "",
+    excerpt: str = "",
     ref: str = "",
     delete: bool = False,
 ) -> str:
-    """修改记忆元数据或内容。resolved=1沉底/0激活,pinned=1钉选/0取消,digested=1隐藏(保留但不浮现)/0取消隐藏,content=替换桶正文,ref=可引用标识(如love-letter),delete=True删除。只传需改的,-1或空=不改。"""
-    if not bucket_id or not bucket_id.strip():
-        return "请提供有效的 bucket_id。"
-    data = await memory_service.trace_data(
-        bucket_id.strip(),
-        name=name,
-        domain=domain,
-        valence=valence,
-        arousal=arousal,
-        importance=importance,
-        tags=tags,
-        resolved=resolved,
-        pinned=pinned,
-        digested=digested,
-        content=content,
-        ref=ref,
-        delete=delete,
+    """[已暂停] 修改或删除记忆卡片，当前为避免干扰 emerge 浮现测试而不执行写入。对齐后的参数：card_id（必填，旧名 bucket_id 仍接受）；title 标题；category=个人记忆|工作记忆|技术记忆；topic_labels 逗号分隔标签；importance 1–10（影响衰减）；pinned=1 钉住/0 取消；excerpt 替换正文；ref 可引用标识；delete=True 删除。旧桶字段 valence/arousal/digested/resolved 已不再使用。"""
+    cid = (card_id or bucket_id or "").strip()
+    return (
+        "trace 已暂停：避免在 emerge 浮现测试期间改写或删除卡片。\n"
+        f"收到 card_id={cid or '（空）'} title={title or '（空）'} "
+        f"category={category or '（空）'} delete={delete}。\n"
+        "恢复后生效的字段：card_id（或旧名 bucket_id）、title、category"
+        "（个人记忆|工作记忆|技术记忆）、topic_labels、importance 1-10、"
+        "pinned、excerpt、ref、delete。\n"
+        "现在请用记忆库 UI 改卡片，或只用 emerge / hold。"
     )
-    return format_trace_text(data)
 
 
 # =============================================================

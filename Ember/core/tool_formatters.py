@@ -25,7 +25,7 @@ def format_breath_text(data: dict) -> str:
         pinned = data.get("pinned_lines") or []
         dynamic = data.get("dynamic_lines") or []
         if not pinned and not dynamic:
-            return data.get("empty_message", "权重池平静，没有需要处理的记忆。")
+            return data.get("empty_message", "卡片池平静，没有需要浮现的记忆。")
         parts = []
         if pinned:
             parts.append("=== 核心准则 ===\n" + "\n---\n".join(pinned))
@@ -79,19 +79,33 @@ def format_breath_chat_text(data: dict) -> str:
     return format_breath_text(data)
 
 
+def _hold_id(data: dict) -> str:
+    return str(data.get("card_id") or data.get("bucket_id") or data.get("result_name") or "")
+
+
 def format_hold_text(data: dict) -> str:
     mode = data.get("mode", "")
     if mode == "error":
         return data.get("message", "内容为空，无法存储。")
+    if mode == "digest_cards":
+        results = data.get("results") or []
+        if not results:
+            return "未能拆成有效卡片。"
+        lines = [format_hold_text(r) for r in results]
+        return f"已写入 {len(results)} 张卡片\n" + "\n".join(lines)
     if mode == "feel":
-        return f"🫧feel→{data.get('bucket_id', '')}"
+        return f"🫧feel→{_hold_id(data)}"
+    cid = _hold_id(data)
+    title = data.get("title") or data.get("name") or ""
+    cat = data.get("category") or ",".join(data.get("domain") or [])
+    extra = f" {title}".rstrip()
+    if cat:
+        extra += f" [{cat}]"
     if mode == "pinned":
-        domain = ",".join(data.get("domain") or [])
-        return f"📌钉选→{data.get('bucket_id', '')} {domain}"
-    if mode in ("merge", "create"):
-        action = "合并→" if mode == "merge" else "新建→"
-        domain = ",".join(data.get("domain") or [])
-        return f"{action}{data.get('result_name', '')} {domain}"
+        return f"📌钉选卡片→{cid}{extra}"
+    if mode in ("merge", "create", "card"):
+        action = "合并卡片→" if mode == "merge" else "新建卡片→"
+        return f"{action}{cid}{extra}"
     return data.get("message", "未知 hold 模式。")
 
 
@@ -99,17 +113,23 @@ def format_hold_chat_text(data: dict) -> str:
     mode = data.get("mode", "")
     if mode == "error":
         return data.get("message", "内容过短，未存储。")
+    if mode == "digest_cards":
+        results = [format_hold_chat_text(r) for r in (data.get("results") or [])]
+        if not results:
+            return "未能拆成有效卡片。"
+        return f"已写入 {len(results)} 张卡片:\n" + "\n".join(results)
+    cid = _hold_id(data)
     if mode == "chat_feel":
         domain = ",".join(data.get("domain") or [])
         return (
             f"已记录{data.get('label', '感受')} → {data.get('name', '')} "
-            f"[{domain}] id={data.get('bucket_id', '')}"
+            f"[{domain}] id={cid}"
         )
     if mode == "chat_memory":
-        domain = ",".join(data.get("domain") or [])
+        cat = data.get("category") or ",".join(data.get("domain") or [])
         return (
-            f"已记录{data.get('label', '记忆')} → {data.get('name', '')} "
-            f"[{domain}] id={data.get('bucket_id', '')}"
+            f"已记录{data.get('label', '记忆')} → {data.get('name') or data.get('title') or ''} "
+            f"[{cat}] card_id={cid}"
         )
     return format_hold_text(data)
 
@@ -118,6 +138,8 @@ def format_grow_text(data: dict) -> str:
     mode = data.get("mode", "")
     if mode == "error":
         return data.get("message", "内容为空或整理失败。")
+    if mode in ("digest_cards", "create", "pinned", "merge", "card"):
+        return format_hold_text(data)
     if mode == "short":
         action = "合并" if data.get("merged") else "新建"
         a = data.get("analysis") or {}
@@ -140,7 +162,7 @@ def format_grow_text(data: dict) -> str:
             f"{total}条|新{data.get('created', 0)}合{data.get('merged', 0)}\n"
             + "\n".join(lines)
         )
-    return data.get("message", "未知 grow 模式。")
+    return format_hold_text(data)
 
 
 def format_grow_chat_text(data: dict) -> str:
@@ -149,11 +171,8 @@ def format_grow_chat_text(data: dict) -> str:
         return data.get("message", "内容为空。")
     if mode in ("chat_short", "chat_fallback"):
         return format_hold_chat_text(data.get("hold") or {})
-    if mode == "chat_digest":
-        results = [format_hold_chat_text(h) for h in (data.get("results") or [])]
-        if not results:
-            return "未能拆分出有效记忆。"
-        return f"整理 {len(results)} 条:\n" + "\n".join(results)
+    if mode in ("chat_digest", "digest_cards", "chat_memory", "create", "pinned"):
+        return format_hold_chat_text(data)
     return format_grow_text(data)
 
 
@@ -165,12 +184,14 @@ def format_trace_text(data: dict) -> str:
         return data.get("message", "修改失败。")
     if mode == "noop":
         return data.get("message", "没有任何字段需要修改。")
+    if mode == "paused":
+        return data.get("message", "trace 已暂停。")
     if mode == "not_found":
-        return f"未找到记忆桶: {data.get('bucket_id', '')}"
+        return f"未找到卡片: {data.get('card_id') or data.get('bucket_id', '')}"
     if mode == "deleted":
-        return f"已遗忘记忆桶: {data.get('bucket_id', '')}"
+        return f"已删除卡片: {data.get('card_id') or data.get('bucket_id', '')}"
     if mode == "updated":
-        bucket_id = data.get("bucket_id", "")
+        bucket_id = data.get("card_id") or data.get("bucket_id", "")
         updates = data.get("updates") or {}
         changed = ", ".join(f"{k}={v}" for k, v in updates.items() if k != "content")
         if "content" in updates:
@@ -187,7 +208,7 @@ def format_trace_text(data: dict) -> str:
                 if updates["digested"]
                 else " → 已取消隐藏，重新参与浮现"
             )
-        return f"已修改记忆桶 {bucket_id}: {changed}"
+        return f"已修改卡片 {bucket_id}: {changed}"
     return data.get("message", "未知 trace 模式。")
 
 

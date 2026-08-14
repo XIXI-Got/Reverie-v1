@@ -64,16 +64,17 @@ CHAT_TOOLS: list[dict] = [
         "function": {
             "name": "hold",
             "description": (
-                "记住一条值得保留的信息（事件、偏好、事实）。"
-                "闲聊、重复、短期请求不必存。feel=True 写感受类记忆。"
+                "记住一条值得保留的信息，写成记忆卡片。"
+                "闲聊、重复、短期请求不必存。"
+                "pinned=true 钉住（衰减时保持高分）。"
+                "长文本会自动拆成多张卡片。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "content": {"type": "string", "description": "要记住的内容"},
-                    "importance": {"type": "integer", "description": "重要度 1-10，默认 5"},
-                    "feel": {"type": "boolean", "description": "是否为 feel 类型感受记忆"},
-                    "source_bucket": {"type": "string", "description": "feel 时关联的源记忆 bucket_id"},
+                    "importance": {"type": "integer", "description": "重要度 1-10，影响衰减强度，默认 5"},
+                    "pinned": {"type": "boolean", "description": "是否钉住，默认 false"},
                 },
                 "required": ["content"],
             },
@@ -106,7 +107,7 @@ CHAT_TOOLS: list[dict] = [
         "type": "function",
         "function": {
             "name": "grow",
-            "description": "整理较长内容（日记、多条信息）为一条或多条记忆。短内容用 hold 即可。",
+            "description": "整理较长内容为一条或多条记忆卡片。短内容用 hold 即可；长文本 hold 也会自动拆卡。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -304,16 +305,39 @@ class MemoryService:
             logger.exception(f"tool {name} failed")
             return f"工具执行失败: {e}"
 
+    @staticmethod
+    def _filter_hits_for_project(
+        hits: list,
+        *,
+        project_id: str = "",
+        isolate_projects: bool = False,
+    ) -> list:
+        if not isolate_projects and not project_id:
+            return hits
+        out = []
+        for h in hits:
+            pid = normalize_project_id(
+                (h.get("metadata") or {}).get("project_id") or h.get("project_id")
+            )
+            if project_id:
+                if pid == project_id:
+                    out.append(h)
+            elif isolate_projects and not pid:
+                out.append(h)
+        return out
+
     async def _breath(self, args: dict) -> str:
         query = (args.get("query") or "").strip()
         top_k = max(1, min(int(args.get("top_k") or 6), 12))
         project_id = normalize_project_id(args.get("project_id"))
+        isolate = bool(args.get("_isolate_projects"))
         self.subjective_time.advance(1)
         data = await self.breath_data(
             query,
             for_chat=True,
             top_k=top_k,
             project_id=project_id,
+            isolate_projects=isolate,
         )
         return format_breath_chat_text(data)
 
@@ -333,6 +357,7 @@ class MemoryService:
         for_chat: bool = False,
         top_k: int = 6,
         project_id: str = "",
+        isolate_projects: bool = False,
     ) -> dict:
         """Structured breath result for MCP formatters or chat (for_chat=True)."""
         max_results = min(max_results, 50)
@@ -340,7 +365,19 @@ class MemoryService:
         norm_pid = normalize_project_id(project_id)
 
         if for_chat:
-            return await self._breath_chat_data(query, top_k=top_k, project_id=norm_pid)
+            return await self._breath_chat_data(
+                query, top_k=top_k, project_id=norm_pid,
+                isolate_projects=isolate_projects,
+            )
+
+        if self.card_store is not None:
+            return await self._emerge_card_data(
+                query,
+                max_tokens=max_tokens,
+                max_results=max_results,
+                importance_min=importance_min,
+                project_id=norm_pid,
+            )
 
         if importance_min >= 1:
             return await self._breath_importance(
@@ -370,8 +407,96 @@ class MemoryService:
             project_id=norm_pid,
         )
 
+    def _format_card_emerge_line(self, card: dict) -> str:
+        cid = str(card.get("id") or "")
+        title = str(card.get("title") or "").strip() or cid
+        summary = str(card.get("summary") or card.get("excerpt") or "").strip().replace("\n", " ")
+        if len(summary) > 360:
+            summary = summary[:360] + "…"
+        score = float(card.get("score") or card.get("importance") or 0)
+        cat = str(card.get("category") or "未分类")
+        pin = "📌 " if card.get("pinned") or float(card.get("importance") or 0) >= 0.8 else ""
+        body = f"{title}：{summary}" if summary else title
+        return f"{pin}[权重:{score:.2f}] [card_id:{cid}] [{cat}] {body}"
+
+    async def _emerge_card_data(
+        self,
+        query: str,
+        *,
+        max_tokens: int,
+        max_results: int,
+        importance_min: int = -1,
+        project_id: str = "",
+    ) -> dict:
+        """MCP emerge: read CardStore (not old .md buckets)."""
+        from card_surfacing import CardSurfacing
+        from memory_scope import item_project_id, normalize_project_id as _np
+
+        cards: list[dict] = []
+        q = (query or "").strip()
+        if q:
+            try:
+                ranked = CardSurfacing(self.config).matching_cards(q, limit=max(max_results, 8))
+                cards = [c for _, c in ranked]
+            except Exception as e:
+                logger.warning("emerge card match failed: %s", e)
+                cards = []
+        else:
+            cards = list(self.card_store.list_all())
+            cards.sort(
+                key=lambda c: float(c.get("score") or c.get("importance") or 0),
+                reverse=True,
+            )
+
+        if project_id:
+            pid = _np(project_id)
+            cards = [c for c in cards if item_project_id(c) == pid]
+
+        if importance_min >= 1:
+            thresh = importance_min / 10.0
+            cards = [c for c in cards if float(c.get("importance") or 0) >= thresh]
+
+        pinned_lines: list[str] = []
+        dynamic_lines: list[str] = []
+        token_budget = max_tokens
+        for card in cards:
+            if len(pinned_lines) + len(dynamic_lines) >= max_results:
+                break
+            line = self._format_card_emerge_line(card)
+            n = count_tokens_approx(line)
+            if n > token_budget:
+                break
+            token_budget -= n
+            is_pin = bool(card.get("pinned")) or float(card.get("importance") or 0) >= 0.8
+            if is_pin and not q:
+                pinned_lines.append(line)
+            else:
+                dynamic_lines.append(line)
+
+        lines = pinned_lines + dynamic_lines
+        empty = "没有匹配的记忆卡片。" if q else "卡片池平静，没有需要浮现的记忆。"
+        if importance_min >= 1:
+            return {
+                "mode": "importance_min",
+                "lines": lines,
+                "empty_message": f"没有重要度 >= {importance_min} 的卡片。",
+            }
+        if q:
+            return {
+                "mode": "query",
+                "lines": lines,
+                "empty_message": empty,
+            }
+        return {
+            "mode": "surfacing",
+            "pinned_lines": pinned_lines,
+            "dynamic_lines": dynamic_lines,
+            "empty_message": empty,
+        }
+
     async def _breath_chat_data(
         self, query: str, *, top_k: int, project_id: str = "",
+        isolate_projects: bool = False,
     ) -> dict:
         surf = self.config.get("surfacing", {}) or {}
         min_score = float(
@@ -384,7 +509,9 @@ class MemoryService:
                 query,
                 limit=max(top_k, 8),
                 config=self.config,
-                project_id=project_id,
+            )
+            hits = self._filter_hits_for_project(
+                hits, project_id=project_id, isolate_projects=isolate_projects,
             )
             lines = []
             for h in hits:
@@ -441,6 +568,9 @@ class MemoryService:
             and not b.get("metadata", {}).get("protected")
             and within_max_idle_days(b.get("metadata", {}), max_idle)
         ]
+        unresolved = self._filter_hits_for_project(
+            unresolved, project_id=project_id, isolate_projects=isolate_projects,
+        )
         scored = sorted(
             unresolved,
             key=lambda b: self.decay_engine.calculate_score(b.get("metadata", {})),
@@ -1012,12 +1142,187 @@ class MemoryService:
             "webhook": webhook,
         }
 
+    def _domain_to_category(self, domain: list | None) -> str:
+        from card_store import normalize_category
+
+        for raw in domain or []:
+            cat = normalize_category(str(raw))
+            if cat != "未分类":
+                return cat
+        return "未分类"
+
+    async def _index_card_labels(self, card_id: str, labels: list[str]) -> None:
+        if not labels:
+            return
+        try:
+            from card_store import LabelIndexStore
+
+            store = LabelIndexStore(self.config)
+            for label in labels:
+                name = str(label).strip()
+                if not name:
+                    continue
+                existing = store.get(name) or {}
+                ids = list(existing.get("card_ids") or [])
+                if card_id not in ids:
+                    ids.append(card_id)
+                store._write_label(existing.get("name") or name, ids)
+        except Exception as e:
+            logger.warning("card label index failed for %s: %s", card_id, e)
+
+    async def _embed_card(self, card: dict) -> None:
+        if not self.ember_embedding or not getattr(self.ember_embedding, "enabled", False):
+            return
+        try:
+            from reindex import card_embed_text
+
+            cid = str(card.get("id") or "")
+            text = card_embed_text(card)
+            if cid and text.strip():
+                ok = await self.ember_embedding.generate_and_store(cid, "card", text)
+                if not ok:
+                    logger.warning("card embedding failed for %s", cid)
+        except Exception as e:
+            logger.warning("card embedding failed: %s", e)
+
+    async def _hold_one_card(
+        self,
+        content: str,
+        *,
+        tags: list[str],
+        importance: int,
+        pinned: bool,
+        project_id: str,
+        for_chat: bool,
+        title: str = "",
+        category: str = "",
+    ) -> dict:
+        import uuid
+
+        from card_store import clean_topic_labels, normalize_category
+
+        analysis: dict = {}
+        try:
+            analysis = await self.dehydrator.analyze(content)
+        except Exception as e:
+            logger.warning("hold card analyze failed: %s", e)
+            analysis = {}
+
+        title = (title or analysis.get("suggested_name") or "").strip()
+        if not title:
+            title = next(
+                (ln.strip()[:40] for ln in content.splitlines() if ln.strip()),
+                "未命名卡片",
+            )[:40]
+        category = normalize_category(
+            category or self._domain_to_category(analysis.get("domain"))
+        )
+        labels = clean_topic_labels(
+            list(dict.fromkeys(list(analysis.get("tags") or []) + list(tags or [])))
+        )
+        imp = max(0.1, min(1.0, importance / 10.0))
+        if pinned:
+            imp = max(imp, 0.8)
+
+        cid = "card_" + uuid.uuid4().hex[:12]
+        summary = content.strip().split("\n", 1)[0].strip()[:120] or title
+        card = {
+            "id": cid,
+            "title": title,
+            "summary": summary,
+            "excerpt": content,
+            "content": content,
+            "category": category,
+            "topic_labels": labels,
+            "importance": imp,
+            "score": imp,
+            "pinned": bool(pinned),
+            "project_id": project_id or "",
+            "source": "hold",
+        }
+        saved = self.card_store.save(card)
+        card["id"] = saved
+        await self._index_card_labels(saved, labels)
+        await self._embed_card(card)
+
+        payload = {
+            "card_id": saved,
+            "bucket_id": saved,
+            "result_name": saved,
+            "title": title,
+            "name": title,
+            "category": category,
+            "domain": [category],
+            "label": "记忆",
+        }
+        if for_chat:
+            return {"mode": "chat_memory", **payload}
+        return {"mode": "pinned" if pinned else "create", **payload}
+
+    async def _hold_card(
+        self,
+        content: str,
+        *,
+        tags: list[str],
+        importance: int,
+        pinned: bool,
+        project_id: str,
+        for_chat: bool,
+    ) -> dict:
+        """Write one or more CardStore cards. Long text is digested first."""
+        split_at = 1500
+        if len(content) > split_at:
+            items: list[dict] = []
+            try:
+                items = await self.dehydrator.digest(content)
+            except Exception as e:
+                logger.warning("hold digest failed, storing as one card: %s", e)
+                items = []
+            pieces = []
+            for item in (items or [])[:8]:
+                text = (item.get("content") or item.get("summary") or "").strip()
+                if text:
+                    pieces.append(item)
+            if len(pieces) > 1:
+                results = []
+                for item in pieces:
+                    text = (item.get("content") or item.get("summary") or "").strip()
+                    imp = item.get("importance", importance)
+                    if not isinstance(imp, int):
+                        imp = importance
+                    results.append(
+                        await self._hold_one_card(
+                            text,
+                            tags=list(tags) + list(item.get("tags") or []),
+                            importance=max(1, min(10, imp)),
+                            pinned=pinned,
+                            project_id=project_id,
+                            for_chat=for_chat,
+                            title=str(item.get("name") or ""),
+                            category=self._domain_to_category(item.get("domain")),
+                        )
+                    )
+                return {
+                    "mode": "digest_cards",
+                    "results": results,
+                    "total": len(results),
+                }
+
+        return await self._hold_one_card(
+            content,
+            tags=tags,
+            importance=importance,
+            pinned=pinned,
+            project_id=project_id,
+            for_chat=for_chat,
+        )
+
     async def _hold(self, args: dict) -> str:
         data = await self.hold_data(
             content=(args.get("content") or "").strip(),
             importance=int(args.get("importance") or 5),
-            feel=bool(args.get("feel", False)),
-            source_bucket=(args.get("source_bucket") or "").strip(),
+            pinned=bool(args.get("pinned", False)),
+            project_id=normalize_project_id(args.get("project_id")),
             for_chat=True,
         )
         return format_hold_chat_text(data)
@@ -1045,15 +1350,25 @@ class MemoryService:
             return {"mode": "error", "message": msg}
 
         content = content.strip()
-        if for_chat:
-            if len(content) < 4:
-                return {"mode": "error", "message": "内容过短，未存储。"}
-            if len(content) > 2000:
-                return {"mode": "error", "message": "内容较长，请使用 grow 工具。"}
+        if for_chat and len(content) < 4:
+            return {"mode": "error", "message": "内容过短，未存储。"}
 
         importance = max(1, min(10, importance))
         extra_tags = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
         norm_pid = normalize_project_id(project_id)
+
+        if self.card_store is not None:
+            return await self._hold_card(
+                content,
+                tags=extra_tags,
+                importance=importance,
+                pinned=pinned,
+                project_id=norm_pid,
+                for_chat=for_chat,
+            )
+
+        if for_chat and len(content) > 2000:
+            return {"mode": "error", "message": "内容较长，请使用 grow 工具。"}
 
         if feel:
             feel_valence = valence if 0 <= valence <= 1 else (0.5 if for_chat else 0.5)
@@ -1322,21 +1637,33 @@ class MemoryService:
 
     async def _grow(self, args: dict) -> str:
         content = (args.get("content") or "").strip()
-        data = await self.grow_data(content, for_chat=True)
+        data = await self.grow_data(
+            content,
+            for_chat=True,
+            project_id=normalize_project_id(args.get("project_id")),
+        )
         return format_grow_chat_text(data)
 
-    async def grow_data(self, content: str, *, for_chat: bool = False) -> dict:
+    async def grow_data(
+        self, content: str, *, for_chat: bool = False, project_id: str = "",
+    ) -> dict:
         if not content or not content.strip():
             msg = "内容为空。" if for_chat else "内容为空，无法整理。"
             return {"mode": "error", "message": msg}
 
         content = content.strip()
+        if self.card_store is not None:
+            return await self.hold_data(
+                content, for_chat=for_chat, project_id=project_id,
+            )
+
         short_threshold = 80 if for_chat else 30
 
         if len(content) < short_threshold:
             if for_chat:
                 hold_data = await self.hold_data(
                     content=content, importance=5, for_chat=True,
+                    project_id=project_id,
                 )
                 return {"mode": "chat_short", "hold": hold_data}
             try:
@@ -1373,6 +1700,7 @@ class MemoryService:
             if for_chat:
                 hold_data = await self.hold_data(
                     content=content, importance=6, for_chat=True,
+                    project_id=project_id,
                 )
                 return {"mode": "chat_fallback", "hold": hold_data}
             return {"mode": "error", "message": f"日记整理失败: {e}"}
@@ -1381,6 +1709,7 @@ class MemoryService:
             if for_chat:
                 hold_data = await self.hold_data(
                     content=content, importance=6, for_chat=True,
+                    project_id=project_id,
                 )
                 return {"mode": "chat_fallback", "hold": hold_data}
             return {"mode": "error", "message": "内容为空或整理失败。"}
@@ -1403,6 +1732,7 @@ class MemoryService:
                         if isinstance(item.get("importance"), int) else 5
                     ),
                     for_chat=True,
+                    project_id=project_id,
                 )
                 results.append(hold_data)
             else:

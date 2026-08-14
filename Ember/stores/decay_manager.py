@@ -127,22 +127,33 @@ class DecayManager:
         subjective_time=None,
         impression_store=None,
     ):
-        decay_cfg = config.get("decay", {})
+        self.impression_store = impression_store
+        self._user_decay_cache: dict[str, dict] = {}
+        self.card_store = card_store
+        self.subjective_time = subjective_time
+        self._task: asyncio.Task | None = None
+        self._running = False
+        self._apply_decay_config(config)
+
+    def _apply_decay_config(self, config: dict) -> None:
+        decay_cfg = (config or {}).get("decay", {}) or {}
 
         # personal — Ebbinghaus
         self.personal_params = {
             **DEFAULT_PERSONAL_PARAMS,
-            **decay_cfg.get("personal", {}),
+            **(decay_cfg.get("personal", {}) or {}),
         }
+        if "lambda" in decay_cfg and "lambda" not in (decay_cfg.get("personal") or {}):
+            self.personal_params["lambda"] = decay_cfg.get("lambda", self.personal_params["lambda"])
 
         # technical — half-life
-        tech_cfg = decay_cfg.get("technical", {})
+        tech_cfg = decay_cfg.get("technical", {}) or {}
         self.technical_half_life = float(
             tech_cfg.get("half_life_days", DEFAULT_HALF_LIFE_PARAMS["technical"])
         )
 
         # opinion — half-life
-        op_cfg = decay_cfg.get("opinion", {})
+        op_cfg = decay_cfg.get("opinion", {}) or {}
         self.opinion_half_life = float(
             op_cfg.get("half_life_days", DEFAULT_HALF_LIFE_PARAMS["opinion"])
         )
@@ -189,19 +200,18 @@ class DecayManager:
         self.me_stability_gain = float(me.get("stability_gain", 0.15))
         self.me_max_interval = float(me.get("max_interval_days", 60))
 
-        # ── ImpressionStore for user-personalized decay ──
-        self.impression_store = impression_store
-        self._user_decay_cache: dict[str, dict] = {}
-
         # 全局
         self.check_interval_hours = float(decay_cfg.get("check_interval_hours", 24))
         self.archive_threshold = float(decay_cfg.get("archive_threshold", 0.1))
 
-        self.card_store = card_store
-        self.subjective_time = subjective_time
-
-        self._task: asyncio.Task | None = None
-        self._running = False
+    def reload_params(self, config: dict) -> None:
+        """Hot-reload curve params; keep the running 24h task on this instance."""
+        old_lambda = (self.personal_params or {}).get("lambda")
+        self._apply_decay_config(config)
+        logger.info(
+            "DecayManager params reloaded personal.lambda %s -> %s (loop running=%s)",
+            old_lambda, self.personal_params.get("lambda"), self._running,
+        )
 
     # ── 时间计算 ─────────────────────────────────────────────
 
@@ -275,6 +285,9 @@ class DecayManager:
 
         Accepts CardStore card dicts.
         """
+        if isinstance(card, dict) and card.get("pinned"):
+            return max(0.8, float(card.get("importance") or 0.8))
+
         category = _decay_category(card)
 
         if self.domain_mode_enabled and self.domain_formulas:
