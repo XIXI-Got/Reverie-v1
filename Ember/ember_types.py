@@ -305,11 +305,20 @@ CommunicationStyle = Literal["direct", "detailed", "casual", "formal"]
 class ImpressionMemory:
     user_id: str = ""
 
-    # 稳定属性
+    # 稳定属性（生活事实）
+    name: str | None = None           # 用户名字
+    age: str | None = None            # 年龄（字符串，允许"30"或"30岁"）
+    gender: str | None = None         # 性别
     occupation: str | None = None
+    residence: str | None = None      # 居住地
+    relationships: list[str] = field(default_factory=list)  # 关系（如 "周言(男友)"）
+    pets: list[str] = field(default_factory=list)           # 宠物
     communication_style: CommunicationStyle | None = None
     core_values: list[str] = field(default_factory=list)
     recurring_topics: list[str] = field(default_factory=list)
+
+    # 自然语言正文（注入上下文用，非检索打分字段）
+    content: str | None = None
 
     # 技术画像
     tech_stack: list[str] = field(default_factory=list)
@@ -328,10 +337,17 @@ class ImpressionMemory:
     def to_dict(self) -> dict:
         return {
             "userId": self.user_id,
+            "name": self.name,
+            "age": self.age,
+            "gender": self.gender,
             "occupation": self.occupation,
+            "residence": self.residence,
+            "relationships": self.relationships,
+            "pets": self.pets,
             "communicationStyle": self.communication_style,
             "coreValues": self.core_values,
             "recurringTopics": self.recurring_topics,
+            "content": self.content,
             "techStack": self.tech_stack,
             "experienceLevel": self.experience_level,
             "currentProject": self.current_project.to_dict() if self.current_project else None,
@@ -352,10 +368,17 @@ class ImpressionMemory:
         todos_raw = d.get("pendingTodos", d.get("pending_todos", []))
         return cls(
             user_id=str(d.get("userId", d.get("user_id", ""))),
+            name=d.get("name"),
+            age=d.get("age"),
+            gender=d.get("gender"),
             occupation=d.get("occupation"),
+            residence=d.get("residence"),
+            relationships=list(d.get("relationships", [])),
+            pets=list(d.get("pets", [])),
             communication_style=d.get("communicationStyle", d.get("communication_style")),
             core_values=list(d.get("coreValues", d.get("core_values", []))),
             recurring_topics=list(d.get("recurringTopics", d.get("recurring_topics", []))),
+            content=d.get("content"),
             tech_stack=list(d.get("techStack", d.get("tech_stack", []))),
             experience_level=d.get("experienceLevel", d.get("experience_level")),
             current_project=ProjectState.from_dict(cp) if isinstance(cp, dict) else None,

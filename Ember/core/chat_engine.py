@@ -34,7 +34,36 @@ DEPTH_PARAMS = {
 # Explicit slider cap only. 0 / None = omit max_tokens (provider/model default).
 ABSOLUTE_MAX_OUTPUT_TOKENS = 32768
 
-MAX_TOOL_ROUNDS = 4
+MAX_TOOL_ROUNDS = 16
+# Answer-phase stream may still call tools (same budget, separate counter).
+MAX_ANSWER_TOOL_ROUNDS = 8
+
+
+def _usage_from(obj: Any) -> dict[str, int]:
+    if obj is None:
+        return {}
+    if isinstance(obj, dict):
+        pt = int(obj.get("prompt_tokens") or 0)
+        ct = int(obj.get("completion_tokens") or 0)
+        tt = int(obj.get("total_tokens") or 0)
+    else:
+        pt = int(getattr(obj, "prompt_tokens", 0) or 0)
+        ct = int(getattr(obj, "completion_tokens", 0) or 0)
+        tt = int(getattr(obj, "total_tokens", 0) or 0)
+    if not tt:
+        tt = pt + ct
+    if not (pt or ct or tt):
+        return {}
+    return {"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": tt}
+
+
+def _add_usage(acc: dict[str, int], piece: dict[str, int] | None) -> None:
+    if not piece:
+        return
+    acc["prompt_tokens"] = int(acc.get("prompt_tokens") or 0) + int(piece.get("prompt_tokens") or 0)
+    acc["completion_tokens"] = int(acc.get("completion_tokens") or 0) + int(piece.get("completion_tokens") or 0)
+    acc["total_tokens"] = int(acc.get("total_tokens") or 0) + int(piece.get("total_tokens") or 0)
+
 
 THINKING_INSTRUCTION = (
     "若需要推理，请先将思考过程写在 <thinking>...</thinking> 标签内，"
@@ -62,6 +91,31 @@ SYSTEM_BASE = (
     "用户消息末尾可能有 [meta·t=...] 时间标注，仅在需要时参考，勿在回复中主动提起或强调时间。\n\n"
     + NARRATIVE_WINDOW_RULES
 )
+
+PROJECT_SYSTEM = (
+    "当前为项目模式（project_id={pid}）。记忆检索与写入仅限本项目。"
+    "你可以使用 file_list / file_read / file_write / file_mkdir / file_restore "
+    "操作本项目工作区。路径相对工作区根目录，禁止绝对路径与 ..。"
+    "允许改源码（py/ts/tsx/js/css）以及 txt/md/json/csv/yaml。"
+    "写入前系统会自动快照，改坏了立刻 file_restore 回滚该文件。"
+    "修改记忆卡片 JSON 后，检索不会自动更新向量；需要立即生效时调用 reindex_card(card_id=...)。"
+    "可用 run_experiment 把实验计划、步骤结果和结论写入 experiments/{name}/。"
+    "不要改 .env、不要跑 shell、不要把整盘当根目录。"
+)
+
+# In-memory pending: tool markup dumped as text → user confirms call or keep as body.
+_PENDING_TOOL_MARKUP: dict[str, dict[str, Any]] = {}
+_PENDING_TOOL_MARKUP_TTL_SEC = 15 * 60
+
+
+def _purge_pending_tool_markup() -> None:
+    now = time.time()
+    dead = [
+        k for k, v in _PENDING_TOOL_MARKUP.items()
+        if now - float(v.get("created") or 0) > _PENDING_TOOL_MARKUP_TTL_SEC
+    ]
+    for k in dead:
+        _PENDING_TOOL_MARKUP.pop(k, None)
 
 
 def _time_annotation() -> str:
@@ -372,29 +426,67 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_THINK_TAG_RE = re.compile(
+    r"<(thinking|think)>(.*?)</\1>",
+    flags=re.DOTALL | re.IGNORECASE,
+)
+
+
 def _parse_thinking(text: str) -> tuple[str, str]:
-    """Split raw assistant text into (thinking, visible_content) via <thinking> tags."""
+    """Split raw assistant text into (thinking, visible_content) via think tags."""
     thinking_parts: list[str] = []
     visible = text
-    for m in re.finditer(r"<thinking>(.*?)</thinking>", text, flags=re.DOTALL | re.IGNORECASE):
-        thinking_parts.append(m.group(1).strip())
+    for m in _THINK_TAG_RE.finditer(text):
+        thinking_parts.append(m.group(2).strip())
     if thinking_parts:
-        visible = re.sub(r"<thinking>.*?</thinking>", "", text, flags=re.DOTALL | re.IGNORECASE).strip()
+        visible = _THINK_TAG_RE.sub("", text).strip()
     return ("\n\n".join(thinking_parts), visible)
+
+
+def _next_think_open(s: str, start: int = 0) -> tuple[int, int] | None:
+    lowered = s.lower()
+    best: tuple[int, int] | None = None
+    for tag in ("<thinking>", "<think>"):
+        idx = lowered.find(tag, start)
+        if idx != -1 and (best is None or idx < best[0]):
+            best = (idx, len(tag))
+    return best
+
+
+def _next_think_close(s: str, start: int = 0) -> tuple[int, int] | None:
+    lowered = s.lower()
+    best: tuple[int, int] | None = None
+    for tag in ("</thinking>", "</think>"):
+        idx = lowered.find(tag, start)
+        if idx != -1 and (best is None or idx < best[0]):
+            best = (idx, len(tag))
+    return best
+
+
+def _obj_reasoning(obj: Any) -> str | None:
+    """Extract reasoning_content / reasoning from a delta, message, or dict."""
+    if obj is None:
+        return None
+    for key in ("reasoning_content", "reasoning"):
+        raw = obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+        if raw:
+            text = str(raw)
+            if text:
+                return text
+    extra = None if isinstance(obj, dict) else getattr(obj, "model_extra", None)
+    if isinstance(extra, dict):
+        for key in ("reasoning_content", "reasoning"):
+            raw = extra.get(key)
+            if raw:
+                text = str(raw)
+                if text:
+                    return text
+    return None
 
 
 def _delta_reasoning_content(delta: Any) -> str | None:
     """Extract reasoning_content from a streaming delta (deepseek-reasoner etc.)."""
-    if delta is None:
-        return None
-    if isinstance(delta, dict):
-        raw = delta.get("reasoning_content")
-    else:
-        raw = getattr(delta, "reasoning_content", None)
-    if raw is None:
-        return None
-    text = str(raw)
-    return text if text else None
+    return _obj_reasoning(delta)
 
 
 def _resolve_thinking_and_content(
@@ -414,7 +506,7 @@ def _resolve_thinking_and_content(
     tag_thinking, tag_visible = _parse_thinking(full_text)
 
     if reasoning:
-        saved = full_text.strip() or tag_visible or full_text
+        saved = (tag_visible if tag_thinking else full_text).strip() or full_text
         return reasoning, saved
 
     if tag_thinking:
@@ -462,6 +554,7 @@ class ConversationStore:
                 "message_count": len(msgs),
                 **self._seed_summary_fields(c),
                 **self._scope_summary_fields(c),
+                **self._project_summary_fields(c),
             })
         out.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
         return out
@@ -494,6 +587,17 @@ class ConversationStore:
             return {"memory_group_id": None}  # explicit blank — frontend shows "未绑定"
         return {"memory_group_id": gids[0]}
 
+    @staticmethod
+    def _project_summary_fields(c: dict) -> dict:
+        mode = str(c.get("mode") or "chat").strip().lower()
+        if mode != "project":
+            return {"mode": "chat"}
+        from utils import normalize_project_id
+        return {
+            "mode": "project",
+            "project_id": normalize_project_id(c.get("project_id")),
+        }
+
     async def search(self, query: str, limit: int = 30) -> list[dict]:
         q = (query or "").strip().lower()
         if not q:
@@ -516,6 +620,7 @@ class ConversationStore:
                     "message_count": len(msgs),
                     **self._seed_summary_fields(c),
                     **self._scope_summary_fields(c),
+                    **self._project_summary_fields(c),
                 })
         hits.sort(key=lambda x: x.get("updated_at") or "", reverse=True)
         return hits[:limit]
@@ -534,6 +639,8 @@ class ConversationStore:
         seeded_card_ids: list[str] | None = None,
         seeded_segment_groups: list[str] | None = None,
         memory_group_ids: list[str] | None = None,
+        mode: str = "chat",
+        project_id: str = "",
     ) -> dict:
         now = _utc_now()
         conv: dict[str, Any] = {
@@ -601,10 +708,38 @@ class ConversationStore:
         conv["memory_scope"] = {
             "group_ids": list(dict.fromkeys(scope_ids)),
         }
+        mode_s = "project" if str(mode or "").strip().lower() == "project" else "chat"
+        conv["mode"] = mode_s
+        from utils import normalize_project_id
+        from project_store import sanitize_project_id
+        pid = sanitize_project_id(project_id) or normalize_project_id(project_id)
+        conv["project_id"] = pid if mode_s == "project" else ""
         data = await self._read()
         data.setdefault("conversations", []).insert(0, conv)
         await self._write(data)
         return conv
+
+    async def update_project_binding(
+        self,
+        conv_id: str,
+        *,
+        mode: str | None = None,
+        project_id: str | None = None,
+    ) -> dict | None:
+        data = await self._read()
+        for c in data.get("conversations", []):
+            if c.get("id") != conv_id:
+                continue
+            if mode is not None:
+                c["mode"] = "project" if str(mode).strip().lower() == "project" else "chat"
+            if project_id is not None:
+                from project_store import sanitize_project_id
+                from utils import normalize_project_id
+                c["project_id"] = sanitize_project_id(project_id) or normalize_project_id(project_id)
+            c["updated_at"] = _utc_now()
+            await self._write(data)
+            return c
+        return None
 
     async def update_seed_injected_index(self, conv_id: str, index: int) -> None:
         data = await self._read()
@@ -634,6 +769,7 @@ class ConversationStore:
         attachments: list[dict] | None = None,
         tool_actions: list[dict] | None = None,
         timing: dict | None = None,
+        trace: list[dict] | None = None,
     ) -> dict | None:
         data = await self._read()
         for c in data.get("conversations", []):
@@ -656,12 +792,45 @@ class ConversationStore:
                 msg["tool_actions"] = tool_actions
             if timing:
                 msg["timing"] = timing
+            if trace:
+                msg["trace"] = trace
             c.setdefault("messages", []).append(msg)
             c["updated_at"] = now
             if role == "user" and c.get("title") == "新对话" and content.strip():
                 c["title"] = content.strip()[:32] + ("…" if len(content.strip()) > 32 else "")
             await self._write(data)
             return msg
+        return None
+
+    async def update_message(
+        self,
+        conv_id: str,
+        message_id: str,
+        *,
+        content: str | None = None,
+        tool_actions: list[dict] | None = None,
+        trace: list[dict] | None = None,
+        clear_pending_tool_markup: bool = False,
+    ) -> dict | None:
+        data = await self._read()
+        for c in data.get("conversations", []):
+            if c.get("id") != conv_id:
+                continue
+            for m in c.get("messages") or []:
+                if m.get("id") != message_id:
+                    continue
+                if content is not None:
+                    m["content"] = content
+                if tool_actions is not None:
+                    m["tool_actions"] = tool_actions
+                if trace is not None:
+                    m["trace"] = trace
+                if clear_pending_tool_markup:
+                    m.pop("pending_tool_markup", None)
+                c["updated_at"] = _utc_now()
+                await self._write(data)
+                return m
+            return None
         return None
 
     async def update_settings(self, conv_id: str, settings: dict) -> dict | None:
@@ -841,6 +1010,36 @@ class ChatEngine:
     @property
     def available(self) -> bool:
         return bool(self.client)
+
+    async def _llm_create(self, kwargs: dict[str, Any], *, show_thinking: bool | None = None):
+        """chat.completions.create with optional thinking extra_body and fallbacks."""
+        call = dict(kwargs)
+        if show_thinking is not None:
+            extra = dict(call.get("extra_body") or {})
+            extra["thinking"] = {"type": "enabled" if show_thinking else "disabled"}
+            call["extra_body"] = extra
+        try:
+            return await self.client.chat.completions.create(**call)
+        except TypeError:
+            call.pop("extra_body", None)
+            call.pop("stream_options", None)
+            return await self.client.chat.completions.create(**call)
+        except Exception as e:
+            err = str(e).lower()
+            retry_no_think = bool(call.get("extra_body")) and (
+                "extra_body" in err
+                or "unknown field" in err
+                or "unrecognized" in err
+                or ("thinking" in err and "invalid" in err)
+            )
+            if retry_no_think:
+                logger.debug("retry LLM create without thinking extra_body: %s", e)
+                call.pop("extra_body", None)
+                return await self.client.chat.completions.create(**call)
+            if call.get("stream_options") and "stream_options" in err:
+                call.pop("stream_options", None)
+                return await self.client.chat.completions.create(**call)
+            raise
 
     async def create_seeded_conversation(
         self,
@@ -1032,7 +1231,7 @@ class ChatEngine:
                 or is_continuation_query(q)
                 or any(
                     len(kw) >= 2
-                    for kw in keywords_for_search(q, "fuzzy")
+                    for kw in keywords_for_search(q, "fuzzy", config=self.config)
                 )
             ):
                 pass  # allow short keyword surfacing
@@ -1158,6 +1357,8 @@ class ChatEngine:
                     m for m in matches
                     if scope_ids and _mg_in_scope(m, scope_ids)
                 ] if scope_ids else []
+            from memory_scope import memory_in_project_scope
+            matches = [m for m in matches if memory_in_project_scope(m, conv)]
             policy = (surf_config.get("surfacing_session") or {}).get("_surface_policy") or {}
             meta["show_popup"] = bool(policy.get("show_popup", True))
             meta["new_surface_state"] = policy.get("new_state")
@@ -1247,6 +1448,22 @@ class ChatEngine:
                 lines.append(f"- {format_persona_injection(self.config, persona_group_id)}")
 
             if not lines:
+                # Path named in query still gets a bounded version log (no full memory).
+                try:
+                    from memory_scope import conversation_mode, conversation_project_id
+                    from version_log import build_version_log_injection, extract_workspace_paths
+
+                    pid = conversation_project_id(conv) if conv else ""
+                    if conversation_mode(conv) == "project" and pid and extract_workspace_paths(q):
+                        vlog = build_version_log_injection(
+                            pid, self.config, texts=[q], around_ts=None,
+                        )
+                        if vlog:
+                            meta["version_log"] = True
+                            meta["injection_kind"] = "version_log"
+                            return vlog, [], meta
+                except Exception as e:
+                    logger.debug("version_log-only inject skipped: %s", e)
                 return "", [], meta
             chain_note = ""
             if topic_mode == "fresh_page":
@@ -1296,6 +1513,48 @@ class ChatEngine:
                 header = "【浮现记忆】\n"
 
             ctx = header + chain_note + "\n".join(lines) + extra_emotion
+            # On-demand file version timeline when surfaced text mentions workspace paths.
+            try:
+                from memory_scope import conversation_mode, conversation_project_id
+                from version_log import build_version_log_injection, extract_workspace_paths
+
+                pid = conversation_project_id(conv) if conv else ""
+                if conversation_mode(conv) == "project" and pid:
+                    probe_bits = [q]
+                    for m in matches:
+                        for key in (
+                            "content", "preview", "excerpt", "title", "summary",
+                            "name", "about", "extraction_text",
+                        ):
+                            val = m.get(key)
+                            if isinstance(val, str) and val.strip():
+                                probe_bits.append(val)
+                        for ref_key in ("source_path", "path", "file_path", "workspace_path"):
+                            val = m.get(ref_key)
+                            if isinstance(val, str) and val.strip():
+                                probe_bits.append(val)
+                    # Only attach when a path actually appears (not every project turn).
+                    if extract_workspace_paths(*probe_bits):
+                        around = None
+                        for m in matches:
+                            for key in ("created_at", "updated", "updated_at", "ts"):
+                                if m.get(key):
+                                    around = str(m.get(key))
+                                    break
+                            if around:
+                                break
+                        vlog = build_version_log_injection(
+                            pid,
+                            self.config,
+                            texts=probe_bits,
+                            around_ts=around,
+                        )
+                        if vlog:
+                            ctx = ctx + "\n\n" + vlog
+                            meta["version_log"] = True
+            except Exception as e:
+                logger.debug("version_log inject skipped: %s", e)
+
             meta["matches"] = matches
             meta["injection_kind"] = injection_kind
             if topic_mode == "fresh_page":
@@ -1306,6 +1565,33 @@ class ChatEngine:
             logger.warning(f"memory context retrieval failed: {e}")
             return "", [], meta
 
+    def _format_profile_block(self, imp) -> str:
+        """把 ImpressionMemory 渲染成自然语言用户画像块，注入 system。
+
+        与 persona 的【语气锚点】区分：persona 约束「怎么说」，
+        画像陈述「用户是谁」。基础信息（姓名/年龄/性别/职业）直接结构化列出，
+        其余信息（居住/关系/宠物等）由 content 自然语言承载。
+        """
+        lines: list[str] = []
+        name = str(getattr(imp, "name", None) or "").strip()
+        age = str(getattr(imp, "age", None) or "").strip()
+        gender = str(getattr(imp, "gender", None) or "").strip()
+        occ = str(getattr(imp, "occupation", None) or "").strip()
+        content = str(getattr(imp, "content", None) or "").strip()
+        if name:
+            lines.append(f"姓名：{name}")
+        if age:
+            lines.append(f"年龄：{age}")
+        if gender:
+            lines.append(f"性别：{gender}")
+        if occ:
+            lines.append(f"职业：{occ}")
+        if content:
+            lines.append(content)
+        if not lines:
+            return ""
+        return "【用户画像】\n" + "\n".join(lines)
+
     def _build_messages(
         self,
         conv: dict,
@@ -1315,8 +1601,15 @@ class ChatEngine:
         depth: str,
         plain_user: str = "",
         injection_kind: str = "memory",
+        profile_block: str = "",
     ) -> list[dict]:
         system = SYSTEM_BASE
+        if profile_block:
+            system += "\n\n" + profile_block
+        from memory_scope import conversation_mode, conversation_project_id
+        pid = conversation_project_id(conv)
+        if conversation_mode(conv) == "project" and pid:
+            system += "\n\n" + PROJECT_SYSTEM.replace("{pid}", pid)
         if depth == "deep":
             system += "\n请深入分析，给出有层次的回答。"
         if show_thinking:
@@ -1348,6 +1641,10 @@ class ChatEngine:
 
         messages, _ = _collapse_duplicate_user_messages(messages)
         return messages
+
+    def _context_usage(self, messages: list[dict]) -> dict:
+        from context_budget import context_usage_payload
+        return context_usage_payload(messages, self.config, self.model)
 
     # ── v3: Real-time Emotional Perception ──────────────────────
 
@@ -1440,51 +1737,191 @@ class ChatEngine:
         self,
         messages: list[dict],
         params: dict,
+        *,
+        conv: dict | None = None,
+        show_thinking: bool = False,
     ) -> AsyncIterator[dict]:
-        """Yield SSE-ready tool events; last event is ``{"_result": (messages, actions)}``."""
+        """Yield SSE-ready tool events; last event is ``{"_result": {...}}``."""
         tool_actions: list[dict] = []
+        trace: list[dict] = []
         if not self.memory_service:
-            yield {"_result": (messages, tool_actions)}
+            yield {"_result": {"messages": messages, "tool_actions": tool_actions, "trace": trace}}
             return
 
-        for _ in range(MAX_TOOL_ROUNDS):
-            comp = await self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                tools=CHAT_TOOLS,
-                tool_choice="auto",
-                max_tokens=min(int(params["max_tokens"] or 2048), 2048),
-                temperature=params["temperature"],
-            )
+        from memory_scope import conversation_mode, conversation_project_id
+        from file_workspace import (
+            FILE_TOOLS, FILE_TOOL_NAMES, FileWorkspace, FileWorkspaceError, parse_tool_args,
+        )
+        from reindex import REINDEX_TOOLS, REINDEX_TOOL_NAMES, execute_reindex
+        from agent_experiment import EXPERIMENT_TOOLS, EXPERIMENT_TOOL_NAMES, execute_experiment_tool
+        from tool_markup import looks_like_tool_markup, parse_tool_markup
+
+        pid = conversation_project_id(conv)
+        mode = conversation_mode(conv)
+        tools = list(CHAT_TOOLS)
+        project_ready = mode == "project" and bool(pid)
+        if project_ready:
+            tools = tools + FILE_TOOLS + REINDEX_TOOLS + EXPERIMENT_TOOLS
+
+        async def _dispatch_project_tool(name: str, tool_args: dict) -> str:
+            if name in FILE_TOOL_NAMES:
+                ws = FileWorkspace(pid, self.config)
+                return ws.execute(name, tool_args)
+            if name in REINDEX_TOOL_NAMES:
+                ms = self.memory_service
+                return await execute_reindex(
+                    name,
+                    tool_args,
+                    card_store=getattr(ms, "card_store", None),
+                    ember_embedding=self.ember_embedding,
+                    bucket_mgr=self.bucket_mgr,
+                    embedding_engine=self.embedding_engine,
+                )
+            if name in EXPERIMENT_TOOL_NAMES:
+                ws = FileWorkspace(pid, self.config)
+
+                async def _inner(step_name: str, step_args: dict) -> str:
+                    return await _dispatch_project_tool(step_name, step_args)
+
+                return await execute_experiment_tool(
+                    name, tool_args, workspace=ws, execute_tool=_inner,
+                )
+            mem_args = dict(tool_args)
+            mem_args["project_id"] = pid or ""
+            mem_args["_isolate_projects"] = True
+            return await self.memory_service.execute_tool(name, mem_args)
+
+        usage_acc: dict[str, int] = {}
+        hit_cap = False
+        for round_i in range(MAX_TOOL_ROUNDS):
+            tool_kwargs: dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "tools": tools,
+                "tool_choice": "auto",
+                "temperature": params["temperature"],
+            }
+            cap = params.get("max_tokens")
+            if cap:
+                tool_kwargs["max_tokens"] = min(int(cap), 2048)
+            else:
+                tool_kwargs["max_tokens"] = 2048
+            comp = await self._llm_create(tool_kwargs, show_thinking=show_thinking)
+            _add_usage(usage_acc, _usage_from(getattr(comp, "usage", None)))
             choice = comp.choices[0].message
-            if not choice.tool_calls:
-                break
+            if show_thinking:
+                round_reason = _obj_reasoning(choice) or _obj_reasoning(comp.choices[0])
+                if round_reason:
+                    yield {"type": "reasoning", "content": round_reason}
+                    if trace and trace[-1].get("type") == "thinking":
+                        trace[-1]["content"] = str(trace[-1].get("content") or "") + round_reason
+                    else:
+                        trace.append({"type": "thinking", "content": round_reason})
+            calls: list[dict] = []
+            if choice.tool_calls:
+                for tc in choice.tool_calls:
+                    fn = tc.function
+                    args = parse_tool_args(fn.arguments or "{}")
+                    calls.append({"id": tc.id, "name": fn.name, "arguments": args})
+                messages.append(choice.model_dump(exclude_none=True))
+            else:
+                content_text = str(getattr(choice, "content", None) or "")
+                markup_calls = parse_tool_markup(content_text)
+                if not markup_calls:
+                    # Model finished tooling with a normal answer — keep it.
+                    final_text = content_text.strip()
+                    if final_text and not looks_like_tool_markup(final_text):
+                        messages.append({"role": "assistant", "content": final_text})
+                        yield {"_result": {
+                            "messages": messages,
+                            "tool_actions": tool_actions,
+                            "trace": trace,
+                            "usage": usage_acc,
+                            "hit_cap": hit_cap,
+                            "final_text": final_text,
+                        }}
+                        return
+                    break
+                for i, parsed in enumerate(markup_calls):
+                    calls.append({
+                        "id": f"dsml_{uuid.uuid4().hex[:8]}_{i}",
+                        "name": parsed["name"],
+                        "arguments": dict(parsed.get("arguments") or {}),
+                    })
+                messages.append({
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": c["id"],
+                            "type": "function",
+                            "function": {
+                                "name": c["name"],
+                                "arguments": json.dumps(c["arguments"], ensure_ascii=False),
+                            },
+                        }
+                        for c in calls
+                    ],
+                })
 
-            msg_dump = choice.model_dump(exclude_none=True)
-            messages.append(msg_dump)
+            if round_i == MAX_TOOL_ROUNDS - 1:
+                hit_cap = True
 
-            for tc in choice.tool_calls:
-                fn = tc.function
-                try:
-                    args = json.loads(fn.arguments or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-                yield {"type": "tool", "name": fn.name, "status": "running"}
-                result = await self.memory_service.execute_tool(fn.name, args)
+            for c in calls:
+                name = c["name"]
+                args = c["arguments"] if isinstance(c["arguments"], dict) else {}
+                yield {"type": "tool", "name": name, "status": "running"}
+                project_tool = (
+                    name in FILE_TOOL_NAMES
+                    or name in REINDEX_TOOL_NAMES
+                    or name in EXPERIMENT_TOOL_NAMES
+                )
+                if project_tool and not project_ready:
+                    result = "该工具仅在已绑定项目的项目模式下可用。"
+                elif project_tool:
+                    try:
+                        result = await _dispatch_project_tool(name, args)
+                    except FileWorkspaceError as e:
+                        result = f"文件工具失败: {e}"
+                else:
+                    tool_args = dict(args)
+                    tool_args["project_id"] = pid or ""
+                    tool_args["_isolate_projects"] = True
+                    result = await self.memory_service.execute_tool(name, tool_args)
                 preview = result[:500]
-                tool_actions.append({"name": fn.name, "result": preview})
+                tool_actions.append({"name": name, "result": preview})
+                trace.append({
+                    "type": "tool",
+                    "name": name,
+                    "result": preview,
+                    "status": "done",
+                })
                 yield {
                     "type": "tool",
-                    "name": fn.name,
+                    "name": name,
                     "status": "done",
                     "result": preview,
                 }
                 messages.append({
                     "role": "tool",
-                    "tool_call_id": tc.id,
+                    "tool_call_id": c["id"],
                     "content": result,
                 })
-        yield {"_result": (messages, tool_actions)}
+        if hit_cap:
+            messages.append({
+                "role": "user",
+                "content": (
+                    "请停止调用工具，根据已有结果用自然语言直接回答用户，"
+                    "不要输出 DSML、tool_calls 或 invoke 标记。"
+                ),
+            })
+        yield {"_result": {
+            "messages": messages,
+            "tool_actions": tool_actions,
+            "trace": trace,
+            "usage": usage_acc,
+            "hit_cap": hit_cap,
+        }}
 
     async def stream_reply(
         self,
@@ -1629,6 +2066,15 @@ class ChatEngine:
 
         # Build LLM context BEFORE persisting user turn — append_message then reload
         # would duplicate the user message (history + llm_content append).
+        # ── 用户画像注入：user_id 固定 "default"（后续可改为会话级）──
+        profile_block = ""
+        try:
+            if self.impression_store:
+                imp = await self.impression_store.get_impression("default")
+                if imp:
+                    profile_block = self._format_profile_block(imp)
+        except Exception as e:
+            logger.debug(f"profile inject skipped: {e}")
         messages = self._build_messages(
             conv,
             llm_content,
@@ -1637,6 +2083,7 @@ class ChatEngine:
             depth,
             plain_user=content,
             injection_kind=str(mem_meta.get("injection_kind") or "memory"),
+            profile_block=profile_block,
         )
         messages, had_dup = _collapse_duplicate_user_messages(messages)
         if had_dup:
@@ -1650,96 +2097,412 @@ class ChatEngine:
             conv_id, "user", content, attachments=attachments or None,
         )
         tool_actions: list[dict] = []
+        ctx_usage = self._context_usage(messages)
+        yield _sse({"type": "context", **ctx_usage})
 
         try:
+            token_usage: dict[str, int] = {}
             yield _sse({"type": "status", "phase": "tools"})
             t_tools = time.perf_counter()
-            async for ev in self._run_tool_loop(messages, params):
+            reasoning_text = ""
+            reply_trace: list[dict] = []
+            tool_final_text = ""
+            async for ev in self._run_tool_loop(
+                messages, params, conv=conv, show_thinking=show_thinking,
+            ):
                 if "_result" in ev:
-                    messages, tool_actions = ev["_result"]
+                    packed = ev["_result"]
+                    if isinstance(packed, dict):
+                        messages = packed.get("messages") or messages
+                        tool_actions = packed.get("tool_actions") or []
+                        reply_trace = list(packed.get("trace") or reply_trace)
+                        _add_usage(token_usage, packed.get("usage") or {})
+                        tool_final_text = str(packed.get("final_text") or "")
+                    else:
+                        messages, tool_actions = packed
                 else:
+                    if show_thinking and ev.get("type") == "reasoning" and ev.get("content"):
+                        reasoning_text += ev["content"]
                     yield _sse(ev)
             timing["tools_ms"] = round((time.perf_counter() - t_tools) * 1000)
+            ctx_usage = self._context_usage(messages)
+            yield _sse({"type": "context", **ctx_usage})
 
             yield _sse({"type": "status", "phase": "llm"})
+            from tool_markup import looks_like_tool_markup, parse_tool_markup, strip_tool_markup
+            from memory_scope import conversation_mode, conversation_project_id
+            from file_workspace import (
+                FILE_TOOLS, FILE_TOOL_NAMES, FileWorkspace, FileWorkspaceError, parse_tool_args,
+            )
+            from reindex import REINDEX_TOOLS, REINDEX_TOOL_NAMES, execute_reindex
+            from agent_experiment import EXPERIMENT_TOOLS, EXPERIMENT_TOOL_NAMES, execute_experiment_tool
+
+            def _hold_markup(buf: str) -> bool:
+                if not looks_like_tool_markup(buf):
+                    return False
+                if parse_tool_markup(buf):
+                    return True
+                return not strip_tool_markup(buf).strip()
+
+            pid = conversation_project_id(conv)
+            mode = conversation_mode(conv)
+            project_ready = mode == "project" and bool(pid)
+            stream_tools = list(CHAT_TOOLS)
+            if project_ready and self.memory_service:
+                stream_tools = stream_tools + FILE_TOOLS + REINDEX_TOOLS + EXPERIMENT_TOOLS
+
+            async def _dispatch_project_tool(name: str, tool_args: dict) -> str:
+                if name in FILE_TOOL_NAMES:
+                    return FileWorkspace(pid, self.config).execute(name, tool_args)
+                if name in REINDEX_TOOL_NAMES:
+                    ms = self.memory_service
+                    return await execute_reindex(
+                        name,
+                        tool_args,
+                        card_store=getattr(ms, "card_store", None),
+                        ember_embedding=self.ember_embedding,
+                        bucket_mgr=self.bucket_mgr,
+                        embedding_engine=self.embedding_engine,
+                    )
+                if name in EXPERIMENT_TOOL_NAMES:
+                    ws = FileWorkspace(pid, self.config)
+
+                    async def _inner(step_name: str, step_args: dict) -> str:
+                        return await _dispatch_project_tool(step_name, step_args)
+
+                    return await execute_experiment_tool(
+                        name, tool_args, workspace=ws, execute_tool=_inner,
+                    )
+                mem_args = dict(tool_args)
+                mem_args["project_id"] = pid or ""
+                mem_args["_isolate_projects"] = True
+                return await self.memory_service.execute_tool(name, mem_args)
+
+            async def _run_calls(calls: list[dict]):
+                for c in calls:
+                    name = c["name"]
+                    args = c["arguments"] if isinstance(c["arguments"], dict) else {}
+                    yield _sse({"type": "tool", "name": name, "status": "running"})
+                    project_tool = (
+                        name in FILE_TOOL_NAMES
+                        or name in REINDEX_TOOL_NAMES
+                        or name in EXPERIMENT_TOOL_NAMES
+                    )
+                    try:
+                        if project_tool and not project_ready:
+                            result = "该工具仅在已绑定项目的项目模式下可用。"
+                        elif project_tool:
+                            result = await _dispatch_project_tool(name, args)
+                        elif self.memory_service:
+                            tool_args = dict(args)
+                            tool_args["project_id"] = pid or ""
+                            tool_args["_isolate_projects"] = True
+                            result = await self.memory_service.execute_tool(name, tool_args)
+                        else:
+                            result = "记忆工具不可用"
+                    except FileWorkspaceError as e:
+                        result = f"文件工具失败: {e}"
+                    except Exception as e:
+                        logger.warning("tool exec failed name=%s: %s", name, e)
+                        result = f"工具执行失败: {e}"
+                    preview = result[:500]
+                    tool_actions.append({"name": name, "result": preview})
+                    reply_trace.append({
+                        "type": "tool",
+                        "name": name,
+                        "result": preview,
+                        "status": "done",
+                    })
+                    yield _sse({
+                        "type": "tool",
+                        "name": name,
+                        "status": "done",
+                        "result": preview,
+                    })
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": c["id"],
+                        "content": result,
+                    })
+
             full_text = ""
-            reasoning_text = ""
             think_buffer = ""
             in_think_tag = False
             t_llm = time.perf_counter()
             first_out = True
             finish_reason = None
-            stream_kwargs: dict[str, Any] = {
-                "model": self.model,
-                "messages": messages,
-                "stream": True,
-                "temperature": params["temperature"],
-            }
-            if params.get("max_tokens"):
-                stream_kwargs["max_tokens"] = params["max_tokens"]
-            stream = await self.client.chat.completions.create(**stream_kwargs)
-            async for chunk in stream:
-                if not chunk.choices:
-                    continue
-                choice0 = chunk.choices[0]
-                fr = getattr(choice0, "finish_reason", None)
-                if fr:
-                    finish_reason = fr
-                delta = choice0.delta
-                reasoning_delta = _delta_reasoning_content(delta)
-                if reasoning_delta and show_thinking:
-                    reasoning_text += reasoning_delta
-                    yield _sse({"type": "reasoning", "content": reasoning_delta})
-                content_delta = getattr(delta, "content", None) if delta is not None else None
-                if (reasoning_delta or content_delta) and first_out:
-                    timing["llm_first_token_ms"] = round((time.perf_counter() - t_llm) * 1000)
-                    first_out = False
-                if content_delta:
-                    full_text += content_delta
-                    if show_thinking:
-                        # Real-time <thinking> tag parsing for models without reasoning_content
-                        combined = think_buffer + content_delta
-                        think_buffer = ""
-                        i = 0
-                        while i < len(combined):
-                            if not in_think_tag:
-                                tag_start = combined.find("<thinking>", i)
-                                if tag_start == -1:
-                                    yield _sse({"type": "token", "content": combined[i:]})
-                                    break
-                                if tag_start > i:
-                                    yield _sse({"type": "token", "content": combined[i:tag_start]})
-                                i = tag_start + 10
-                                in_think_tag = True
-                            else:
-                                tag_end = combined.find("</thinking>", i)
-                                if tag_end == -1:
-                                    think_buffer = combined[i:]
-                                    break
-                                reasoning_text += combined[i:tag_end]
-                                yield _sse({"type": "reasoning", "content": combined[i:tag_end]})
-                                i = tag_end + 12
-                                in_think_tag = False
+            pending_markup: dict[str, Any] | None = None
+
+            # Tool loop already produced a clean final answer — replay as tokens.
+            if tool_final_text:
+                full_text = tool_final_text
+                timing["llm_first_token_ms"] = 0
+                timing["llm_ms"] = 0
+                if not show_thinking:
+                    yield _sse({"type": "token", "content": full_text})
+                else:
+                    yield _sse({"type": "token", "content": full_text})
+            else:
+                for answer_round in range(MAX_ANSWER_TOOL_ROUNDS):
+                    full_text = ""
+                    think_buffer = ""
+                    in_think_tag = False
+                    first_out = True
+                    finish_reason = None
+                    tc_buf: dict[int, dict[str, str]] = {}
+
+                    stream_kwargs: dict[str, Any] = {
+                        "model": self.model,
+                        "messages": messages,
+                        "stream": True,
+                        "temperature": params["temperature"],
+                    }
+                    if stream_tools and self.memory_service:
+                        stream_kwargs["tools"] = stream_tools
+                        stream_kwargs["tool_choice"] = "auto"
+                    if params.get("max_tokens"):
+                        stream_kwargs["max_tokens"] = params["max_tokens"]
+
+                    async def _pump_stream(stream):
+                        nonlocal full_text, reasoning_text, think_buffer, in_think_tag
+                        nonlocal first_out, finish_reason, token_usage, reply_trace, tc_buf
+                        async for chunk in stream:
+                            piece = _usage_from(getattr(chunk, "usage", None))
+                            if piece:
+                                _add_usage(token_usage, piece)
+                            if not getattr(chunk, "choices", None):
+                                continue
+                            choice0 = chunk.choices[0]
+                            fr = getattr(choice0, "finish_reason", None)
+                            if fr:
+                                finish_reason = fr
+                            delta = choice0.delta
+                            if delta is not None:
+                                for tc in getattr(delta, "tool_calls", None) or []:
+                                    idx = int(getattr(tc, "index", 0) or 0)
+                                    slot = tc_buf.setdefault(
+                                        idx, {"id": "", "name": "", "arguments": ""},
+                                    )
+                                    if getattr(tc, "id", None):
+                                        slot["id"] = str(tc.id)
+                                    fn = getattr(tc, "function", None)
+                                    if fn is not None:
+                                        if getattr(fn, "name", None):
+                                            slot["name"] = str(fn.name)
+                                        arg_part = getattr(fn, "arguments", None)
+                                        if arg_part:
+                                            slot["arguments"] += str(arg_part)
+                            reasoning_delta = _delta_reasoning_content(delta)
+                            if reasoning_delta and show_thinking:
+                                reasoning_text += reasoning_delta
+                                if reply_trace and reply_trace[-1].get("type") == "thinking":
+                                    reply_trace[-1]["content"] = (
+                                        str(reply_trace[-1].get("content") or "") + reasoning_delta
+                                    )
+                                else:
+                                    reply_trace.append({"type": "thinking", "content": reasoning_delta})
+                                yield _sse({"type": "reasoning", "content": reasoning_delta})
+                            content_delta = getattr(delta, "content", None) if delta is not None else None
+                            if (reasoning_delta or content_delta or tc_buf) and first_out:
+                                timing["llm_first_token_ms"] = round((time.perf_counter() - t_llm) * 1000)
+                                first_out = False
+                            if not content_delta:
+                                continue
+                            # While native tool_calls are streaming, ignore content noise.
+                            if tc_buf:
+                                continue
+                            full_text += content_delta
+                            if _hold_markup(full_text):
+                                continue
+                            if not show_thinking:
+                                yield _sse({"type": "token", "content": content_delta})
+                                continue
+                            combined = think_buffer + content_delta
+                            think_buffer = ""
+                            i = 0
+                            while i < len(combined):
+                                if not in_think_tag:
+                                    opened = _next_think_open(combined, i)
+                                    if opened is None:
+                                        yield _sse({"type": "token", "content": combined[i:]})
+                                        break
+                                    tag_start, tag_len = opened
+                                    if tag_start > i:
+                                        yield _sse({"type": "token", "content": combined[i:tag_start]})
+                                    i = tag_start + tag_len
+                                    in_think_tag = True
+                                else:
+                                    closed = _next_think_close(combined, i)
+                                    if closed is None:
+                                        think_buffer = combined[i:]
+                                        break
+                                    tag_end, close_len = closed
+                                    piece = combined[i:tag_end]
+                                    reasoning_text += piece
+                                    if reply_trace and reply_trace[-1].get("type") == "thinking":
+                                        reply_trace[-1]["content"] = (
+                                            str(reply_trace[-1].get("content") or "") + piece
+                                        )
+                                    else:
+                                        reply_trace.append({"type": "thinking", "content": piece})
+                                    yield _sse({"type": "reasoning", "content": piece})
+                                    i = tag_end + close_len
+                                    in_think_tag = False
+
+                    stream = await self._llm_create(
+                        {**stream_kwargs, "stream_options": {"include_usage": True}},
+                        show_thinking=show_thinking,
+                    )
+                    async for ev in _pump_stream(stream):
+                        yield ev
+
+                    calls: list[dict] = []
+                    if tc_buf:
+                        for idx in sorted(tc_buf.keys()):
+                            slot = tc_buf[idx]
+                            name = (slot.get("name") or "").strip()
+                            if not name:
+                                continue
+                            args = parse_tool_args(slot.get("arguments") or "")
+                            calls.append({
+                                "id": (slot.get("id") or "").strip() or f"stream_{uuid.uuid4().hex[:8]}_{idx}",
+                                "name": name,
+                                "arguments": args,
+                            })
+                    elif looks_like_tool_markup(full_text) and parse_tool_markup(full_text):
+                        parsed = parse_tool_markup(full_text)
+                        leftover = strip_tool_markup(full_text)
+                        names = [str(p.get("name") or "") for p in parsed if p.get("name")]
+                        logger.info(
+                            "stream tool markup awaiting confirm conv=%s tools=%s",
+                            conv_id, names,
+                        )
+                        confirm_id = uuid.uuid4().hex[:12]
+                        pending_markup = {
+                            "confirm_id": confirm_id,
+                            "conv_id": conv_id,
+                            "created": time.time(),
+                            "body_text": full_text,
+                            "leftover": leftover,
+                            "calls": [
+                                {
+                                    "id": f"markup_{uuid.uuid4().hex[:8]}_{i}",
+                                    "name": p["name"],
+                                    "arguments": dict(p.get("arguments") or {}),
+                                }
+                                for i, p in enumerate(parsed)
+                            ],
+                            "messages": list(messages),
+                            "params": dict(params),
+                            "show_thinking": show_thinking,
+                            "reply_trace": list(reply_trace),
+                            "tool_actions": list(tool_actions),
+                            "reasoning_text": reasoning_text,
+                            "mem_refs": list(mem_refs or []),
+                            "timing": dict(timing),
+                            "token_usage": dict(token_usage),
+                            "ctx_usage": dict(ctx_usage),
+                        }
+                        # Show prose only while waiting; raw body kept for 「否」.
+                        full_text = leftover.strip()
+                        break
+
+                    if not calls:
+                        break
+
+                    messages.append({
+                        "role": "assistant",
+                        "content": full_text.strip() or None,
+                        "tool_calls": [
+                            {
+                                "id": c["id"],
+                                "type": "function",
+                                "function": {
+                                    "name": c["name"],
+                                    "arguments": json.dumps(c["arguments"], ensure_ascii=False),
+                                },
+                            }
+                            for c in calls
+                        ],
+                    })
+                    async for ev in _run_calls(calls):
+                        yield ev
+                    full_text = ""
+                else:
+                    # Hit answer-phase tool round cap
+                    yield _sse({
+                        "type": "warn",
+                        "message": "本轮工具调用较多，已根据已有结果作答；需要可再发一句继续。",
+                    })
+
+                timing["llm_ms"] = round((time.perf_counter() - t_llm) * 1000)
+                if first_out:
+                    timing["llm_first_token_ms"] = timing["llm_ms"]
+                if finish_reason == "length":
+                    cap = params.get("max_tokens")
+                    hint = (
+                        f"回复因输出上限被截断（max_tokens={cap}）。可在模式调整里改为不限制。"
+                        if cap
+                        else "回复被模型自身输出上限截断（Ember 未设置 max_tokens）。"
+                    )
+                    yield _sse({"type": "warn", "message": hint})
+
+                if not pending_markup and looks_like_tool_markup(full_text):
+                    parsed = parse_tool_markup(full_text)
+                    if parsed:
+                        leftover = strip_tool_markup(full_text)
+                        confirm_id = uuid.uuid4().hex[:12]
+                        pending_markup = {
+                            "confirm_id": confirm_id,
+                            "conv_id": conv_id,
+                            "created": time.time(),
+                            "body_text": full_text,
+                            "leftover": leftover,
+                            "calls": [
+                                {
+                                    "id": f"markup_{uuid.uuid4().hex[:8]}_{i}",
+                                    "name": p["name"],
+                                    "arguments": dict(p.get("arguments") or {}),
+                                }
+                                for i, p in enumerate(parsed)
+                            ],
+                            "messages": list(messages),
+                            "params": dict(params),
+                            "show_thinking": show_thinking,
+                            "reply_trace": list(reply_trace),
+                            "tool_actions": list(tool_actions),
+                            "reasoning_text": reasoning_text,
+                            "mem_refs": list(mem_refs or []),
+                            "timing": dict(timing),
+                            "token_usage": dict(token_usage),
+                            "ctx_usage": dict(ctx_usage),
+                        }
+                        full_text = leftover.strip()
                     else:
-                        yield _sse({"type": "token", "content": content_delta})
-
-            timing["llm_ms"] = round((time.perf_counter() - t_llm) * 1000)
-            if first_out:
-                timing["llm_first_token_ms"] = timing["llm_ms"]
-            if finish_reason == "length":
-                cap = params.get("max_tokens")
-                hint = (
-                    f"回复因输出上限被截断（max_tokens={cap}）。可在模式调整里改为不限制。"
-                    if cap
-                    else "回复被模型自身输出上限截断（Ember 未设置 max_tokens）。"
-                )
-                yield _sse({"type": "warn", "message": hint})
-
+                        full_text = strip_tool_markup(full_text)
             thinking, saved = _resolve_thinking_and_content(
                 full_text,
                 reasoning_text,
                 show_thinking=show_thinking,
             )
+            if pending_markup and not (saved or "").strip():
+                saved = ""
+            if not token_usage.get("total_tokens"):
+                from utils import count_tokens_approx
+                prompt_est = count_tokens_approx(
+                    "\n".join(str(m.get("content") or "") for m in messages if isinstance(m, dict))
+                )
+                comp_est = count_tokens_approx(saved or full_text or "")
+                token_usage = {
+                    "prompt_tokens": prompt_est,
+                    "completion_tokens": comp_est,
+                    "total_tokens": prompt_est + comp_est,
+                }
+            timing["prompt_tokens"] = token_usage.get("prompt_tokens") or 0
+            timing["completion_tokens"] = token_usage.get("completion_tokens") or 0
+            timing["total_tokens"] = token_usage.get("total_tokens") or 0
+            timing["context_tokens"] = int(ctx_usage.get("used") or 0)
+            timing["context_limit"] = int(ctx_usage.get("limit") or 0)
             t_persist = time.perf_counter()
             msg = await self.store.append_message(
                 conv_id,
@@ -1749,21 +2512,49 @@ class ChatEngine:
                 memory_refs=mem_refs or None,
                 tool_actions=tool_actions or None,
                 timing=timing or None,
+                trace=reply_trace or None,
             )
+            if pending_markup and msg:
+                _purge_pending_tool_markup()
+                pending_markup["message_id"] = msg.get("id")
+                confirm_id = str(pending_markup["confirm_id"])
+                _PENDING_TOOL_MARKUP[confirm_id] = pending_markup
+                tools_preview = []
+                for c in pending_markup.get("calls") or []:
+                    args = c.get("arguments") if isinstance(c.get("arguments"), dict) else {}
+                    arg_bits = ", ".join(
+                        f"{k}={json.dumps(v, ensure_ascii=False)}"
+                        for k, v in list(args.items())[:4]
+                    )
+                    tools_preview.append({
+                        "name": c.get("name"),
+                        "arguments": args,
+                        "summary": f"{c.get('name')}({arg_bits})" if arg_bits else str(c.get("name") or ""),
+                    })
+                yield _sse({
+                    "type": "tool_markup_confirm",
+                    "confirm_id": confirm_id,
+                    "message_id": msg.get("id"),
+                    "tools": tools_preview,
+                    "body_text": pending_markup.get("body_text") or "",
+                    "leftover": pending_markup.get("leftover") or "",
+                })
             t_live = time.perf_counter()
             new_card_id = None
             from live_chain import LiveChainStore, live_chain_enabled
 
             if live_chain_enabled(self.config):
                 lc = LiveChainStore(self.config)
-                from memory_scope import scope_group_ids_from_conv
+                from memory_scope import conversation_project_id, scope_group_ids_from_conv
 
                 scope = scope_group_ids_from_conv(conv) or set()
                 live_gid = sorted(scope)[0] if scope else None
+                live_pid = conversation_project_id(conv)
                 chain_id = lc.ensure_chain(
                     conv_id,
                     title=(conv.get("title") or "")[:40],
                     memory_group_id=live_gid,
+                    project_id=live_pid,
                 )
                 await self.store.update_live_chain_id(conv_id, chain_id)
                 turn_index = lc.append_turn(
@@ -1785,6 +2576,8 @@ class ChatEngine:
                         turn_text=f"[user] {content}\n[assistant] {saved}",
                         turn_index=turn_index,
                         memory_group_id=live_gid,
+                        project_id=live_pid,
+                        user_text=content,
                     )
                 except Exception as e:
                     logger.debug(f"live_card_bridge check failed: {e}")
@@ -1811,12 +2604,236 @@ class ChatEngine:
                 "thinking": thinking or None,
                 "content": saved,
                 "tool_actions": tool_actions or None,
+                "trace": reply_trace or None,
                 "live_card_id": new_card_id or None,
                 "timing": timing,
+                "usage": {
+                    "prompt_tokens": timing.get("prompt_tokens") or 0,
+                    "completion_tokens": timing.get("completion_tokens") or 0,
+                    "total_tokens": timing.get("total_tokens") or 0,
+                },
+                "context": ctx_usage,
+                "model": self.model,
+                "tool_markup_confirm_id": (pending_markup or {}).get("confirm_id"),
             })
         except Exception as e:
             logger.exception("chat stream failed")
             yield _sse({"type": "error", "error": str(e)[:500]})
+
+    async def resolve_tool_markup_confirm(
+        self,
+        conv_id: str,
+        confirm_id: str,
+        *,
+        accept: bool,
+    ) -> dict[str, Any]:
+        """User chose whether dumped tool markup should run as tools or stay as body text."""
+        _purge_pending_tool_markup()
+        pending = _PENDING_TOOL_MARKUP.pop(str(confirm_id or "").strip(), None)
+        if not pending or pending.get("conv_id") != conv_id:
+            raise ValueError("确认已过期或不存在，请重新发送消息")
+
+        message_id = str(pending.get("message_id") or "")
+        body_text = str(pending.get("body_text") or "")
+        leftover = str(pending.get("leftover") or "")
+
+        if not accept:
+            # Keep markup as normal assistant body text.
+            updated = await self.store.update_message(
+                conv_id,
+                message_id,
+                content=body_text,
+                clear_pending_tool_markup=True,
+            )
+            return {
+                "accepted": False,
+                "message_id": message_id,
+                "content": body_text,
+                "message": updated,
+            }
+
+        from memory_scope import conversation_mode, conversation_project_id
+        from file_workspace import (
+            FILE_TOOL_NAMES, FileWorkspace, FileWorkspaceError, parse_tool_args,
+        )
+        from reindex import REINDEX_TOOL_NAMES, execute_reindex
+        from agent_experiment import EXPERIMENT_TOOL_NAMES, execute_experiment_tool
+
+        conv = await self.store.get(conv_id) or {}
+        pid = conversation_project_id(conv)
+        mode = conversation_mode(conv)
+        project_ready = mode == "project" and bool(pid)
+        messages = list(pending.get("messages") or [])
+        calls = list(pending.get("calls") or [])
+        tool_actions = list(pending.get("tool_actions") or [])
+        reply_trace = list(pending.get("reply_trace") or [])
+        show_thinking = bool(pending.get("show_thinking"))
+        params = dict(pending.get("params") or {})
+
+        async def _dispatch_project_tool(name: str, tool_args: dict) -> str:
+            if name in FILE_TOOL_NAMES:
+                return FileWorkspace(pid, self.config).execute(name, tool_args)
+            if name in REINDEX_TOOL_NAMES:
+                ms = self.memory_service
+                return await execute_reindex(
+                    name,
+                    tool_args,
+                    card_store=getattr(ms, "card_store", None),
+                    ember_embedding=self.ember_embedding,
+                    bucket_mgr=self.bucket_mgr,
+                    embedding_engine=self.embedding_engine,
+                )
+            if name in EXPERIMENT_TOOL_NAMES:
+                ws = FileWorkspace(pid, self.config)
+
+                async def _inner(step_name: str, step_args: dict) -> str:
+                    return await _dispatch_project_tool(step_name, step_args)
+
+                return await execute_experiment_tool(
+                    name, tool_args, workspace=ws, execute_tool=_inner,
+                )
+            mem_args = dict(tool_args)
+            mem_args["project_id"] = pid or ""
+            mem_args["_isolate_projects"] = True
+            return await self.memory_service.execute_tool(name, mem_args)
+
+        messages.append({
+            "role": "assistant",
+            "content": leftover.strip() or None,
+            "tool_calls": [
+                {
+                    "id": c["id"],
+                    "type": "function",
+                    "function": {
+                        "name": c["name"],
+                        "arguments": json.dumps(c.get("arguments") or {}, ensure_ascii=False),
+                    },
+                }
+                for c in calls
+            ],
+        })
+
+        for c in calls:
+            name = str(c.get("name") or "")
+            args = c.get("arguments") if isinstance(c.get("arguments"), dict) else {}
+            if not isinstance(args, dict):
+                args = parse_tool_args(args)
+            project_tool = (
+                name in FILE_TOOL_NAMES
+                or name in REINDEX_TOOL_NAMES
+                or name in EXPERIMENT_TOOL_NAMES
+            )
+            try:
+                if project_tool and not project_ready:
+                    result = "该工具仅在已绑定项目的项目模式下可用。"
+                elif project_tool:
+                    result = await _dispatch_project_tool(name, args)
+                elif self.memory_service:
+                    tool_args = dict(args)
+                    tool_args["project_id"] = pid or ""
+                    tool_args["_isolate_projects"] = True
+                    result = await self.memory_service.execute_tool(name, tool_args)
+                else:
+                    result = "记忆工具不可用"
+            except FileWorkspaceError as e:
+                result = f"文件工具失败: {e}"
+            except Exception as e:
+                logger.warning("confirm tool exec failed name=%s: %s", name, e)
+                result = f"工具执行失败: {e}"
+            preview = result[:500]
+            tool_actions.append({"name": name, "result": preview})
+            reply_trace.append({
+                "type": "tool",
+                "name": name,
+                "result": preview,
+                "status": "done",
+            })
+            messages.append({
+                "role": "tool",
+                "tool_call_id": c["id"],
+                "content": result,
+            })
+
+        # One follow-up completion with tools still available for chaining, but prefer answer.
+        tools = list(CHAT_TOOLS)
+        if project_ready and self.memory_service:
+            from file_workspace import FILE_TOOLS
+            from reindex import REINDEX_TOOLS
+            from agent_experiment import EXPERIMENT_TOOLS
+            tools = tools + FILE_TOOLS + REINDEX_TOOLS + EXPERIMENT_TOOLS
+
+        follow_kwargs: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": params.get("temperature", 0.7),
+            "tools": tools,
+            "tool_choice": "auto",
+        }
+        if params.get("max_tokens"):
+            follow_kwargs["max_tokens"] = params["max_tokens"]
+        comp = await self._llm_create(follow_kwargs, show_thinking=show_thinking)
+        choice = comp.choices[0].message
+        final_text = str(getattr(choice, "content", None) or "").strip()
+        # If model asks for more native tools, execute one more round max.
+        if getattr(choice, "tool_calls", None):
+            messages.append(choice.model_dump(exclude_none=True))
+            for tc in choice.tool_calls:
+                fn = tc.function
+                name = fn.name
+                args = parse_tool_args(fn.arguments or "{}")
+                try:
+                    if name in FILE_TOOL_NAMES or name in REINDEX_TOOL_NAMES or name in EXPERIMENT_TOOL_NAMES:
+                        if not project_ready:
+                            result = "该工具仅在已绑定项目的项目模式下可用。"
+                        else:
+                            result = await _dispatch_project_tool(name, args)
+                    elif self.memory_service:
+                        tool_args = dict(args)
+                        tool_args["project_id"] = pid or ""
+                        tool_args["_isolate_projects"] = True
+                        result = await self.memory_service.execute_tool(name, tool_args)
+                    else:
+                        result = "记忆工具不可用"
+                except Exception as e:
+                    result = f"工具执行失败: {e}"
+                preview = result[:500]
+                tool_actions.append({"name": name, "result": preview})
+                reply_trace.append({
+                    "type": "tool", "name": name, "result": preview, "status": "done",
+                })
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": result,
+                })
+            follow_kwargs["messages"] = messages
+            follow_kwargs.pop("tools", None)
+            follow_kwargs.pop("tool_choice", None)
+            comp2 = await self._llm_create(follow_kwargs, show_thinking=show_thinking)
+            final_text = str(getattr(comp2.choices[0].message, "content", None) or "").strip()
+
+        from tool_markup import looks_like_tool_markup, strip_tool_markup
+        if looks_like_tool_markup(final_text):
+            final_text = strip_tool_markup(final_text)
+        if not final_text:
+            final_text = leftover.strip() or "工具已执行完成。"
+
+        updated = await self.store.update_message(
+            conv_id,
+            message_id,
+            content=final_text,
+            tool_actions=tool_actions or None,
+            trace=reply_trace or None,
+            clear_pending_tool_markup=True,
+        )
+        return {
+            "accepted": True,
+            "message_id": message_id,
+            "content": final_text,
+            "tool_actions": tool_actions,
+            "trace": reply_trace,
+            "message": updated,
+        }
 
 
 def _sse(payload: dict) -> str:

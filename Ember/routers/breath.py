@@ -40,6 +40,18 @@ async def breath(payload: dict = Body(...)):
         use_context = bool(payload.get("use_context", True))
         top_k = max(1, min(int(payload.get("top_k", 20)), 50))
 
+        # ── 用户画像：user_id → profile_name 注入（供「我→名字」归一化）──
+        # profile_name 塞进 config.memory_match，供检索切词与卡片标注共用。
+        user_id = str(payload.get("user_id") or "").strip()
+        if user_id:
+            try:
+                imp = await ember_store.impressions.get_impression(user_id)
+                profile_name = str(getattr(imp, "name", None) or "").strip() if imp else ""
+                config.setdefault("memory_match", {})["profile_name"] = profile_name
+            except Exception as e:
+                logger.debug(f"profile_name resolve failed for {user_id!r}: {e}")
+                config.setdefault("memory_match", {})["profile_name"] = ""
+
         retrieval_cfg = config.get("retrieval", {}) or {}
         bm25_w = float(retrieval_cfg.get("bm25_weight", 0.3))
         rec_g = float(retrieval_cfg.get("recency_gamma", 0.1))
@@ -198,7 +210,6 @@ async def breath(payload: dict = Body(...)):
                     "source": h.get("source"),
                     "topics": h.get("topics"),
                     "project_id": h.get("project_id") or "",
-                    "x_meta": h.get("x_meta") if isinstance(h.get("x_meta"), dict) else {},
                 })
             return _ok({
                 "mode": "query",

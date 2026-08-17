@@ -47,6 +47,51 @@ class ImpressionStore:
         self.max_todos = int(impressions_cfg.get("max_todos", 5))
 
         os.makedirs(self.file_dir, exist_ok=True)
+        self._init_db()
+        self._ensure_schema()
+
+    def _init_db(self) -> None:
+        """首次运行时执行 schema.sql 建表（CREATE TABLE IF NOT EXISTS）。"""
+        if not os.path.exists(SCHEMA_PATH):
+            logger.warning(f"schema.sql not found at {SCHEMA_PATH}, skipping init")
+            return
+        try:
+            with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
+                schema_sql = f.read()
+            conn = self._conn()
+            conn.executescript(schema_sql)
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.warning(f"ImpressionStore: db init failed: {e}")
+
+    def _ensure_schema(self) -> None:
+        """确保 impressions 表包含新增的生活事实列（轻量 migration）。
+
+        schema.sql 用 CREATE TABLE IF NOT EXISTS，对已存在的旧表不会加列；
+        这里逐列检查，缺则 ALTER TABLE ADD COLUMN，兼容旧库。
+        """
+        cols = {
+            "name": "TEXT",
+            "age": "TEXT",
+            "gender": "TEXT",
+            "residence": "TEXT",
+            "relationships_json": "TEXT NOT NULL DEFAULT '[]'",
+            "pets_json": "TEXT NOT NULL DEFAULT '[]'",
+            "content": "TEXT",
+        }
+        try:
+            conn = self._conn()
+            existing = {
+                row["name"] for row in conn.execute("PRAGMA table_info(impressions)").fetchall()
+            }
+            for col, decl in cols.items():
+                if col not in existing:
+                    conn.execute(f"ALTER TABLE impressions ADD COLUMN {col} {decl}")
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            logger.warning(f"ImpressionStore: schema migration skipped: {e}")
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -97,10 +142,17 @@ class ImpressionStore:
 
         return ImpressionMemory(
             user_id=row["user_id"],
+            name=row["name"],
+            age=row["age"],
+            gender=row["gender"],
             occupation=row["occupation"],
+            residence=row["residence"],
+            relationships=json.loads(row["relationships_json"] or "[]"),
+            pets=json.loads(row["pets_json"] or "[]"),
             communication_style=row["communication_style"],
             core_values=json.loads(row["core_values_json"] or "[]"),
             recurring_topics=json.loads(row["recurring_topics_json"] or "[]"),
+            content=row["content"],
             tech_stack=json.loads(row["tech_stack_json"] or "[]"),
             experience_level=row["experience_level"],
             current_project=project,
@@ -147,8 +199,22 @@ class ImpressionStore:
             imp = ImpressionMemory(user_id=user_id)
 
         # 逐字段更新（只改传入的）
+        if "name" in data:
+            imp.name = data["name"]
+        if "age" in data:
+            imp.age = data["age"]
+        if "gender" in data:
+            imp.gender = data["gender"]
         if "occupation" in data:
             imp.occupation = data["occupation"]
+        if "residence" in data:
+            imp.residence = data["residence"]
+        if "relationships" in data:
+            imp.relationships = list(data["relationships"]) if data["relationships"] else imp.relationships
+        if "pets" in data:
+            imp.pets = list(data["pets"]) if data["pets"] else imp.pets
+        if "content" in data:
+            imp.content = data["content"]
         if "communication_style" in data:
             val = data["communication_style"]
             imp.communication_style = val if val in ("direct", "detailed", "casual", "formal") else imp.communication_style
@@ -188,18 +254,26 @@ class ImpressionStore:
         try:
             conn.execute(
                 """INSERT OR REPLACE INTO impressions
-                   (user_id, occupation, communication_style,
+                   (user_id, name, age, gender, occupation, residence,
+                    relationships_json, pets_json, communication_style,
                     core_values_json, recurring_topics_json,
-                    tech_stack_json, experience_level,
+                    content, tech_stack_json, experience_level,
                     project_name, project_focus, project_last_mentioned,
                     pending_todos_json, confidence_scores_json, last_updated)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     imp.user_id,
+                    imp.name,
+                    imp.age,
+                    imp.gender,
                     imp.occupation,
+                    imp.residence,
+                    json.dumps(imp.relationships, ensure_ascii=False),
+                    json.dumps(imp.pets, ensure_ascii=False),
                     imp.communication_style,
                     json.dumps(imp.core_values, ensure_ascii=False),
                     json.dumps(imp.recurring_topics, ensure_ascii=False),
+                    imp.content,
                     json.dumps(imp.tech_stack, ensure_ascii=False),
                     imp.experience_level,
                     imp.current_project.name if imp.current_project else None,
@@ -217,6 +291,17 @@ class ImpressionStore:
             raise
         finally:
             conn.close()
+
+    async def save_impression(self, imp: ImpressionMemory) -> ImpressionMemory:
+        """全量保存一个 ImpressionMemory 对象（写入 DB + JSON）。
+
+        供 chat_engine 等持有完整对象的调用方使用；与 update_impression
+        （增量字段更新）互补。修复此前调用缺失方法导致的运行时错误。
+        """
+        imp.last_updated = datetime.now()
+        await self._save_to_db(imp)
+        self._write_json_file(imp)
+        return imp
 
     async def add_todo(self, user_id: str, content: str, source: str = "") -> ImpressionMemory:
         """
@@ -294,8 +379,22 @@ class ImpressionStore:
         def _confident(key: str, threshold: float = 0.5) -> bool:
             return imp.confidence_scores.get(key, 1.0) >= threshold
 
+        if imp.name and _confident("name"):
+            summary["name"] = imp.name
+        if imp.age and _confident("age"):
+            summary["age"] = imp.age
+        if imp.gender and _confident("gender"):
+            summary["gender"] = imp.gender
         if imp.occupation and _confident("occupation"):
             summary["occupation"] = imp.occupation
+        if imp.residence and _confident("residence"):
+            summary["residence"] = imp.residence
+        if imp.relationships:
+            summary["relationships"] = imp.relationships
+        if imp.pets:
+            summary["pets"] = imp.pets
+        if imp.content:
+            summary["content"] = imp.content
         if imp.communication_style and _confident("communication_style"):
             summary["communicationStyle"] = imp.communication_style
         if imp.core_values:

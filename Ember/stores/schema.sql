@@ -49,12 +49,20 @@ CREATE INDEX IF NOT EXISTS idx_events_importance ON events(importance);
 CREATE TABLE IF NOT EXISTS impressions (
     user_id            TEXT PRIMARY KEY,
 
+    name               TEXT,
+    age                TEXT,
+    gender             TEXT,
     occupation         TEXT,
+    residence          TEXT,
+    relationships_json TEXT NOT NULL DEFAULT '[]',
+    pets_json          TEXT NOT NULL DEFAULT '[]',
     communication_style TEXT
                        CHECK (communication_style IN ('direct', 'detailed', 'casual', 'formal') OR communication_style IS NULL),
 
     core_values_json   TEXT NOT NULL DEFAULT '[]',
     recurring_topics_json TEXT NOT NULL DEFAULT '[]',
+
+    content            TEXT,
 
     tech_stack_json    TEXT NOT NULL DEFAULT '[]',
     experience_level   TEXT,
