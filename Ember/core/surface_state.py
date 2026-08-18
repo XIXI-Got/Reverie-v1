@@ -39,8 +39,8 @@ def fuzzy_group_min_cards(config: dict) -> int:
     return max(2, int(_cards_cfg(config).get("fuzzy_group_min_cards", 3)))
 
 
-def extract_topic_keys(query: str, *, extra: list[str] | None = None) -> list[str]:
-    keys = [k for k in keywords_for_search(query, "fuzzy") if len(k) >= 2]
+def extract_topic_keys(query: str, *, extra: list[str] | None = None, config: dict | None = None) -> list[str]:
+    keys = [k for k in keywords_for_search(query, "fuzzy", config=config) if len(k) >= 2]
     if extra:
         keys.extend(extra)
     return list(dict.fromkeys(keys))
@@ -154,7 +154,7 @@ def topic_still_active(
     if topic_switch_detected(state, scored, query, continuity, config):
         return False
 
-    q_keys = set(extract_topic_keys(query))
+    q_keys = set(extract_topic_keys(query, config=config))
     saved = set(state.get("topic_keys") or [])
     if q_keys & saved:
         return True

@@ -312,6 +312,18 @@ def extract_bigrams(text: str) -> list[str]:
     return out
 
 
+def normalize_person_refs(text: str, config: dict | None = None) -> str:
+    """「我」→ 用户名（未配置 profile_name 时统一为「用户」）。
+
+    查询侧与卡侧共用同一替换，保证指代一致命中：
+    query「我叫什么」→「用户叫什么」，卡面「我叫予安」→「用户叫予安」。
+    仅替换单字「我」（指代用户本人）；「我们」等复数不受影响。
+    """
+    mm_cfg = (config or {}).get("memory_match", {}) or {}
+    me_word = (str(mm_cfg.get("profile_name") or "").strip()) or "用户"
+    return re.sub(r"我(?!们)", me_word, text or "")
+
+
 def _extract_keywords_zh(text: str, *, fuzzy: bool = False, config: dict | None = None) -> list[str]:
     """中文检索词提取（2026-08-16 用户定稿流水线 v3）：
     触发层（屏蔽前）→ jieba 切词 + 2词滑动顺切（去重）→ 屏蔽（疑问词，切词结果上过滤）。
@@ -328,10 +340,7 @@ def _extract_keywords_zh(text: str, *, fuzzy: bool = False, config: dict | None 
 
     # ── 人称归一化（切词前，原文层）：「我」→ 用户名（空则「用户」）──
     # 在原文层替换，让 jieba 把「晓雨」当完整实体切出，而非把「我」丢弃/黏进 bigram。
-    # 仅替换「我」单字（指代用户本人）；「我们」等复数不受影响。
-    mm_cfg = (config or {}).get("memory_match", {}) or {}
-    me_word = (str(mm_cfg.get("profile_name") or "").strip()) or "用户"
-    q = re.sub(r"我(?!们)", me_word, q)
+    q = normalize_person_refs(q, config)
 
     # ── 触发层（屏蔽前）──
     scan = query_format_scan(q, config)

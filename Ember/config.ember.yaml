@@ -41,6 +41,15 @@ context_buffer:
   trigger_every: 3
   window_size: 5
 decay:
+  lambda: 0.05
+  threshold: 0.3
+  check_interval_hours: 24
+  emotion_weights:
+    base: 1.0
+    arousal_boost: 0.8
+  domain_overrides:
+    news:
+      lambda: 0.15
   skip_startup_cycle: true
   adaptive:
     domain_multipliers:
@@ -60,7 +69,6 @@ decay:
     richness_threshold_short: 500
   auto_resolve_days: 30
   auto_resolve_importance_max: 4
-  check_interval_hours: 24
   domain_mode:
     enabled: true
     news_decay: exponential
@@ -71,13 +79,6 @@ decay:
     技术知识_theta: 1.341
     未分类_decay: blended
     观点讨论_decay: time_weighted
-  domain_overrides:
-    news:
-      lambda: 0.15
-  emotion_weights:
-    arousal_boost: 0.8
-    base: 1.0
-  lambda: 0.05
   max_archive_per_cycle: 50
   multi_exposure:
     enabled: true
@@ -94,7 +95,6 @@ decay:
     review_threshold_strong: 4
     strong_multiplier: 0.4
     weak_multiplier: 2.5
-  threshold: 0.3
 dedup:
   run_on_startup: false
 dehydration:
@@ -106,12 +106,13 @@ dehydrator:
   base_url: https://generativelanguage.googleapis.com/v1beta/openai
   enabled: true
 embedding:
-  enabled: false
+  enabled: true
   model: text-embedding-v4
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-  auto_start_ollama: true
-  pull_on_startup: true
-  warmup_on_startup: true
+  # 云 API 后端（dashscope）：不需要本地 ollama，相关开关关闭避免启动等待
+  auto_start_ollama: false
+  pull_on_startup: false
+  warmup_on_startup: false
   startup_wait_seconds: 90
 import:
   keep_recent_turns: 2
@@ -128,6 +129,10 @@ memory_match:
   min_keyword_ratio: 0.3
   proximity_bonus: 0.1
   proximity_window: 200
+  # ── 泛用词屏蔽表（2026-08-16 用户定稿；追加项并入代码内置表，此处可增删）──
+  stopwords: []
+  # ── 今天/昨天 时序对齐锚点（ISO 日期；空 = 用系统当前时间）──
+  temporal_now: ''
 merge_threshold: 75
 network:
   include_sleep_relations: true
@@ -170,6 +175,11 @@ sleep:
 snapshot:
   debounce_seconds: 30
   enabled: true
+version_log:
+  enabled: true
+  summary: auto
+  window_before: 3
+  window_after: 3
 spreading_activation:
   activation_weight: 0.3
   adaptive_decay: true
@@ -188,14 +198,44 @@ surfacing:
   context_max_chars: 2000
   context_turns: 3
   distant_header: 【相关记忆】
-  distant_min_score: 0.55
+  distant_min_score: 0.45
   distant_mode_enabled: true
   keyword_surface_enabled: true
+  keyword_find_enabled: true
+  keyword_find_max: 12
+  live_slice_enabled: true
+  live_slice_max_chars: 3000
+  live_slice_keep_recent: 2
+  live_slice_topic_overlap: 3
+  live_slice_min_shift_chars: 2000
+  live_llm_annotate: true
+  live_llm_annotate_model: ''
+  live_llm_max_attempts: 3
+  live_llm_backfill_limit: 8
+  live_llm_backfill_interval_min: 5
   match_mode: fuzzy
   max_distant_cards: 3
   max_per_message: 2
   min_query_chars: 6
   min_retrieval_score: 0.65
+  # ── 优化方向 ③ 分场景门控（2026-08-15 gate_scan 定稿，尺度=卡混合 norm）──
+  #   B 类强化搜索（显式「还记得吗」）：min_card_retrieval_score = 0.50 → 浮现 73.9% (48/65)
+  #   A 类联想浮现（自然陈述）：distant_min_score = 0.45 → 浮现 100% (10/10)
+  #   min_retrieval_score 保留 0.65：桶级评分尺度未变，与卡级门控分置，避免交叉影响
+  min_card_retrieval_score: 0.50
+  # ── 优化方向 ② 向量校准（2026-08-15）：emb_norm = clamp((sim-low)/(high-low), 0, 1) ──
+  #    dashscope 中文余弦窄带（真匹配 0.32–0.55，噪声 0.2–0.35）→ 拉伸到文本 norm 刻度
+  #    5 组等价参数全门控 0–1 曲线对比后定稿 0.15/0.65：A@0.45 唯一满分 + 映射最平滑
+  emb_cal_low: 0.15
+  emb_cal_high: 0.65
+  # ── importance/recency 因素（围绕 0.5 中性点，可负；0=关闭）──
+  #   final = clamp01(max(text_norm, emb_cal) + w_imp*(imp-0.5) + w_rec*(rec-0.5))
+  #   2026-08-15 用户裁定：importance 归衰减曲线（decay_engine.calculate_score 已按
+  #   importance 调制桶级衰减），不参与检索评分；recency 暂不启用 → 两者权重 0。
+  #   机制与标注字段保留，供后续衰减差异化（D2）使用。
+  score_importance_weight: 0.0
+  score_recency_weight: 0.0
+  score_recency_half_life_days: 14
   query_patterns:
     continuation:
     - 嗯
@@ -287,19 +327,32 @@ context_budget:
   model_profiles:
     deepseek-chat:
       context_limit: 65536
+      context_window: 1000000
+      budget_ratio: 0.6
+    deepseek-reasoner:
+      context_limit: 65536
+      context_window: 1000000
+      budget_ratio: 0.6
+    deepseek-v4-flash:
+      context_limit: 65536
+      context_window: 1000000
+      budget_ratio: 0.6
+    deepseek-v4-pro:
+      context_limit: 65536
+      context_window: 1000000
       budget_ratio: 0.6
     default:
       context_limit: 32768
       budget_ratio: 0.6
   total_budget: 0
-  memory_share: 0.35
+  memory_share: 0.3
   per_item_max_tokens: 400
   surface_max_items: 6
   surface_tier: 0.5
   compress_strength: 0.5
   presets:
     default:
-      memory_share: 0.35
+      memory_share: 0.4
       surface_max_items: 6
     companion:
       memory_share: 0.4
@@ -317,7 +370,7 @@ context_budget:
           工作记忆: 1.0
           技术记忆: 1.0
     content:
-      memory_share: 0.38
+      memory_share: 0.4
       surface_max_items: 7
       decay:
         domain_multipliers:

@@ -350,7 +350,7 @@ def _score_node_for_query(
         score = max(score, 14)
     else:
         mode = resolve_surfacing_match_mode(config)
-        kws = expand_keywords(keywords_for_search(q_strip, mode), config)
+        kws = expand_keywords(keywords_for_search(q_strip, mode, config=config), config)
         blob = f"{legacy}\n{node.get('content', '')}".lower()
         for kw in kws:
             if not kw or len(kw) < 2:
@@ -382,7 +382,7 @@ def _node_matches_query(node: dict, query: str, config: dict | None = None) -> b
     title = node.get("legacy_name") or ""
     body = node.get("content") or ""
     searchable = f"{title}\n{body}"
-    kws = expand_keywords(keywords_for_search(query, mode), cfg)
+    kws = expand_keywords(keywords_for_search(query, mode, config=cfg), cfg)
     return text_matches_query(searchable, query, mode, extra_keywords=kws)
 
 
@@ -425,7 +425,7 @@ def _rank_nodes_by_query(nodes: list[dict], query: str, config: dict) -> list[di
     if not nodes:
         return []
     mode = resolve_surfacing_match_mode(config)
-    kws = expand_keywords(keywords_for_search(query, mode), config)
+    kws = expand_keywords(keywords_for_search(query, mode, config=config), config)
     scored: list[tuple[int, int, dict]] = []
     for n in nodes:
         searchable = f"{n.get('legacy_name', '')}\n{n.get('content', '')}"
@@ -575,7 +575,7 @@ class ChainSurfacing:
         if not (query or "").strip():
             return []
         mode = resolve_surfacing_match_mode(self.config)
-        kws = expand_keywords(keywords_for_search(query, mode), self.config)
+        kws = expand_keywords(keywords_for_search(query, mode, config=self.config), self.config)
         hit_names: set[str] = set()
         for chain in self.chains.list_all():
             for node in chain.get("nodes") or []:

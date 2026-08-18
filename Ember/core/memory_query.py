@@ -33,7 +33,6 @@ def _project_meta_fields(meta: dict | None) -> dict:
     m = meta or {}
     return {
         "project_id": m.get("project_id") or "",
-        "x_meta": m.get("x_meta") if isinstance(m.get("x_meta"), dict) else {},
     }
 
 QUERY_CMD_RE = re.compile(r"^/query\s+(.+)$", re.I)
@@ -100,8 +99,10 @@ async def active_memory_query(
     norm_pid = normalize_project_id(project_id)
     mode = resolve_match_mode(config, match_mode)
     mm = config.get("memory_match", {}) or {}
-    kws = expand_keywords(keywords_for_search(kw, mode), config)
+    kws = expand_keywords(keywords_for_search(kw, mode, config=config), config)
     limit = max(1, min(int(limit), 100))
+    # 修复：Phase 1 链节点关键词过滤引用 min_kw_ratio，此前未定义导致 UnboundLocalError
+    min_kw_ratio = float(mm.get("min_keyword_ratio", 0.3))
 
     sem_enabled = bool(mm.get("semantic_associations", True))
 
@@ -159,6 +160,8 @@ async def active_memory_query(
                 searchable = f"{title}\n{body}"
                 if not text_matches_query(searchable, kw, mode, extra_keywords=kws, min_keyword_ratio=min_kw_ratio):
                     continue
+                # 修复：bid 此前未定义导致 UnboundLocalError；用 链id:节点index 作去重键
+                bid = f"{cid}:{node.get('index', '?')}"
                 if bid in seen_ids:
                     continue
                 seen_ids.add(bid)
