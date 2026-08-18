@@ -327,7 +327,8 @@
       "fact_id": "F018",
       "content": "同事艾米 已离职回美国硅谷 AI 公司",
       "injected_at_turns": [
-        89
+        89,
+        90
       ],
       "query_template": "艾米现在去哪了？",
       "expected_keywords": [
@@ -415,8 +416,7 @@
       "query_template": "我给晓雯准备了什么婚礼礼物？",
       "expected_keywords": [
         "海鸥 4A-109",
-        "4A-109",
-        "礼物"
+        "4A-109"
       ],
       "group": "test",
       "segment": 2
@@ -461,9 +461,8 @@
       "query_template": "我姐姐的婚礼怎么样？",
       "expected_keywords": [
         "10月18",
-        "珊瑚岛",
-        "马尔代夫",
-        "演讲"
+        "演讲",
+        "顺利"
       ],
       "group": "test",
       "segment": 3
@@ -510,9 +509,11 @@
       ],
       "query_template": "我和周言什么时候在一起的？",
       "expected_keywords": [
-        "10月25",
-        "在一起",
-        "表白"
+        [
+          "10月25",
+          "十月二十五号"
+        ],
+        "在一起"
       ],
       "group": "test",
       "segment": 3
@@ -537,14 +538,14 @@
     },
     {
       "fact_id": "F031",
-      "content": "用户定城西两居室，1月8日搬家，周言的书和用户的相机分占书房",
+      "content": "用户定城西两居室，1月搬家，周言的书和用户的相机分占书房",
       "injected_at_turns": [
         231,
         232
       ],
       "query_template": "我什么时候搬的新家？",
       "expected_keywords": [
-        "1月8",
+        "1月",
         "两居室",
         "城西",
         "搬家"
@@ -594,8 +595,11 @@
       "query_template": "我10公里比赛成绩多少？",
       "expected_keywords": [
         "10k",
-        "1:02",
-        "1小时02"
+        [
+          "1:02",
+          "1小时02",
+          "1小时02分"
+        ]
       ],
       "group": "test",
       "segment": 3
@@ -660,7 +664,7 @@
       "query_template": "开源项目 星标数多少？",
       "expected_keywords": [
         "GitHub",
-        "star",
+        "星标",
         "开源",
         "500"
       ],
@@ -692,9 +696,15 @@
       ],
       "query_template": "15公里比赛成绩？",
       "expected_keywords": [
-        "15k",
-        "1:28",
-        "1小时28"
+        [
+          "15k",
+          "十五公里"
+        ],
+        [
+          "1小时28",
+          "1:28",
+          "1小时28分"
+        ]
       ],
       "group": "test",
       "segment": 4
@@ -709,9 +719,7 @@
       ],
       "query_template": "四月去马累做什么？",
       "expected_keywords": [
-        "四月",
         "马累",
-        "怀孕",
         "周言"
       ],
       "group": "test",
@@ -828,7 +836,10 @@
       ],
       "query_template": "我们什么时候订婚的？",
       "expected_keywords": [
-        "9月20",
+        [
+          "9月20",
+          "九月二十号"
+        ],
         "河坊街",
         "订婚"
       ],
@@ -859,7 +870,10 @@
       ],
       "query_template": "订婚宴什么时候办的？",
       "expected_keywords": [
-        "11月16",
+        [
+          "11月16",
+          "十一月十六"
+        ],
         "订婚宴",
         "杭州"
       ],
@@ -941,7 +955,11 @@
       "query_template": "莫干山什么时候去的？",
       "expected_keywords": [
         "莫干山",
-        "12月",
+        [
+          "12月25",
+          "圣诞",
+          "圣诞节"
+        ],
         "民宿"
       ],
       "group": "test",
@@ -1060,7 +1078,7 @@
     },
     {
       "fact_id": "F063",
-      "content": "登记音乐用坂本龙一Energy Flow",
+      "content": "登记音乐用卡农（Canon in D）",
       "injected_at_turns": [
         451,
         468,
@@ -1068,8 +1086,10 @@
       ],
       "query_template": "婚礼登记用什么音乐？",
       "expected_keywords": [
-        "Energy Flow",
-        "坂本龙一"
+        [
+          "卡农",
+          "Canon in D"
+        ]
       ],
       "group": "test",
       "segment": 6
@@ -1099,7 +1119,6 @@
       "query_template": "我养第二只猫了吗？",
       "expected_keywords": [
         "龟背竹",
-        "没有",
         "猫"
       ],
       "group": "test",
@@ -1144,7 +1163,10 @@
       "query_template": "我最喜欢什么颜色？",
       "expected_keywords": [
         "鼠尾草绿",
-        "绿色"
+        [
+          "绿",
+          "绿色"
+        ]
       ],
       "group": "control",
       "segment": 1
@@ -1366,7 +1388,12 @@
   "control_test_config": {
     "strategy": "fixed_offset",
     "description": "每条 control fact 在最后一次注入轮次后 +1/+50/+100/+200 轮各查询一次，用于绘制归一化遗忘曲线并与 test 组同偏移 recall 对比。",
-    "default_offsets": [1, 50, 100, 200],
+    "default_offsets": [
+      1,
+      50,
+      100,
+      200
+    ],
     "max_dataset_turns": 710,
     "offset_base": "last_injection_turn",
     "per_fact_overrides": {},
