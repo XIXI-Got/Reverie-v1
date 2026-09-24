@@ -20,7 +20,7 @@ chains:
   continuity_ttl_messages: 4
 chunk:
   adjacent_window: 1
-  embedding_chunk_tokens: 512
+  embedding_chunk_tokens: 8192
   embedding_overlap: 64
   enabled: true
   max_chars: 1500
@@ -105,11 +105,26 @@ dehydration:
 dehydrator:
   base_url: https://generativelanguage.googleapis.com/v1beta/openai
   enabled: true
+llm_providers:
+  deepseek:
+    label: DeepSeek
+    base_url: https://api.deepseek.com/v1
+    api_key_env: REVERIE_API_KEY
+    models:
+    - deepseek-chat
+    - deepseek-reasoner
+    - deepseek-v4-flash
+    - deepseek-v4-pro
+  ollama_local:
+    label: 本地 Ollama
+    base_url: http://127.0.0.1:11434/v1
+    api_key_env: REVERIE_OLLAMA_API_KEY
+    models:
+    - qwen38-local
 embedding:
   enabled: true
-  model: text-embedding-v4
+  model: qwen3.7-text-embedding
   base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
-  # 云 API 后端（dashscope）：不需要本地 ollama，相关开关关闭避免启动等待
   auto_start_ollama: false
   pull_on_startup: false
   warmup_on_startup: false
@@ -126,13 +141,34 @@ memory:
 memory_match:
   min_score: 0.0
   content_anchor_enabled: false
+  profile_name: 沈砚
   min_keyword_ratio: 0.3
   proximity_bonus: 0.1
   proximity_window: 200
-  # ── 泛用词屏蔽表（2026-08-16 用户定稿；追加项并入代码内置表，此处可增删）──
-  stopwords: []
-  # ── 今天/昨天 时序对齐锚点（ISO 日期；空 = 用系统当前时间）──
+  stopwords:
+  - 除了
+  - 除开
+  - 除去
+  - 抛开
+  - 抛掉
+  - 除
+  - 以外
+  - 之外
+  - 外
   temporal_now: ''
+  tokenize: pos
+  use_static_associations: true
+  associations:
+    父母:
+    - 母父
+    - 爸妈
+    - 爸爸妈妈
+    - 妈妈爸爸
+    - 妈爸
+    - 妈妈
+    - 爸爸
+    - 父亲
+    - 母亲
 merge_threshold: 75
 network:
   include_sleep_relations: true
@@ -153,12 +189,23 @@ retrieval:
     model: ''
     temperature: 0.3
   llm_rerank:
-    base_url: ''
+    base_url: https://api.deepseek.com/v1
     enabled: false
+    model: deepseek-chat
+    temperature: 0.0
     max_items: 15
     min_confidence: 0.6
-    model: ''
-    temperature: 0.1
+    pool_size: 60
+    top_ask: 20
+    excerpt_chars: 300
+    fusion_weight: 0.5
+    rrf_k: 60.0
+  concept_expand:
+    enabled: false
+    model: deepseek-chat
+    base_url: https://api.deepseek.com/v1
+    temperature: 0.0
+    max_chars: 30
   recency_gamma: 0.1
   use_context_by_default: true
   vector_only: false
@@ -213,26 +260,38 @@ surfacing:
   live_llm_max_attempts: 3
   live_llm_backfill_limit: 8
   live_llm_backfill_interval_min: 5
-  match_mode: fuzzy
+  match_mode: exact
   max_distant_cards: 3
   max_per_message: 2
   min_query_chars: 6
   min_retrieval_score: 0.65
-  # ── 优化方向 ③ 分场景门控（2026-08-15 gate_scan 定稿，尺度=卡混合 norm）──
-  #   B 类强化搜索（显式「还记得吗」）：min_card_retrieval_score = 0.50 → 浮现 73.9% (48/65)
-  #   A 类联想浮现（自然陈述）：distant_min_score = 0.45 → 浮现 100% (10/10)
-  #   min_retrieval_score 保留 0.65：桶级评分尺度未变，与卡级门控分置，避免交叉影响
-  min_card_retrieval_score: 0.50
-  # ── 优化方向 ② 向量校准（2026-08-15）：emb_norm = clamp((sim-low)/(high-low), 0, 1) ──
-  #    dashscope 中文余弦窄带（真匹配 0.32–0.55，噪声 0.2–0.35）→ 拉伸到文本 norm 刻度
-  #    5 组等价参数全门控 0–1 曲线对比后定稿 0.15/0.65：A@0.45 唯一满分 + 映射最平滑
+  min_card_retrieval_score: 0.5
   emb_cal_low: 0.15
-  emb_cal_high: 0.65
-  # ── importance/recency 因素（围绕 0.5 中性点，可负；0=关闭）──
-  #   final = clamp01(max(text_norm, emb_cal) + w_imp*(imp-0.5) + w_rec*(rec-0.5))
-  #   2026-08-15 用户裁定：importance 归衰减曲线（decay_engine.calculate_score 已按
-  #   importance 调制桶级衰减），不参与检索评分；recency 暂不启用 → 两者权重 0。
-  #   机制与标注字段保留，供后续衰减差异化（D2）使用。
+  emb_cal_high: 0.85
+  emb_fallback_weight: 0.3
+  emb_min_cosine: 0.0
+  emb_fusion: text_or_avg
+  emb_text_weight: 0.5
+  emb_vec_weight: 0.5
+  emb_candidate_mult: 3
+  emb_summary_split: false
+  searchable_chars: 0
+  idf_formula: classic
+  idf_title_mult: 10
+  idf_body_mult: 5
+  text_norm_mode: soft
+  text_norm_k: 100
+  vec_norm_k: 1.0
+  subject_anchor_enabled: true
+  subject_anchor_df_ratio: 0.3
+  subject_anchor_penalty: 0.4
+  compound_decompose_enabled: true
+  time_index_enabled: true
+  year_span_strip: true
+  exclusion_enabled: true
+  exclusion_penalty: 0.5
+  bigram_enabled: true
+  bigram_func_filter: true
   score_importance_weight: 0.0
   score_recency_weight: 0.0
   score_recency_half_life_days: 14
@@ -307,13 +366,18 @@ surfacing:
     - 提到
   skip_if_in_context_turns: 3
   surface_frequency: 3
+  history_gap_turns: 1
 topic_slicing:
   auto_split_oversized: true
   base_url: https://api.deepseek.com/v1
-  max_nodes_per_card: 6
+  max_nodes_per_card: 5
+  max_chars_per_card: 3100
   model: deepseek-chat
   node_content_max_chars: 2500
   slice_window_nodes: 8
+  slice_window_overlap: 0
+  min_chars_per_card: 0
+  enforce_batch_coverage: true
   thinking_enabled: false
   timeout_seconds: 300
 transport: stdio
@@ -341,6 +405,10 @@ context_budget:
       context_limit: 65536
       context_window: 1000000
       budget_ratio: 0.6
+    qwen38-local:
+      context_limit: 8192
+      context_window: 8192
+      budget_ratio: 0.5
     default:
       context_limit: 32768
       budget_ratio: 0.6
@@ -415,3 +483,7 @@ wikilink:
   use_auto_keywords: true
   use_domain: true
   use_tags: false
+llm_roles:
+  chat:
+    provider: deepseek
+    model: deepseek-v4-pro

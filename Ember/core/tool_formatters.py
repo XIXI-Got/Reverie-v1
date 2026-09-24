@@ -271,27 +271,25 @@ def format_recall_text(data: dict) -> str:
     if mode == "error":
         return data.get("message", "记忆系统暂时无法访问。")
     if mode == "empty":
-        return data.get("message", "没有需要消化的新记忆。")
+        return data.get("message", "没有需要消化的新卡片。")
     header = (
-        "=== Dreaming ===\n"
-        "以下是你最近的记忆。用第一人称想：\n"
+        "=== 最近卡片 ===\n"
+        "以下是最近写入的记忆卡片。用第一人称想：\n"
         "- 这些东西里有什么在你这里留下了重量？\n"
         "- 有什么还没想清楚？\n"
         "- 有什么可以放下了？\n"
-        "想完之后：值得放下的用 trace(bucket_id, resolved=1)；\n"
-        "有沉淀的用 hold(content=\"...\", feel=True, source_bucket=\"bucket_id\", valence=你的感受) 写下来。\n"
-        "valence 是你对这段记忆的感受，不是事件本身的情绪。\n"
+        "想完之后：有沉淀用 hold 另写一张；不要在这里改写或删除（trace 已暂停）。\n"
         "没有沉淀就不写，不强迫产出。\n"
     )
     parts = []
     for p in data.get("parts") or []:
-        resolved_tag = " [已解决]" if p.get("resolved") else " [未解决]"
-        domains = ",".join(p.get("domains") or [])
+        cid = p.get("card_id") or p.get("bucket_id", "")
+        cat = p.get("category") or ",".join(p.get("domains") or [])
+        pin = "📌 " if p.get("pinned") else ""
         parts.append(
-            f"[{p.get('name', '')}]{resolved_tag} "
-            f"主题:{domains} V{p.get('valence', 0.5):.1f}/A{p.get('arousal', 0.3):.1f} "
+            f"{pin}[{p.get('title') or p.get('name', '')}] [{cat}] "
             f"创建:{p.get('created', '')}\n"
-            f"ID: {p.get('bucket_id', '')}\n"
+            f"card_id: {cid}\n"
             f"{p.get('content_preview', '')}"
         )
     return (
@@ -317,7 +315,7 @@ def format_context_peek_text(data: dict) -> str:
         auto_part = (
             f"触发轮次: 第 {la.get('turn')} 轮\n"
             f"触发时 query 片段: {la.get('query_snippet', '')}\n"
-            f"内部 breath 检索摘要:\n{la.get('result', '(无结果)')}"
+            f"内部 emerge 检索摘要:\n{la.get('result', '(无结果)')}"
         )
     else:
         auto_part = "尚无自动唤起记录（需积累至少 trigger_every 轮对话内容后首次触发）"
@@ -366,6 +364,7 @@ def format_spread_text(data: dict) -> str:
         role = "seed" if node.get("is_seed") else "linked"
         lines.append(
             f"[act:{node.get('activation', 0):.3f}|hops:{node.get('hops', 0)}|{role}] "
+            f"[card_id:{node.get('card_id') or node.get('item_id', '')}] "
             f"{node.get('title', '')} (via {node.get('paths_str', 'seed')})"
         )
     return "\n".join(lines)

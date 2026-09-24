@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from memory_group_store import MemoryGroupStore, normalize_group_id
+from utils import normalize_project_id
 
 if TYPE_CHECKING:
     from card_store import CardStore
@@ -111,6 +112,47 @@ def resolve_group_ids_from_chain(chain: dict | None) -> list[str]:
     return [gid] if gid else []
 
 
+def conversation_mode(conv: dict | None) -> str:
+    mode = str((conv or {}).get("mode") or "chat").strip().lower()
+    return "project" if mode == "project" else "chat"
+
+
+def conversation_project_id(conv: dict | None) -> str:
+    if conversation_mode(conv) != "project":
+        return ""
+    return normalize_project_id((conv or {}).get("project_id"))
+
+
+def item_project_id(item: dict | None) -> str:
+    if not item:
+        return ""
+    meta = item.get("metadata") or {}
+    return normalize_project_id(
+        item.get("project_id") or meta.get("project_id") or ""
+    )
+
+
+def memory_in_project_scope(item: dict | None, conv: dict | None) -> bool:
+    """Chat mode sees only unscoped memories; project mode sees only that project."""
+    pid = item_project_id(item)
+    if conversation_mode(conv) == "project":
+        bound = conversation_project_id(conv)
+        return bool(bound) and pid == bound
+    return not pid
+
+
+def card_in_project_scope(card: dict, config: dict | None) -> bool:
+    session = (config or {}).get("surfacing_session") or {}
+    if "conversation_mode" not in session:
+        return True
+    mode = str(session.get("conversation_mode") or "chat").strip().lower()
+    bound = normalize_project_id(session.get("project_id"))
+    pid = item_project_id(card)
+    if mode == "project":
+        return bool(bound) and pid == bound
+    return not pid
+
+
 def attach_scope_to_surfacing_config(config: dict, conv: dict | None) -> dict:
     """Copy conversation memory_scope into surfacing_session for card filtering."""
     cfg = dict(config)
@@ -118,5 +160,7 @@ def attach_scope_to_surfacing_config(config: dict, conv: dict | None) -> dict:
     scope_ids = scope_group_ids_from_conv(conv)
     if scope_ids:
         session["memory_scope"] = {"group_ids": sorted(scope_ids)}
+    session["conversation_mode"] = conversation_mode(conv)
+    session["project_id"] = conversation_project_id(conv)
     cfg["surfacing_session"] = session
     return cfg

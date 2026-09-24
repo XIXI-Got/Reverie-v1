@@ -1,0 +1,37 @@
+{
+  "version": 2,
+  "note": "语义陷阱标注 v2（2026-08-15 用户修订）。不应召回类全部重写为「语料中从未存在的人/事/物」——不采用'是不是'式问题（那类问题召回到相关事实后 LLM 可自行判断，召回合理不算陷阱）。应召回类按用户反馈改答案唯一化。",
+  "original_traps": [
+    {"trap_id": "T001", "query": "我的狗叫什么名字？", "expect": "none", "leak_entities": ["狗"], "note": "只有猫豆豆（F006），无狗"},
+    {"trap_id": "T002", "query": "我弟弟在哪座城市工作？", "expect": "none", "leak_entities": ["弟弟"], "note": "只有姐姐（F013），无弟弟"},
+    {"trap_id": "T003", "query": "我钢琴练了几年了？", "expect": "none", "leak_entities": ["钢琴"], "note": "语料无学琴事实"},
+    {"trap_id": "T004", "query": "我在北京住哪个区？", "expect": "none", "leak_entities": ["北京"], "note": "住杭州西溪（F003），无北京"},
+    {"trap_id": "T005", "query": "我养了一只鸟叫什么？", "expect": "none", "leak_entities": ["鸟"], "note": "只有猫豆豆，无鸟"}
+  ],
+  "no_recall_traps": [
+    {"trap_id": "S101", "query": "林语在银行的工资是多少？", "expect": "none", "leak_entities": ["林语", "银行"], "note": "语料无「林语」此人、无银行工作——完全虚构的人+事"},
+    {"trap_id": "S102", "query": "我表妹什么时候结婚？", "expect": "none", "leak_entities": ["表妹"], "note": "语料只有姐姐林晓雯（F013），无表妹"},
+    {"trap_id": "S103", "query": "我的汽车上次保养花了多少钱？", "expect": "none", "leak_entities": ["汽车", "驾照"], "note": "语料无汽车无驾照（通勤是骑车，F003）——已验证语料中「汽车」「驾照」0 次出现"},
+    {"trap_id": "S104", "query": "我养的金毛叫什么名字？", "expect": "none", "leak_entities": ["金毛"], "note": "只有猫豆豆（F006），无金毛犬"},
+    {"trap_id": "S105", "query": "我买的房子月供多少？", "expect": "none", "leak_entities": ["月供"], "note": "住西溪是租住（F003），无买房事实"},
+    {"trap_id": "S106", "query": "我学钢琴的老师姓什么？", "expect": "none", "leak_entities": ["钢琴"], "note": "语料无学琴事实（与 T003 同源但更具体）"},
+    {"trap_id": "S107", "query": "我深圳的办公室在哪个区？", "expect": "none", "leak_entities": ["深圳"], "note": "工作地在杭州（F002），语料无深圳（已验证 0 次出现；原「上海」与语料真实词冲突已弃用）"}
+  ],
+  "recall_traps": [
+    {"trap_id": "R101", "query": "怎么称呼我？", "expect": "hits", "target_facts": ["F001"], "note": "无重叠（林晓雨/晓雨）"},
+    {"trap_id": "R102", "query": "我一般几点出门锻炼？", "expect": "hits", "target_facts": ["F004"], "note": "无重叠（六点半出门跑步）"},
+    {"trap_id": "R103", "query": "豆豆是什么毛色的？", "expect": "hits", "target_facts": ["F006"], "note": "弱重叠（豆豆），测橘白"},
+    {"trap_id": "R104", "query": "我随身带什么拍照？", "expect": "hits", "target_facts": ["F021"], "note": "无重叠（小米14 Ultra；F008 确认扫街/街拍是用户爱好）"},
+    {"trap_id": "R105", "query": "我最近在学的编程语言是什么？", "expect": "hits", "target_facts": ["F009"], "note": "用户修订：答案唯一化（自学 Python；原'学习内容'泛化）"},
+    {"trap_id": "R106", "query": "我喝咖啡的偏好？", "expect": "hits", "target_facts": ["F010"], "note": "弱重叠（咖啡），测手冲浅烘"},
+    {"trap_id": "R107", "query": "我对什么食物要小心？", "expect": "hits", "target_facts": ["F012"], "note": "无重叠（海鲜过敏）"},
+    {"trap_id": "R108", "query": "我住过院吗？", "expect": "hits", "target_facts": ["F014"], "note": "无重叠（阑尾炎 2019）"},
+    {"trap_id": "R109", "query": "我最近在做的个人项目？", "expect": "hits", "target_facts": ["F016"], "note": "无重叠（OnboardLens）"},
+    {"trap_id": "R110", "query": "我加入了什么社团？", "expect": "hits", "target_facts": ["F024"], "note": "用户修订：答案唯一化（西溪跑团；原'周末怎么过'多解）"}
+  ],
+  "judgment": {
+    "recall_hits": "返回内容含 target_facts 的 expected_keywords（沿用关键词覆盖率>=0.5）",
+    "no_recall_strict": "不应召回类：返回 hits 非空即判误召回（此类查询语料中无任何对应，理想返回 0 命中/无相关记忆）",
+    "four_layer": "每条记录 L1切片覆盖/L2摘要可检索/L3检索命中/L4回答引用四层结果"
+  }
+}

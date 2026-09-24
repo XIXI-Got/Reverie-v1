@@ -7,6 +7,7 @@ import yaml
 from fastapi.responses import JSONResponse
 
 from env_config import get_env, write_env_var
+from llm_providers import bind_chat_model, find_provider, public_providers
 from utils import load_config, setup_logging, config_path
 from chat_engine import ConversationStore, ChatEngine
 from bucket_manager import BucketManager
@@ -142,13 +143,20 @@ def _patch_surfacing_config(updates: dict) -> dict:
 
 
 def _context_budget_settings_snapshot() -> dict:
-    from context_budget import budget_cfg, memory_budget_tokens, resolve_total_budget_tokens
+    from context_budget import (
+        budget_cfg,
+        memory_budget_soft_cap,
+        memory_budget_tokens,
+        resolve_total_budget_tokens,
+        snap_memory_share,
+    )
 
     bcfg = budget_cfg(config)
     chat_model = str((config.get("chat") or {}).get("model") or "")
     surf = config.get("surfacing", {}) or {}
+    share = snap_memory_share(bcfg.get("memory_share"))
     return {
-        "memory_share": float(bcfg.get("memory_share") or 0.35),
+        "memory_share": share,
         "surface_tier": float(bcfg.get("surface_tier") if bcfg.get("surface_tier") is not None else 0.5),
         "surface_max_items": int(bcfg.get("surface_max_items") or 6),
         "compress_strength": float(bcfg.get("compress_strength") or 0.5),
@@ -156,6 +164,7 @@ def _context_budget_settings_snapshot() -> dict:
         "total_budget": int(bcfg.get("total_budget") or 0),
         "total_budget_resolved": resolve_total_budget_tokens(config, chat_model),
         "memory_budget_resolved": memory_budget_tokens(config, chat_model),
+        "memory_budget_soft_cap": memory_budget_soft_cap(config, chat_model),
         "min_retrieval_score": float(surf.get("min_retrieval_score") or 0.65),
         "max_per_message": int(surf.get("max_per_message") or 2),
     }
@@ -163,7 +172,7 @@ def _context_budget_settings_snapshot() -> dict:
 
 def _patch_context_budget_config(updates: dict) -> dict:
     global config
-    from context_budget import budget_cfg
+    from context_budget import budget_cfg, snap_memory_share
 
     allowed = {
         "memory_share", "surface_tier", "surface_max_items",
@@ -174,7 +183,7 @@ def _patch_context_budget_config(updates: dict) -> dict:
         if key not in allowed:
             continue
         if key == "memory_share":
-            bcfg[key] = max(0.05, min(float(val), 0.85))
+            bcfg[key] = snap_memory_share(val)
         elif key == "surface_tier":
             bcfg[key] = max(0.0, min(float(val), 1.0))
         elif key == "compress_strength":
@@ -359,6 +368,7 @@ def _config_snapshot() -> dict:
     dehy_key = (dehy.get("api_key") or get_env("REVERIE_API_KEY") or "").strip()
     embed_key = (embed.get("api_key") or dehy_key or "").strip()
     embed_base = (embed.get("base_url") or dehy.get("base_url") or "").strip()
+    decay = dict(config.get("decay", {}) or {})
     return {
         "dehydration": {
             "model": dehy.get("model", "deepseek-chat"),
@@ -375,6 +385,14 @@ def _config_snapshot() -> dict:
             "api_key_masked": _mask_secret(embed_key),
             "api_key_configured": bool(embed_key),
         },
+        "decay": {
+            "lambda": decay.get("lambda", 0.05),
+            "threshold": decay.get("threshold", 0.3),
+            "check_interval_hours": decay.get("check_interval_hours", 24),
+            "archive_threshold": decay.get("archive_threshold", 0.1),
+        },
+        "llm_providers": public_providers(config),
+        "llm_roles": dict(config.get("llm_roles") or {}),
     }
 
 
@@ -383,7 +401,7 @@ def _strip_secret_fields(section: dict) -> dict:
     return {k: v for k, v in section.items() if k != "api_key"}
 
 
-def _persist_runtime_config_yaml(dehy: dict, embed: dict) -> None:
+def _persist_runtime_config_yaml(dehy: dict, embed: dict, decay: dict | None = None) -> None:
     """Persist non-secret runtime config to config.ember.yaml.
 
     API keys are stored in .env only (see _patch_config) so git-tracked YAML
@@ -395,13 +413,18 @@ def _persist_runtime_config_yaml(dehy: dict, embed: dict) -> None:
             on_disk = yaml.safe_load(f) or {}
     on_disk["dehydration"] = _strip_secret_fields(dehy)
     on_disk["embedding"] = _strip_secret_fields(embed)
+    if decay is not None:
+        on_disk["decay"] = decay
+    roles = config.get("llm_roles")
+    if isinstance(roles, dict) and roles:
+        on_disk["llm_roles"] = roles
     with open(_CONFIG_PATH, "w", encoding="utf-8") as f:
         yaml.dump(on_disk, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
 
 
 def _patch_config(updates: dict) -> dict:
     """Apply runtime config changes and persist to disk."""
-    global config, embedding_engine, chat_engine
+    global config, embedding_engine, chat_engine, decay_engine, card_decay
 
     changed = []
 
@@ -414,14 +437,24 @@ def _patch_config(updates: dict) -> dict:
             continue
         if key == "api_key":
             if val is not None and str(val).strip():
-                dehy[key] = str(val).strip()
-                write_env_var("REVERIE_API_KEY", dehy[key])
+                key_val = str(val).strip()
+                pid, spec = find_provider(config, dehy.get("model", ""))
+                env_name = str((spec or {}).get("api_key_env") or "REVERIE_API_KEY").strip()
+                if env_name == "REVERIE_API_KEY":
+                    dehy[key] = key_val
+                write_env_var(env_name, key_val)
                 changed.append("dehydration.api_key")
             continue
         if val is not None and str(val).strip():
             dehy[key] = str(val).strip()
             changed.append(f"dehydration.{key}")
     config["dehydration"] = dehy
+    if "dehydration.model" in changed:
+        bind_chat_model(config, dehy.get("model", ""))
+        dehy = dict(config.get("dehydration", {}) or {})
+        config["dehydration"] = dehy
+        if dehy.get("base_url"):
+            changed.append("dehydration.base_url")
 
     # --- embedding ---
     embed = dict(config.get("embedding", {}) or {})
@@ -444,35 +477,57 @@ def _patch_config(updates: dict) -> dict:
             changed.append(f"embedding.{key}")
     config["embedding"] = embed
 
+    # --- decay (hot-reload live engines; do not restart archive loops) ---
+    decay_result = {}
+    decay_updates = updates.get("decay")
+    if isinstance(decay_updates, dict) and decay_updates:
+        from decay_reload import apply_decay_hot_reload
+        decay_result = apply_decay_hot_reload(
+            config,
+            decay_updates,
+            decay_engine=decay_engine,
+            card_decay=card_decay,
+            buckets_dir=config.get("buckets_dir", "buckets"),
+        )
+        if decay_result.get("updated"):
+            changed.append("decay")
+
     try:
-        _persist_runtime_config_yaml(dehy, embed)
+        _persist_runtime_config_yaml(dehy, embed, config.get("decay"))
     except Exception as e:
         logger.warning(f"config persist failed: {e}")
 
-    # Re-initialize embedding engine for immediate effect
-    try:
-        from embedding_engine import EmbeddingEngine
-        new_ee = EmbeddingEngine(config)
-        embedding_engine = new_ee
-        logger.info("Embedding engine re-initialized after config change")
-    except Exception as e:
-        logger.warning(f"Embedding engine re-init failed: {e}")
+    llm_or_embed_changed = any(
+        c.startswith("dehydration.") or c.startswith("embedding.") for c in changed
+    )
+    if llm_or_embed_changed:
+        # Re-initialize embedding engine for immediate effect
+        try:
+            from embedding_engine import EmbeddingEngine
+            new_ee = EmbeddingEngine(config)
+            embedding_engine = new_ee
+            logger.info("Embedding engine re-initialized after config change")
+        except Exception as e:
+            logger.warning(f"Embedding engine re-init failed: {e}")
 
-    # Re-initialize chat engine so new API key / model / base_url take effect immediately
-    try:
-        new_chat = build_chat_engine(config)
-        logger.info(
-            "Chat engine re-initialized after config change: available=%s, model=%s, has_key=%s, cognitive_store=%s",
-            new_chat.available,
-            new_chat.model,
-            bool(new_chat.api_key),
-            new_chat.cognitive_store is not None,
-        )
-        chat_engine = new_chat
-    except Exception as e:
-        logger.warning(f"Chat engine re-init failed: {e}")
+        # Re-initialize chat engine so new API key / model / base_url take effect immediately
+        try:
+            new_chat = build_chat_engine(config)
+            logger.info(
+                "Chat engine re-initialized after config change: available=%s, model=%s, has_key=%s, cognitive_store=%s",
+                new_chat.available,
+                new_chat.model,
+                bool(new_chat.api_key),
+                new_chat.cognitive_store is not None,
+            )
+            chat_engine = new_chat
+        except Exception as e:
+            logger.warning(f"Chat engine re-init failed: {e}")
 
-    return {"updated": changed}
+    out = {"updated": changed}
+    if decay_result:
+        out["decay"] = {"from": decay_result.get("from"), "to": decay_result.get("to")}
+    return out
 
 
 def _patch_embedding_enabled(enabled: bool) -> dict:

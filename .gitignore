@@ -26,6 +26,7 @@ Ember/frontend/node_modules/
 Ember/frontend/dist/
 Ember/frontend/android/app/build/
 Ember/frontend/android/.gradle/
+Ember/desktop-widget/node_modules/
 
 # 编辑器 / 系统 / Editor & OS
 .vscode/
@@ -77,6 +78,39 @@ embedding_cache/
 
 # 桌面服务残留
 *.lock
+
+# Isolated memory lab (regenerable test store)
+Ember/test/data-memory-lab/
+
+# ── 压缩包备份 ──
+*.7z
+
+# ── 评测实验室数据（可重新生成，含向量库）──
+Ember/test/data-corpus-qa-buckets/
+Ember/test/data-golden-buckets/
+Ember/test/data-memory-lab-qa/
+Ember/test/data-memory-lab-qa-fine/
+Ember/test/data-memory-topic/
+Ember/test/data-memory-topic-turn/
+Ember/test/data-memory-topic-v2/
+Ember/test/data-p02probe-buckets/
+Ember/test/data-t710-buckets/
+Ember/test/data-test-buckets/
+Ember/test_buckets/
+
+# ── 评测产出 JSON（可重新生成，保留 .md 报告）──
+Ember/test/output/**/*.json
+
+# ── 备份 / 临时 ──
+*.bak
+*.bak2
+.test_token*
+
+# ── 私人写作工作区（私人内容，勿上传）──
+Ember/core/workspaces/
+
+# ── 前端样式备份 ──
+Ember/frontend-style-backup/
 
 # 其他
 .cursor/

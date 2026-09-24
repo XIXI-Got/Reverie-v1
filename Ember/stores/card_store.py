@@ -186,7 +186,7 @@ class CardStore:
         chain_id: str,
         node_order: list[int],
         *,
-        max_chars: int = 3200,
+        max_chars: int | None = 3200,
     ) -> str:
         """Cut dialogue text from chain nodes in order.
 
@@ -208,6 +208,8 @@ class CardStore:
         speaker_re = re.compile(r"^\[(用户|助手|系统|User|Assistant|System)\]", re.I)
         parts: list[str] = []
         used = 0
+        unlimited = max_chars is None or int(max_chars) <= 0
+        cap = 0 if unlimited else int(max_chars)
         for idx in node_order:
             n = index_map.get(int(idx))
             if not n:
@@ -220,8 +222,8 @@ class CardStore:
             label = role_map.get(source)
             if label and not speaker_re.match(body):
                 body = f"[{label}]\n{body}"
-            if used + len(body) > max_chars:
-                remain = max_chars - used
+            if not unlimited and used + len(body) > cap:
+                remain = cap - used
                 if remain > 80:
                     parts.append(body[:remain] + "…")
                 break

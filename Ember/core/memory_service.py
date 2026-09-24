@@ -168,7 +168,6 @@ class MemoryService:
         name: str = "",
         bucket_type: str | None = None,
         project_id: str = "",
-        x_meta: dict | None = None,
     ) -> tuple[str, bool]:
         """
         Merge into a similar bucket or create a new one.
@@ -258,7 +257,6 @@ class MemoryService:
             "mode": self.subjective_time.mode,
             "created_tick": self.subjective_time.current_tick_for_memory(),
             "project_id": norm_pid,
-            "x_meta": x_meta,
         }
         if bucket_type:
             create_kwargs["bucket_type"] = bucket_type
@@ -1339,7 +1337,6 @@ class MemoryService:
         valence: float = -1,
         arousal: float = -1,
         project_id: str = "",
-        x_meta: dict | None = None,
         for_chat: bool = False,
     ) -> dict:
         """Structured hold result for MCP formatters or chat (for_chat=True)."""
@@ -1399,7 +1396,6 @@ class MemoryService:
                 mode=self.subjective_time.mode,
                 created_tick=self.subjective_time.current_tick_for_memory(),
                 project_id=norm_pid,
-                x_meta=x_meta,
             )
             self.subjective_time.advance(1)
             bucket_obj = None
@@ -1471,7 +1467,6 @@ class MemoryService:
                 mode=self.subjective_time.mode,
                 created_tick=self.subjective_time.current_tick_for_memory(),
                 project_id=norm_pid,
-                x_meta=x_meta,
             )
             self.subjective_time.advance(1)
             bucket_obj = None
@@ -1501,7 +1496,6 @@ class MemoryService:
             name=suggested_name,
             bucket_type="dynamic",
             project_id=norm_pid,
-            x_meta=x_meta,
         )
         if for_chat:
             return {
@@ -1826,6 +1820,65 @@ class MemoryService:
 
     async def recall_data(self) -> dict:
         await self.decay_engine.ensure_started()
+        if self.card_store is not None:
+            cards = list(self.card_store.list_all())
+            cards.sort(key=lambda c: str(c.get("created") or c.get("updated") or ""), reverse=True)
+            recent = cards[:10]
+            if not recent:
+                return {"mode": "empty", "message": "没有需要消化的新卡片。"}
+            parts = []
+            for card in recent:
+                cid = str(card.get("id") or "")
+                title = str(card.get("title") or cid)
+                preview = str(card.get("summary") or card.get("excerpt") or "")[:500]
+                parts.append({
+                    "name": title,
+                    "title": title,
+                    "card_id": cid,
+                    "bucket_id": cid,
+                    "category": str(card.get("category") or "未分类"),
+                    "created": str(card.get("created") or ""),
+                    "content_preview": preview,
+                    "pinned": bool(card.get("pinned")),
+                    "importance": card.get("importance"),
+                    "score": card.get("score"),
+                })
+            connection_hint = ""
+            if self.ember_embedding and getattr(self.ember_embedding, "enabled", False) and len(recent) >= 2:
+                try:
+                    ids = [str(c.get("id") or "") for c in recent if c.get("id")]
+                    names = {str(c.get("id")): str(c.get("title") or c.get("id")) for c in recent}
+                    embeddings = {}
+                    for cid in ids:
+                        emb = await self.ember_embedding.get_embedding(cid)
+                        if emb is not None:
+                            embeddings[cid] = emb
+                    best_pair = None
+                    best_sim = 0.0
+                    id_list = list(embeddings.keys())
+                    for i, id_a in enumerate(id_list):
+                        for id_b in id_list[i + 1:]:
+                            sim = self.ember_embedding.cosine_similarity(
+                                embeddings[id_a], embeddings[id_b],
+                            )
+                            if sim > best_sim:
+                                best_sim = sim
+                                best_pair = (id_a, id_b)
+                    if best_pair and best_sim > 0.5:
+                        connection_hint = (
+                            f"\n💭 [{names[best_pair[0]]}] 和 [{names[best_pair[1]]}] "
+                            f"似乎有关联 (相似度:{best_sim:.2f})——不替你下结论，你自己想。\n"
+                        )
+                except Exception as e:
+                    logger.warning("recall card connection hint failed: %s", e)
+            return {
+                "mode": "ok",
+                "parts": parts,
+                "connection_hint": connection_hint,
+                "crystal_hint": "",
+                "webhook": {"recent": len(recent)},
+            }
+
         try:
             all_buckets = await self.bucket_mgr.list_all(include_archive=False)
         except Exception as e:
@@ -1988,38 +2041,34 @@ class MemoryService:
         for h in res.hits:
             if token_budget <= 0:
                 break
-            try:
-                bucket = await self.bucket_mgr.get(h.item_id)
-                if bucket:
-                    meta = bucket.get("metadata", {}) or {}
-                    if meta.get("pinned") or meta.get("protected"):
-                        continue
-                    clean_meta = {k: v for k, v in meta.items() if k != "tags"}
-                    summary = await self.dehydrator.dehydrate(
-                        strip_wikilinks(bucket.get("content", "")), clean_meta,
-                    )
-                    stoks = count_tokens_approx(summary)
-                    if stoks > token_budget:
-                        break
-                    hits.append({
-                        "line": f"{seed_tag}[sim:{h.similarity:.3f}] [bucket_id:{h.item_id}] {summary}",
-                        "tokens": stoks,
-                        "item_id": h.item_id,
-                        "metadata": meta,
-                    })
-                    token_budget -= stoks
-                    try:
-                        await self.bucket_mgr.touch(h.item_id)
-                        self.decay_engine.record_engagement(h.item_id, meta)
-                    except Exception:
-                        pass
-                else:
-                    line = f"{seed_tag}[sim:{h.similarity:.3f}] [{h.item_id}] {h.title}: {h.excerpt[:300]}"
-                    tok = count_tokens_approx(line)
-                    hits.append({"line": line, "tokens": tok, "item_id": h.item_id})
-                    token_budget -= tok
-            except Exception as e:
-                logger.warning("wander hit failed for %s: %s", h.item_id, e)
+            card = None
+            if self.card_store:
+                try:
+                    card = self.card_store.get(h.item_id)
+                except Exception:
+                    card = None
+            if card and card.get("pinned"):
+                continue
+            if card:
+                cid = str(card.get("id") or h.item_id)
+                title = str(card.get("title") or cid)
+                summary = str(card.get("summary") or card.get("excerpt") or "").strip().replace("\n", " ")
+                if len(summary) > 280:
+                    summary = summary[:280] + "…"
+                cat = str(card.get("category") or "未分类")
+                body = f"{title}：{summary}" if summary else title
+                line = f"{seed_tag}[sim:{h.similarity:.3f}] [card_id:{cid}] [{cat}] {body}"
+            else:
+                excerpt = (h.excerpt or "")[:300]
+                line = (
+                    f"{seed_tag}[sim:{h.similarity:.3f}] [card_id:{h.item_id}] "
+                    f"[{h.category or '未分类'}] {h.title}: {excerpt}"
+                )
+            tok = count_tokens_approx(line)
+            if tok > token_budget:
+                break
+            hits.append({"line": line, "tokens": tok, "item_id": h.item_id})
+            token_budget -= tok
 
         return {
             "mode": "ok" if hits else "filtered_empty",
@@ -2033,7 +2082,7 @@ class MemoryService:
     async def spread_data(self, seed_ids_str: str = "") -> dict:
         ids = [s.strip() for s in (seed_ids_str or "").split(",") if s.strip()]
         if not ids:
-            return {"mode": "error", "message": 'No seed IDs provided. Usage: spread("id1,id2,id3")'}
+            return {"mode": "error", "message": '请提供 card_id，用法: spread("card_id1,card_id2")'}
 
         result = await sa_activate(
             ids, self.config, self.bucket_mgr, self.embedding_engine,
@@ -2052,6 +2101,7 @@ class MemoryService:
                 if node.source_paths else "seed"
             )
             nodes.append({
+                "card_id": node.item_id,
                 "activation": node.activation,
                 "hops": node.hops,
                 "is_seed": node.is_seed,
@@ -2069,6 +2119,28 @@ class MemoryService:
     async def sleep_data(self, dry_run: bool = False) -> dict:
         if self.sleep_engine is None:
             return {"mode": "disabled", "text": "Sleep engine not initialized, skipping."}
+        if self.card_store and self.ember_embedding and getattr(self.ember_embedding, "enabled", False):
+            try:
+                from sleep import discover_sleep_bridges
+
+                result = await discover_sleep_bridges(
+                    self.card_store, self.ember_embedding, self.config,
+                )
+                lines = [result.message] if result.message else []
+                for b in result.bridges or []:
+                    kw = ",".join(b.shared_keywords[:4]) if b.shared_keywords else ""
+                    extra = f" 标签:{kw}" if kw else ""
+                    lines.append(
+                        f"[sim:{b.similarity:.3f}] [gap:{b.time_gap_days:.0f}d] "
+                        f"[card_id:{b.card_a_id}] {b.card_a_title} ↔ "
+                        f"[card_id:{b.card_b_id}] {b.card_b_title}{extra}"
+                    )
+                if len(lines) <= 1 and not (result.bridges or []):
+                    lines.append("没有发现跨切片的语义桥。")
+                return {"mode": "ok", "text": "\n".join(lines)}
+            except Exception as e:
+                logger.warning("sleep_data card bridges failed: %s", e)
+                return {"mode": "error", "text": ""}
         import asyncio
         dr = bool(dry_run)
         loop = asyncio.get_running_loop()

@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Sun, Moon } from 'lucide-react'
 import { useT } from '../contexts/LanguageContext'
 import { ThemeTunePanel } from './ThemeTunePanel'
+import { HueTunePanel } from './HueTunePanel'
+import { isHueStyleId } from '../lib/hueTune'
 import {
   applyUiStyle,
   getUiStyle,
@@ -98,6 +100,9 @@ export function AppearanceSettings({
     refreshThemeTuneAfterStyleChange(tune)
   }
 
+  const showTune = style === '1'
+  const showHue = isHueStyleId(style)
+
   const swatchStyle = current
     ? {
         background: current.swatch,
@@ -130,7 +135,9 @@ export function AppearanceSettings({
         <span className="ui-style-toggle-swatch" style={swatchStyle} aria-hidden />
       </button>
       {open && (
-        <div className="ui-style-menu-wrap appearance-settings-menu">
+        <div
+          className={`ui-style-menu-wrap appearance-settings-menu${showTune || showHue ? ' ui-style-menu-wrap--with-panel' : ''}`}
+        >
           <div className="ui-style-menu" role="listbox">
             <div className="ui-style-menu-title">{t('config.appearance')}</div>
             {UI_STYLES.map(item => (
@@ -154,7 +161,8 @@ export function AppearanceSettings({
               </button>
             ))}
           </div>
-          {style === '1' && <ThemeTunePanel tune={tune} onChange={setTune} />}
+          {showTune && <ThemeTunePanel tune={tune} onChange={setTune} />}
+          {isHueStyleId(style) && <HueTunePanel styleId={style} />}
         </div>
       )}
     </div>

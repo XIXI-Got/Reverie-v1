@@ -16,18 +16,9 @@
 #       hold   — 写入一张记忆卡片（长文本自动拆卡；pinned 钉住）
 #       grow   — 已并入 hold 的兼容别名
 #       trace  — 改卡 / 删卡（浮现测试期间暂停执行）
-#       pulse  — System status + bucket listing
-#                系统状态 + 所有桶列表
-#       recall — (Phase 5 canonical) Surface recent memories for self-digestion / introspection
-#                （Phase 5 正式名）返回最近记忆供自省消化；旧 dream() 自动转发
-#       dream  — (deprecated alias) Same as recall(); returns a deprecation notice then forwards
-#                （废弃别名）行为与 recall() 完全一致，仅为兼容旧 prompt
-#       context_peek — (Phase 3) Peek in-RAM conversation buffer + last auto-awakened breath result (optional)
-#                      （Phase 3）查看内存对话缓冲 + 最近自动唤起检索（可选调用）
-#       wander — (Phase 4) Random topic mixing via embedding convex combo (vector roam)
-#                （Phase 4）随机话题混合（向量漫游）：从闲置高兴趣记忆合成向量，找语义切线记忆
-#       sleep  — (Phase 5) Background vector clustering + discovery of surprising cross-cluster relations
-#                （Phase 5）后台向量聚类 + 发现“意外但相关”的跨簇连接，写入 relations（支持 dry_run）
+#       pulse  — 系统状态
+#       recall — 读最近卡片供自省
+#       tick   — 推进主观时间
 #   - Expose additional HTTP endpoints (auth, health, breath-hook, dream-hook, dashboard, /ingest):
 #     额外 HTTP 端点（/ingest 为 Phase 6 外部新闻/知识摄取通道，仅在 streamable-http 模式可用）
 #
@@ -71,16 +62,11 @@ from utils import (
 )
 from tool_formatters import (
     format_breath_text,
-    format_context_peek_text,
     format_hold_text,
     format_pulse_text,
     format_recall_text,
-    format_session_mode_text,
-    format_sleep_text,
-    format_spread_text,
     format_tick_text,
     format_trace_text,
-    format_wander_text,
 )
 
 ensure_dotenv()
@@ -130,60 +116,6 @@ async def _fire_webhook(event: str, payload: dict) -> None:
             await client.post(REVERIE_HOOK_URL, json=body)
     except Exception as e:
         logger.warning(f"Webhook push failed ({event} → {REVERIE_HOOK_URL}): {e}")
-
-# =============================================================
-# Phase 3: Conversation Context Buffer (in-RAM only, for auto topic awakening)
-# 对话上下文缓冲（纯内存滚动窗口）：最近 N 轮内容，每 K 轮后台自动触发内部 breath
-# 检索结果存 RAM，不写盘；通过 context_peek MCP 工具暴露给 Claude（可选调用）
-# 所有操作失败静默跳过，绝不阻塞主流程。
-# =============================================================
-_conv_buffer: list[str] = []          # rolling recent turn texts (trimmed to window_size)
-_turn_counter: int = 0                # total turns fed since server start
-_last_auto_retrieval: dict | None = None  # last auto breath result: {turn, query_snippet, result, ts}
-
-async def _append_and_maybe_trigger(turn_text: str) -> None:
-    """Append dialogue turn to buffer; if turn % trigger_every == 0, fire non-blocking internal breath."""
-    global _conv_buffer, _turn_counter, _last_auto_retrieval
-    if not turn_text or not str(turn_text).strip():
-        return
-    try:
-        cb_cfg = config.get("context_buffer", {}) or {}
-        ws = max(1, int(cb_cfg.get("window_size", 5)))
-        te = max(1, int(cb_cfg.get("trigger_every", 3)))
-        _conv_buffer.append(str(turn_text).strip())
-        if len(_conv_buffer) > ws:
-            _conv_buffer = _conv_buffer[-ws:]
-        _turn_counter += 1
-        if _turn_counter % te == 0:
-            query = " ".join(_conv_buffer[-ws:])
-            # fire-and-forget, never await here, never raise to caller
-            asyncio.create_task(_run_auto_breath(query, _turn_counter))
-    except Exception:
-        # silent: never break hold/grow/breath
-        pass
-
-async def _run_auto_breath(query: str, at_turn: int) -> None:
-    """Background internal breath using buffer content as query. Result capped & kept in RAM only."""
-    global _last_auto_retrieval
-    try:
-        # small budget to keep it lightweight background recall
-        res = await breath(
-            query=(query or "")[:600],
-            max_tokens=1200,
-            max_results=4,
-            include_adjacent_chunks=False,
-        )
-        summary = (res or "")[:700]
-        _last_auto_retrieval = {
-            "turn": at_turn,
-            "query_snippet": (query or "")[:140],
-            "result": summary,
-            "ts": time.time(),
-        }
-        logger.info(f"[Phase3 AUTO-AWAKEN] triggered @turn {at_turn} (buffer-driven), result~{len(summary)}ch")
-    except Exception as e:
-        # completely silent, as required
-        logger.debug(f"[Phase3] auto-breath skipped silently: {e}")
 
 # --- Create MCP server instance / 创建 MCP 服务器实例 ---
 # host="0.0.0.0" so Docker container's SSE is externally reachable
@@ -526,9 +458,6 @@ async def emerge(
     """检索/浮现记忆卡片。query 空=按衰减分（score）浮现；有 query=按标题/摘要/正文/标签检索。返回 [权重:] [card_id:] [分类] 标题：摘要。project_id 做项目过滤；importance_min 为 1–10 的卡片重要度下限；max_results/max_tokens 控制条数与长度。不要用它改写或删除卡片。"""
     await decay_engine.ensure_started()
 
-    if query and str(query).strip():
-        await _append_and_maybe_trigger(query)
-
     data = await memory_service.breath_data(
         query,
         max_tokens=max_tokens,
@@ -584,7 +513,6 @@ async def hold(
     await decay_engine.ensure_started()
     if not content or not content.strip():
         return "内容为空，无法存储。"
-    await _append_and_maybe_trigger(content)
     data = await memory_service.hold_data(
         content=content.strip(),
         tags=tags,
@@ -650,155 +578,77 @@ async def pulse(include_archive: bool = False) -> str:
 
 
 # =============================================================
-# Tool 6: recall — Recalling / digest recent memories (canonical name)
-# 工具 6：recall — 回忆，消化最近的记忆（正式名称；dream 为兼容别名）
-#
-# Reads recent surface-level buckets (≤10), returns them for
-# Claude to introspect under prompt guidance.
-# 读取最近新增的表层桶（≤10个），返回给 Claude 在提示词引导下自主思考。
-# Claude then decides: resolve some, write feels, or do nothing.
+# Tool: recall — recent cards for introspection
+# 工具：recall — 读取最近写入的记忆卡片，供自省（不含改写）
 # =============================================================
 @mcp.tool()
 async def recall() -> str:
-    """回忆——读取最近新增的记忆桶,供你自省。读完后可以trace(resolved=1)放下,或hold(feel=True)写感受。
-    （dream() 已更名为 recall()，旧调用会自动转发并提示更新。）"""
+    """读取最近新增的记忆卡片，供你自省。只读，不改卡片。若有沉淀请用 hold 另写一张；不要用本工具删除或改写。"""
     data = await memory_service.recall_data()
     text = format_recall_text(data)
     webhook = data.get("webhook")
     if webhook:
-        await _fire_webhook("dream", {**webhook, "chars": len(text)})
+        await _fire_webhook("recall", {**webhook, "chars": len(text)})
     return text
 
 
 # =============================================================
-# Deprecated alias: dream (for backward compat with old prompts / CLAUDE_PROMPT)
-# 废弃别名：dream —— 仅为兼容旧 prompt，不硬崩
-# 调用时打印提示后透明转发给 recall()
-# =============================================================
-@mcp.tool()
-async def dream() -> str:
-    """[DEPRECATED] dream() 已更名为 recall()。请更新你的调用方式。
-    为兼容旧 prompt，本次调用已自动转发至 recall()，行为完全一致。
-    未来版本可能移除 dream 别名。"""
-    logger.warning("dream() is deprecated and will be removed in a future version. Please migrate to recall().")
-    try:
-        return await recall()
-    except Exception as e:
-        logger.error(f"dream alias forwarding to recall failed: {e}")
-        return "记忆系统暂时无法访问（recall 转发失败）。"
-
-
-# =============================================================
-# Tool (Phase 3): context_peek — peek at auto-awakened conversation context
-# 工具（Phase 3）：context_peek — 查看自动唤起的对话上下文缓冲
-#
-# Optional tool for Claude: returns current rolling buffer of recent turns
-# + the most recent auto-triggered internal breath result (RAM only).
-# Use only when you suspect high relevance; weave naturally if so, otherwise ignore.
-# 仅在相关性高时自然融入；不相关则静默忽略。失败永远返回空串。
-# =============================================================
-@mcp.tool()
-async def context_peek() -> str:
-    """（可选调用）返回当前对话上下文 buffer（最近 N 轮用户/日记/检索内容） + 最近一次自动话题唤起（internal breath）的检索结果摘要。
-    仅当你判断相关性高时，才自然地像“忽然想起”一样融入你的回复或后续 hold/feel 里；若不相关或不确定，直接忽略本结果即可，切勿生硬引用或强制提及。
-    设计目的是悄无声息地帮助长对话中自动连通几轮前的话题（例如 AI、哲学相关记忆），而非强制上下文注入。"""
-    try:
-        data = memory_service.context_peek_data(_conv_buffer, _last_auto_retrieval, config)
-        return format_context_peek_text(data)
-    except Exception:
-        return ""
-
-
-# =============================================================
-# Tool (Phase 8): tick — advance subjective time counter
-# 工具（Phase 8）：tick — 推进主观时间计数器
+# Tool: tick — advance subjective time counter
 # =============================================================
 @mcp.tool()
 async def tick(n: int = 1) -> str:
-    """推进主观时间 tick 计数器（默认 +1）。用于对话轮次驱动的"主观时间"而非墙钟。
-    返回当前 tick、mode 与折算的主观天数。"""
+    """推进主观时间 tick 计数器（默认 +1）。用于对话轮次驱动的主观时间而非墙钟。返回当前 tick 与折算天数。"""
     return format_tick_text(memory_service.tick_data(n))
 
 
 # =============================================================
-# Tool (Phase 8): session_mode — get/set companion/playful/transient
+# File tools: sandboxed project workspace（探索-8：MCP 暴露文件工具）
+# 与 chat_engine 的 file_* 工具共用 FileWorkspace（changelog 记录一致）
 # =============================================================
-@mcp.tool()
-async def session_mode(mode: str = "") -> str:
-    """获取或设置当前会话 mode：companion（默认长期陪伴）/ playful（轻松）/ transient（短暂）。
-    留空 mode 则只查询；传入合法值则切换并持久化。"""
-    return format_session_mode_text(memory_service.session_mode_data(mode))
+def _workspace(project_id: str):
+    from file_workspace import FileWorkspace, FileWorkspaceError
 
-
-# =============================================================
-# Tool (Phase 4): wander — vector roaming via random topic mixing
-# 工具（Phase 4）：wander — 随机话题混合（向量漫游）
-#
-# 无参数必填。可选 top_k（默认5，1~20）控制返回数量；force_noise=true 强制对
-# softmax 权重施加高斯噪声（增加结果随机性/探索性）。
-#
-# 机制：
-#   1. 从 embeddings.db 筛选：interest>=0.3（可配）、last_active 闲置>=3天（可配）、
-#      非 resolved、非 feel/子chunk，且已有向量。
-#   2. 随机取 N 个种子（sample_size 可配）。
-#   3. 兴趣分数 softmax + 可选噪声 → 归一化权重 → 凸组合合成单位向量。
-#   4. 用合成向量做余弦检索（min_cosine 0.55 可配），命中结果标注 [wander:seed1,seed2]
-#   5. 自动 touch 命中的桶（计入激活）。
-#
-# 用途：当对话陷入循环、需要“灵感跳跃”或探索意料之外的关联时调用。
-# Claude 应仅在结果确实提供新视角时自然引用，否则忽略。
-# 失败永远安全返回提示串。
-# =============================================================
-@mcp.tool()
-async def wander(top_k: int = 5, force_noise: bool = False, strategy: str = "random", multi_hop: bool = False) -> str:
-    """(Optional) Vector wander: randomly sample idle high-interest memories, mix their embeddings
-    into a synthetic query vector, and retrieve semantically adjacent "tangent" memories.
-    Result format: [wander:seed_ids] annotated. v3: new params strategy(random|context_biased|diversity), multi_hop.
-    Call only when you need to break thought loops or find unexpected memory associations."""
-    try:
-        data = await memory_service.wander_data(
-            top_k=top_k, force_noise=force_noise, strategy=strategy, multi_hop=multi_hop,
-        )
-        return format_wander_text(data)
-    except Exception as e:
-        logger.warning("wander tool failed: %s", e)
-        return ""
+    pid = (project_id or "").strip()
+    if not pid:
+        raise FileWorkspaceError("project_id 必填（文件工具按项目沙盒隔离）")
+    return FileWorkspace(pid, config)
 
 
 @mcp.tool()
-async def spread(seed_ids_str: str = "") -> str:
-    """(Optional v3) Run spreading activation from comma-separated seed IDs.
-    Returns activated nodes with activation strength, hops, and source paths."""
-    try:
-        data = await memory_service.spread_data(seed_ids_str)
-        return format_spread_text(data)
-    except Exception as e:
-        logger.warning("spread tool failed: %s", e)
-        return ""
+async def file_list(project_id: str, path: str = "", recursive: bool = False) -> str:
+    """列出项目工作区文件（沙盒）。project_id 项目 ID（必填）；path 相对目录默认根；recursive 递归。"""
+    return _workspace(project_id).list(path, recursive=recursive)
 
 
-# =============================================================
-# Tool (Phase 5): sleep — background memory clustering + surprising connections
-# 工具（Phase 5）：sleep — 后台记忆聚类 + 发现意外关联
-#
-# Pure vector operation (no LLM calls ever). Clusters memories by cosine on embeddings,
-# finds high-similarity pairs across different clusters, appends them (idempotently)
-# to the buckets' frontmatter.relations via the BucketManager helper.
-# Long-running CPU work is offloaded via run_in_executor so the MCP event loop is not blocked.
-# dry_run=true: discover and report only, do not write anything.
-# Failures are completely silent (return "") — sleep is always "nice to have".
-# =============================================================
 @mcp.tool()
-async def sleep(dry_run: bool = False) -> str:
-    """(Optional, call during idle) Run sleep mode: discover time-distant but semantically
-    similar memory bridges. v3: time-aware semantic bridge discovery, read-only.
-    dry_run=true previews only. Zero LLM cost, failures are silent."""
-    try:
-        data = await memory_service.sleep_data(dry_run=dry_run)
-        return format_sleep_text(data)
-    except Exception as e:
-        logger.warning("sleep tool failed: %s", e)
-        return ""
+async def file_read(project_id: str, path: str) -> str:
+    """读取项目工作区文件内容。project_id 项目 ID（必填）；path 相对路径。"""
+    return _workspace(project_id).read(path)
+
+
+@mcp.tool()
+async def file_write(project_id: str, path: str, content: str) -> str:
+    """写入项目工作区文件（覆盖前自动快照，可 file_restore 回滚；changelog 自动记录）。"""
+    return _workspace(project_id).write(path, content)
+
+
+@mcp.tool()
+async def file_mkdir(project_id: str, path: str) -> str:
+    """在项目工作区创建目录。"""
+    return _workspace(project_id).mkdir(path)
+
+
+@mcp.tool()
+async def file_restore(project_id: str, path: str, snapshot: str = "") -> str:
+    """从快照回滚项目工作区文件。snapshot 留空用该文件最近一次快照。"""
+    return _workspace(project_id).restore(path, snapshot)
 
 
 # Dashboard REST is served by api.py. server.py: MCP tools, hooks, auth only.
+if __name__ == "__main__":
+    # 与文件头文档一致：REVERIE_TRANSPORT=streamable-http 时走 HTTP（默认 stdio）
+    _transport = os.environ.get("REVERIE_TRANSPORT", "stdio").strip().lower()
+    if _transport not in ("stdio", "sse", "streamable-http"):
+        logger.warning("未知 REVERIE_TRANSPORT=%s，回退 stdio", _transport)
+        _transport = "stdio"
+    mcp.run(transport=_transport)

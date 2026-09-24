@@ -7,20 +7,28 @@
 from __future__ import annotations
 
 import logging
+import math
+import re
 from typing import Any
 
 from card_store import CardStore, LabelIndexStore
 from chain_store import ChainStore
 from memory_scope import card_in_project_scope, card_in_scope, scope_group_ids_from_config
 from memory_match import (
+    cjk_tokens,
     expand_keywords,
     keywords_for_search,
     resolve_surfacing_match_mode,
+    resolve_tokenize,
     text_matches_query,
     card_format_tokens,
     card_location_tokens,
     query_format_scan,
     normalize_person_refs,
+    normalize_cn_number,
+    parse_month_range_from_query,
+    detect_exclusion,
+    _resolve_stopwords,
 )
 from ref_resolver import extract_ref_mentions, normalize_ref_slug
 from live_card_annotate import card_retrievable
@@ -30,6 +38,45 @@ logger = logging.getLogger("reverie.card_surfacing")
 
 def _cards_cfg(config: dict) -> dict:
     return config.get("cards", {}) or {}
+
+
+class _SubstrDF:
+    """子串口径文档频率（惰性 + 缓存）。
+
+    与评分侧 ``kw in searchable`` 完全同源，替代旧 jieba 词条 DF：
+    jieba 会把复合词/人名切碎（王教授→王+教授、换粮→换+粮、苏晚→苏+晚），
+    导致「完整词」在词条 DF 表里 df≈0，而评分侧用子串命中它们 → idf 虚高、
+    无关卡被顶到高位。这里改为对任意 kw 统计「子串出现在多少张卡的检索面」。
+    """
+    __slots__ = ("_searchables", "_cache", "_ndocs")
+
+    def __init__(self, cards: list[dict], config: dict | None = None):
+        # 检索面与 _score_card 正文侧完全同源（含人称归一化 + 中文数字归一化）
+        self._searchables = [
+            normalize_person_refs(_card_searchable(c, config), config).lower()
+            for c in cards
+        ]
+        self._ndocs = len(cards)
+        self._cache: dict[str, int] = {}
+
+    def get(self, kw: str, default: int = 0) -> int:
+        kl = (kw or "").lower()
+        if not kl:
+            return default
+        if kl not in self._cache:
+            self._cache[kl] = sum(1 for s in self._searchables if kl in s)
+        return self._cache.get(kl, default)
+
+    def __len__(self) -> int:
+        return self._ndocs
+
+
+def _build_card_df(cards: list[dict], config: dict | None = None) -> _SubstrDF:
+    """构建子串口径 DF（惰性）。文档 = 每张卡的检索面（title+summary+excerpt+labels+aliases）。
+
+    与查询侧/评分侧共用同一「子串命中」口径，避免 jieba 切碎词导致的 df 错位。
+    """
+    return _SubstrDF(cards, config)
 
 
 def _score_card_title_labels(card: dict, query: str, config: dict) -> int:
@@ -56,13 +103,144 @@ def _score_card_title_labels(card: dict, query: str, config: dict) -> int:
     return score
 
 
-def _score_card(card: dict, query: str, config: dict, *, augmented: str | None = None) -> int:
-    """Card scoring v2（2026-08-15）：逐命中词评分，门控不动。
+_NOUN_POS: frozenset[str] = frozenset({"nr", "ns", "nt", "nz", "n", "ng"})
+
+
+def _is_noun_pos(word: str) -> bool:
+    """posseg 词性是否名词性（人名 nr/地名 ns/机构 nt/专名 nz/普通名词 n）。"""
+    if not word:
+        return False
+    try:
+        import jieba.posseg as pseg
+    except ImportError:
+        return False
+    for _w, flag in pseg.cut(word):
+        if flag in _NOUN_POS:
+            return True
+    return False
+
+
+def _subject_anchors(
+    kws: list[str],
+    df: _SubstrDF,
+    n_docs: int,
+    config: dict,
+) -> list[str]:
+    """query 高频名词 → 主题锚词（纯频度 + 词性驱动，不硬编码特定词）。
+
+    高频词（年糕/沈砚/陆衍）在 IDF 里权重趋近 0，无法区分相关/不相关卡；
+    但它们是最重要的主题约束——答案卡必须含这些锚词。不含锚词的卡
+    （如「妈妈身体」卡 vs 问题里的「年糕」）在匹配阶段被后置惩罚。
+    """
+    sf_cfg = (config.get("surfacing") or {})
+    if not bool(sf_cfg.get("subject_anchor_enabled", False)):
+        return []
+    ratio = float(sf_cfg.get("subject_anchor_df_ratio", 0.3))
+    if not df or not n_docs:
+        return []
+    anchors: list[str] = []
+    for kw in kws:
+        if not kw or len(kw) < 2:
+            continue
+        if kw in anchors:
+            continue
+        if (df.get(kw.lower(), 0) / max(1, n_docs)) < ratio:
+            continue
+        if _is_noun_pos(kw):
+            anchors.append(kw)
+    return anchors
+
+
+def _compound_substrings(word: str, min_len: int = 2) -> list[str]:
+    """Enumerate contiguous substrings of a CJK word (length 2..len-1)."""
+    w = (word or "").strip()
+    n = len(w)
+    res: list[str] = []
+    seen: set[str] = set()
+    for length in range(min_len, n):  # up to n-1 (full word already handled)
+        for i in range(0, n - length + 1):
+            s = w[i:i + length]
+            if s not in seen:
+                seen.add(s)
+                res.append(s)
+    return res
+
+
+def _decompose_compound_kws(
+    kws: list[str],
+    df: _SubstrDF | None,
+    config: dict,
+) -> list[str]:
+    """Compound-word substring decomposition.
+
+    A glued query token (e.g. a full compound) does not substring-match a card
+    that only contains one of its parts, so a card that holds "X" (but not the
+    full compound "XY") is missed. When the full compound has df==0 (absent from
+    every card's search face), enumerate its contiguous substrings and keep only
+    those whose own df > 0 — this is the same substring口径 as the card-side
+    ``kw in searchable`` match, so a cross-boundary pseudo-word whose superstring
+    is df==0 is itself df==0 and gets filtered out. Purely frequency-driven.
+    """
+    if df is None:
+        return kws
+    sf = (config.get("surfacing") or {})
+    if not bool(sf.get("compound_decompose_enabled", True)):
+        return kws
+    stop = _resolve_stopwords(config)
+    out = list(kws)
+    added: list[str] = []
+    for kw in kws:
+        if len(kw) < 3:
+            continue
+        if df.get(kw.lower(), 0) > 0:
+            continue  # full compound exists in the corpus: leave it intact
+        for s in _compound_substrings(kw):
+            if s in stop:
+                continue  # question/function word fragment: never a positive kw
+            if df.get(s.lower(), 0) <= 0:
+                continue  # sub-word is itself a pseudo-rare word: drop
+            if s in out or s in added:
+                continue
+            added.append(s)
+    out.extend(added)
+    return out
+
+
+def _time_filter_cards(cards: list[dict] | None, query: str, config: dict) -> list[dict] | None:
+    """时间索引预过滤（检索函数内，surfacing.time_index_enabled 开关）。
+
+    解析 query 时间意图 → 月份区间，过滤掉月份区间无交集的卡。
+    卡无 month_min/month_max（老卡）时不筛，向后兼容。
+    cards=None 原样返回（调用方未提供候选池，由 _search_pool 内部全量过滤）。
+    """
+    if cards is None:
+        return None
+    if not bool((config.get("surfacing") or {}).get("time_index_enabled", True)):
+        return cards
+    rng = parse_month_range_from_query(query)
+    if rng is None:
+        return cards
+    lo, hi = rng
+    allowed = set(range(lo, hi + 1))
+    out = []
+    for c in cards:
+        mn = c.get("month_min")
+        mx = c.get("month_max")
+        if mn is None or mx is None:
+            out.append(c)  # 无月份信息的卡不筛（老卡/未回填）
+            continue
+        if set(range(int(mn), int(mx) + 1)) & allowed:
+            out.append(c)
+    return out
+
+
+def _score_card(card: dict, query: str, config: dict, *, augmented: str | None = None, df: _SubstrDF | None = None, n_docs: int | None = None) -> int:
+    """Card scoring（标题词 IDF×title_mult + 正文词 IDF×body_mult；df=None 回退固定分）。
 
     规则（来自测试方 v2 指令 + 2026-08-15 参数扫描定稿）：
     - 标题整体子串命中（q in title，len(q)>=2）：+40
-    - 标题每命中一个查询词：+15/词
-    - 正文（title/summary/excerpt[:1200]/labels/aliases）每命中一个查询词：+5/词，正文逐词封顶 +30
+    - 标题每命中一个查询词：IDF×title_mult / 词（df=None 时固定 +15）
+    - 正文（title/summary/excerpt(默认整段)/labels/aliases）每命中一个查询词：IDF×body_mult / 词
     - 正文整体子串命中（q in 正文）：+20（不受封顶约束；扫描实验峰值参数）
     - ref 命中 +80 保留
     - 单字查询（len(q)<2）跳过 q-in-title +40，只走逐词（防单字泛命中）
@@ -79,16 +257,28 @@ def _score_card(card: dict, query: str, config: dict, *, augmented: str | None =
     # ── 人称归一化（查询侧+卡侧）：「我」→ 用户名（未配置时「用户」），两侧一致 ──
     q_norm = normalize_person_refs(q, config)
     title = normalize_person_refs(title, config)
+    # 中文数字→阿拉伯（title 侧，与 query kws / 正文 searchable 一致）
+    q_norm = normalize_cn_number(q_norm)
+    title = normalize_cn_number(title)
     # ── 共用一次分词：评分循环与（调用方的）门控基于同一 kws ──
     kws = expand_keywords(keywords_for_search(q, mode, config=config), config)
+    # 排除（否定）意图：被排除项 X 不得作为正向关键词（否则把纯 X 卡抬分，方向反了）
+    exclusion = detect_exclusion(q, config)
+    if exclusion and exclusion.get("terms"):
+        ex_set = set(exclusion["terms"])
+        kws = [kw for kw in kws if kw not in ex_set]
+    # 复合词子串分解：整体 df=0 的长复合词拆成 df>0 的子词（科幻电影 → 科幻）
+    kws = _decompose_compound_kws(kws, df, config)
+    min_kw_len = 1 if resolve_tokenize(config) == "pos" else 2
 
-    # ── 触发层卡侧命中（③ 格式索引 / 地点意图）：与普通词同权 ──
-    #   标题 +15/词，正文 +5/词（封顶 30 共用）；查询侧已有同类字面量时不再卡侧提取
-    #   只在标注面（title+summary）提取，避免原始正文里 ID/时间戳的假数字
+    # ── 触发层卡侧命中（③ 格式索引 / 地点意图）：固定小加分，不进 IDF ──
+    #   标题 +15/词，正文 +5/词，合计封顶 30。这些是辅助信号（日期/数字/地名），
+    #   若走 IDF 会把 df≈0 的格式词/整句地名当稀有词打满 idf（→虚高到 1.0）。
+    #   只在标注面（title+summary）提取，避免原始正文里 ID/时间戳的假数字。
     scan = query_format_scan(q, config)
+    extra: list[str] = []
     if scan["date"] or scan["time"] or scan["number"] or scan["location"]:
         summary = (card.get("summary") or "").strip()
-        extra: list[str] = []
         if scan["date"] or scan["time"] or scan["number"]:
             tt, tb = card_format_tokens(
                 title, summary,
@@ -100,38 +290,69 @@ def _score_card(card: dict, query: str, config: dict, *, augmented: str | None =
         if scan["location"]:
             tt, tb = card_location_tokens(title, summary)
             extra += tt + tb
-        for tok in extra:
-            if tok and tok not in kws:
-                kws.append(tok)
 
     score = 0
 
-    # ── 标题：整体子串 + 逐词 叠加 ──
+    # ── IDF 频度加权（纯频度驱动、可复现，不硬编码特定词）──
+    sf_cfg = (config.get("surfacing") or {})
+    idf_formula = str(sf_cfg.get("idf_formula", "classic")).strip().lower()
+    if idf_formula not in ("bm25", "classic"):
+        idf_formula = "classic"
+    idf_title_mult = float(sf_cfg.get("idf_title_mult", 10.0) or 0)
+    idf_body_mult = float(sf_cfg.get("idf_body_mult", 5.0) or 0)
+
+    # ── 标题：整体子串 + 逐词（IDF×title_mult 或固定 +15）叠加 ──
+    def _idf(kw: str) -> float:
+        if not df:
+            return 0.0
+        # n = 文档（卡）总数；df 值 = 含该词的卡数。二者必须同源。
+        n = n_docs if n_docs is not None else len(df)
+        kw_df = df.get(kw.lower(), 0)
+        if idf_formula == "classic":
+            # 经典平滑 IDF：即使全库出现（df≈n）也有下限 +1，高频词仍残留权重
+            return math.log((n + 1) / (kw_df + 1)) + 1
+        # BM25 平滑 IDF（与 utils.BM25Index 同公式）：df≈n 的常见词 →≈0，
+        # 稀有词 → 高权重。稀释高频、放大低频，纯频度驱动。
+        return math.log((n - kw_df + 0.5) / (kw_df + 0.5) + 1.0)
+
     if title:
         title_l = title.lower()
         if len(q_norm) >= 2 and q_norm.lower() in title_l:
             score += 40  # 标题整体子串命中
         for kw in kws:
-            if not kw or len(kw) < 2:
+            if not kw or len(kw) < min_kw_len:
                 continue
             if kw.lower() in title_l:
-                score += 15  # 标题每命中一个查询词
+                score += int(round(_idf(kw) * idf_title_mult)) if df else 15  # 标题词 IDF×title_mult / 固定 +15
 
-    # ── 正文：逐词封顶 30 + 整体子串 +20（2026-08-15 参数扫描定稿：cap 无敏感度取 30；bonus+20 为峰值）──
-    searchable = normalize_person_refs(_card_searchable(card), config).lower()
-    body_hits = sum(1 for kw in kws if kw and len(kw) >= 2 and kw.lower() in searchable)
-    # 正文逐词命中：+5/词，封顶 30
-    body_score = min(body_hits * 5, 30)
-    # 正文整体子串命中：+20（不受封顶约束——防"正文整体命中"与"正文仅单词命中"同分，
-    #   这是"客户追加需求"类查询的召回关键；扫描实验确认 +20 为总命中率峰值 0.790）
+    # ── 正文：逐词（IDF×body_mult 或固定 +5封顶30）+ 整体子串 +20 ──
+    searchable = normalize_person_refs(_card_searchable(card, config), config).lower()
+    if df:
+        body_score = 0.0
+        for kw in kws:
+            if not kw or len(kw) < min_kw_len:
+                continue
+            if kw.lower() in searchable:
+                body_score += _idf(kw) * idf_body_mult  # 正文词 IDF×body_mult
+        body_score = int(round(body_score))
+    else:
+        body_hits = sum(1 for kw in kws if kw and len(kw) >= min_kw_len and kw.lower() in searchable)
+        body_score = min(body_hits * 5, 30)  # 正文逐词命中：+5/词，封顶 30
+    # 正文整体子串命中：+20（不受封顶约束）
     if len(q_norm) >= 2 and q_norm.lower() in searchable:
         body_score += 20
     score += body_score
 
+    # 格式/地点 token 固定加分（不进 IDF）：标题 +15/词，正文 +5/词，合计封顶 30
+    if extra:
+        extra_title = sum(1 for kw in extra if kw and kw.lower() in (title or "").lower())
+        extra_body = sum(1 for kw in extra if kw and kw.lower() in searchable)
+        score += min(extra_title * 15 + extra_body * 5, 30)
+
     # augmented 兜底：q 词全无命中时，扩展查询命中给基础分（旧行为保留）
     if score == 0 and augmented and augmented != q:
         aug_kws = expand_keywords(keywords_for_search(augmented, mode, config=config), config)
-        if any(kw and len(kw) >= 2 and kw.lower() in searchable for kw in aug_kws):
+        if any(kw and len(kw) >= min_kw_len and kw.lower() in searchable for kw in aug_kws):
             score = max(score, 16)
 
     ref = card.get("ref")
@@ -140,18 +361,41 @@ def _score_card(card: dict, query: str, config: dict, *, augmented: str | None =
         for mention in extract_ref_mentions(q):
             if normalize_ref_slug(mention) == slug:
                 score += 80
+
+    # ── 排除（否定）意图降权：X 出现在卡片标题（强主体信号）才降权 ──
+    # 精判：正文命中 X 不降权（混题卡/顺带提及），只对「这张卡讲的就是 X」的卡降权，
+    # 避免把「科研+年糕」这类混题卡误伤。
+    if exclusion and exclusion.get("terms"):
+        penalty = float(sf_cfg.get("exclusion_penalty", 0.5) or 0.5)
+        if penalty < 1.0 and title and any(t in title for t in exclusion["terms"]):
+            score = int(round(score * penalty))
     return score
 
 
-def _card_searchable(card: dict) -> str:
+_ROLE_PREFIX_RE = re.compile(r"\[(?:用户|助手)\]")
+
+
+def _strip_role_prefix(text: str) -> str:
+    """剥离对话前置 [用户]/[助手] 标记（仅正文格式噪音，标题摘要无此标记）。"""
+    return _ROLE_PREFIX_RE.sub(" ", text or "")
+
+
+def _card_searchable(card: dict, config: dict | None = None) -> str:
+    # 检索面：title + summary + excerpt(+可选截断) + labels + aliases。
+    # 默认检索整段 excerpt（0 = 不截断）；旧版固定截 1200 字会漏掉深埋在后段的
+    # 关键词（B 类漏召回根因：重投@1206 / 提交@1312 / 胶片@2688 等）。可回退。
+    cap = int(((config or {}).get("surfacing", {}) or {}).get("searchable_chars", 0) or 0)
+    excerpt = _strip_role_prefix(card.get("excerpt") or "")
+    if cap > 0:
+        excerpt = excerpt[:cap]
     parts = [
         card.get("title") or "",
         card.get("summary") or "",
-        (card.get("excerpt") or "")[:1200],
+        excerpt,
     ]
     parts.extend(card.get("topic_labels") or [])
     parts.extend(card.get("aliases") or [])
-    return "\n".join(str(p) for p in parts if p)
+    return normalize_cn_number("\n".join(str(p) for p in parts if p))
 
 
 def _card_keyword_haystack(card: dict) -> str:
@@ -159,12 +403,12 @@ def _card_keyword_haystack(card: dict) -> str:
     parts = [
         card.get("title") or "",
         card.get("summary") or "",
-        card.get("excerpt") or "",
-        card.get("content") or "",
+        _strip_role_prefix(card.get("excerpt") or ""),
+        _strip_role_prefix(card.get("content") or ""),
     ]
     parts.extend(card.get("topic_labels") or [])
     parts.extend(card.get("aliases") or [])
-    return "\n".join(str(p) for p in parts if p)
+    return normalize_cn_number("\n".join(str(p) for p in parts if p))
 
 
 def keyword_find_cards(
@@ -181,7 +425,8 @@ def keyword_find_cards(
     q = (query or "").strip()
     if not q:
         return []
-    kws = [kw for kw in keywords_for_search(q, "fuzzy", config=config) if len(kw) >= 2]
+    mode = resolve_surfacing_match_mode(config) if config else "fuzzy"
+    kws = [kw for kw in keywords_for_search(q, mode, config=config) if len(kw) >= 2]
     if not kws:
         kws = [q] if len(q) >= 2 else []
     if not kws:
@@ -211,6 +456,10 @@ class CardSurfacing:
         self.chains = ChainStore(config)
         self.cards = CardStore(config)
         self.labels = LabelIndexStore(config)
+        # 预计算 DF（供 _score_card 的 IDF 加权）；n_docs = 文档（卡）总数，与 df 同源
+        self._all_cards = self.cards.list_all()
+        self._df: _SubstrDF = _build_card_df(self._all_cards, self.config)
+        self._n_docs: int = len(self._all_cards)
 
     @property
     def enabled(self) -> bool:
@@ -229,36 +478,61 @@ class CardSurfacing:
         """检索/呼吸只放行 done（或无状态）卡片 —— P0-2 标注状态机联动。"""
         return self._card_allowed(card) and card_retrievable(card)
 
-    def matching_cards(self, query: str, *, augmented: str | None = None, limit: int = 8) -> list[tuple[int, dict]]:
+    def _search_pool(self, pool: list[dict] | None, query: str = "") -> tuple[list[dict], _SubstrDF, int, set[str]]:
+        """Candidate cards + DF + doc count. ``pool`` restricts to a cutoff / visible subset."""
+        if pool is None:
+            cards = [c for c in self.cards.list_all() if self._card_retrievable(c)]
+        else:
+            cards = [c for c in pool if self._card_retrievable(c)]
+        filtered = _time_filter_cards(cards, query, self.config)
+        if filtered is not cards:
+            cards = filtered
+            df = _build_card_df(cards, self.config)
+            return cards, df, len(cards), {str(c.get("id") or "") for c in cards if c.get("id")}
+        if pool is None:
+            return cards, self._df, self._n_docs, {str(c.get("id") or "") for c in cards if c.get("id")}
+        return cards, _build_card_df(cards, self.config), len(cards), {str(c.get("id") or "") for c in cards if c.get("id")}
+
+    def matching_cards(
+        self,
+        query: str,
+        *,
+        augmented: str | None = None,
+        limit: int = 8,
+        pool: list[dict] | None = None,
+    ) -> list[tuple[int, dict]]:
         q = (query or "").strip()
         if not q:
             return []
         scored: list[tuple[int, dict]] = []
         seen: set[str] = set()
         by_id: dict[str, tuple[int, dict]] = {}
+        allowed, df, n_docs, allow_ids = self._search_pool(pool, q)
+        by_card_id = {str(c.get("id")): c for c in allowed if c.get("id")}
 
         mode = resolve_surfacing_match_mode(self.config)
+        # 主语锚定：query 高频名词 → 主题锚（一次性计算，逐卡复用）
+        anchor_kws = expand_keywords(keywords_for_search(q, mode, config=self.config), self.config)
+        anchors = _subject_anchors(anchor_kws, df, n_docs, self.config)
+        anchor_penalty = float((self.config.get("surfacing") or {}).get("subject_anchor_penalty", 0.4) or 0)
         for label_doc in self.labels.list_all():
             name = label_doc.get("name") or ""
             if name and text_matches_query(name, q, mode):
                 for cid in label_doc.get("card_ids") or []:
-                    card = self.cards.get(str(cid))
+                    card = by_card_id.get(str(cid))
                     if (
                         card
                         and card.get("id") not in seen
-                        and self._card_retrievable(card)
                     ):
-                        s = _score_card(card, q, self.config, augmented=augmented)
+                        s = _score_card(card, q, self.config, augmented=augmented, df=df, n_docs=n_docs)
                         by_id[str(card["id"])] = (max(s, 35), card)
                         seen.add(card["id"])
 
-        for card in self.cards.list_all():
+        for card in allowed:
             cid = card.get("id")
             if not cid or cid in seen:
                 continue
-            if not self._card_retrievable(card):
-                continue
-            s = _score_card(card, q, self.config, augmented=augmented)
+            s = _score_card(card, q, self.config, augmented=augmented, df=df, n_docs=n_docs)
             if s > 0:
                 by_id[str(cid)] = (s, card)
                 seen.add(cid)
@@ -266,14 +540,13 @@ class CardSurfacing:
         # Keyword-find reinforcement: full-body substring scan (Ctrl+F style).
         surf = self.config.get("surfacing", {}) or {}
         if bool(surf.get("keyword_find_enabled", True)):
-            allowed = [c for c in self.cards.list_all() if self._card_retrievable(card=c)]
             find_limit = max(limit, int(surf.get("keyword_find_max", 12) or 12))
             # 回顾意图（"之前"）→ 强化索引加深：全卡正文扫描上限拉高
             if query_format_scan(q, self.config)["retro"]:
                 find_limit = max(find_limit, 20)
             for boost, card in keyword_find_cards(allowed, q, limit=find_limit, config=self.config):
                 cid = str(card.get("id") or "")
-                if not cid:
+                if not cid or cid not in allow_ids:
                     continue
                 if cid in by_id:
                     prev, pc = by_id[cid]
@@ -281,6 +554,13 @@ class CardSurfacing:
                     by_id[cid] = (prev + min(10, boost // 2), pc) if boost > prev else (prev, pc)
                 else:
                     by_id[cid] = (boost, card)
+
+        # 主语锚定：不含任何锚词的卡 → 后置惩罚（稀释高频词的跨主体误配）
+        if anchors and anchor_penalty > 0:
+            for cid, (s, card) in list(by_id.items()):
+                searchable = normalize_person_refs(_card_searchable(card, self.config), self.config).lower()
+                if not any(a.lower() in searchable for a in anchors):
+                    by_id[cid] = (int(round(s * anchor_penalty)), card)
 
         scored = list(by_id.values())
 
@@ -1058,8 +1338,30 @@ def _surf_score_cfg(config: dict) -> dict:
     return (config or {}).get("surfacing", {}) or {}
 
 
+def _norm_text_score(raw: float, config: dict) -> float:
+    """文本原始分 → [0,1] 归一。
+
+    linear（旧行为）: min(1.0, raw/100)，超过 100 硬截断——单个稀有词命中
+    标题+正文（idf×10 + idf×5）即可能冲到 1.0，制造假满分并丢失区分度。
+    soft: raw/(raw+K)，单调饱和曲线：排序不变，但顶部不再饱和到 1.0，
+    单稀有词命中只能拿到 ~0.4~0.5，需要多证据叠加才接近满分。
+    """
+    sf = _surf_score_cfg(config)
+    mode = str(sf.get("text_norm_mode", "linear")).strip().lower()
+    raw = max(0.0, float(raw))
+    if mode == "soft":
+        k = max(1.0, float(sf.get("text_norm_k", 100.0) or 100.0))
+        return raw / (raw + k)
+    return min(1.0, raw / 100.0)
+
+
 def calibrate_embedding_sim(sim: float, config: dict) -> float:
-    """向量余弦 → 检索 norm 的校准映射（②）。"""
+    """向量余弦 → 检索 norm 的校准映射（②）。
+
+    soft 模式（text_norm_mode=soft）下对向量 norm 也套同一软饱和函数，
+    保证「文本>向量」分支判定与线性时一致（soft 单调），避免只压文本、
+    向量不动导致 text_or_avg 分支翻转、把强文本卡挤进 (tn+cal)/2 平均。
+    """
     try:
         s = float(sim)
     except (TypeError, ValueError):
@@ -1069,7 +1371,12 @@ def calibrate_embedding_sim(sim: float, config: dict) -> float:
     high = float(sf.get("emb_cal_high", 0.65))
     if high <= low:
         high = low + 1e-6
-    return min(1.0, max(0.0, (s - low) / (high - low)))
+    lin = min(1.0, max(0.0, (s - low) / (high - low)))
+    mode = str(sf.get("text_norm_mode", "linear")).strip().lower()
+    if mode == "soft":
+        k = max(1e-6, float(sf.get("vec_norm_k", 1.0) or 1.0))
+        return lin / (lin + k)
+    return lin
 
 
 def card_importance_norm(card: dict) -> float:
@@ -1137,51 +1444,125 @@ def _card_search_hit(card: dict, score: float, source: str) -> dict:
     }
 
 
-async def search_cards_hybrid(
+async def _search_hybrid_once(
     query: str,
     config: dict,
     *,
     ember_embedding=None,
     limit: int = 20,
     augmented: str | None = None,
+    pool: list[dict] | None = None,
 ) -> list[dict]:
-    """CardStore text match + optional embedding merge (deduped by card id).
+    """CardStore text match + optional embedding fallback recall.
 
-    v3.1（优化方向 ②④）：向量余弦先经 calibrate_embedding_sim 校准到
-    与文本 norm 同刻度，再取 max(text, emb)；最终分数叠加
-    importance/recency 因素（card_boost_factors，默认权重 0 即关闭）。
+    v3.2（文本优先 + embedding 兜底）：
+    - 文本命中卡是主信号（精确证据），分数 = text_score/100，保持不变。
+    - embedding 只做「兜底召回」：文本没命中的卡，用校准后的余弦 ×
+      emb_fallback_weight 降权召回，排在文本命中卡之后，用于补位
+      文本检索覆盖不到的抽象卡。embedding 命中文本已命中的卡时**不覆盖**。
+    - 最终分数叠加 importance/recency 因素（card_boost_factors，默认 0）。
     """
     q = (query or "").strip()
     if not q:
         return []
 
     surfacing = CardSurfacing(config)
+    sf = _surf_score_cfg(config)
+    fallback_w = float(sf.get("emb_fallback_weight", 0.3))
+    fusion = str(sf.get("emb_fusion", "fallback")).strip().lower()
+    if fusion not in ("fallback", "max", "weighted", "text_or_avg"):
+        fusion = "fallback"
+    min_cos = float(sf.get("emb_min_cosine", 0.0))
+    w_text = float(sf.get("emb_text_weight", 0.5))
+    w_vec = float(sf.get("emb_vec_weight", 0.5))
+    cand_limit = max(limit, int(float(sf.get("emb_candidate_mult", 3.0)) * limit))
     by_id: dict[str, dict] = {}
+    text_norm_by_id: dict[str, float] = {}
+    # 时间索引预过滤（检索函数内）：月份/时间范围意图 → 收窄候选卡，
+    # 文本侧（matching_cards）与向量侧（allow_ids）同源过滤。
+    allow_ids = None
+    if pool is not None:
+        pool = _time_filter_cards(pool, q, config)
+        allow_ids = {str(c.get("id") or "") for c in pool if c.get("id")}
+    else:
+        # pool=None：文本侧由 _search_pool 内部全量过滤；
+        # 向量侧需同源 allow_ids，从全量卡计算（无时间过滤时保持 None）。
+        _all = surfacing.cards.list_all()
+        _filtered = _time_filter_cards(_all, q, config)
+        if _filtered is not _all:
+            allow_ids = {str(c.get("id") or "") for c in _filtered if c.get("id")}
 
-    for text_score, card in surfacing.matching_cards(q, augmented=augmented, limit=limit):
+    for text_score, card in surfacing.matching_cards(q, augmented=augmented, limit=cand_limit, pool=pool):
         cid = str(card.get("id") or "")
         if not cid:
             continue
-        norm_score = min(1.0, float(text_score) / 100.0)
+        norm_score = _norm_text_score(float(text_score), config)
+        text_norm_by_id[cid] = norm_score
         by_id[cid] = _card_search_hit(card, norm_score, "text")
+
+    summary_split = bool(sf.get("emb_summary_split", False))
 
     if ember_embedding and ember_embedding.enabled:
         try:
             vec_hits = await ember_embedding.search_by_text(
-                q, top_k=limit, item_type="card",
+                q, top_k=cand_limit, min_cosine=min_cos, item_type="card",
             )
+            card_sim: dict[str, float] = {}
             for item_id, _itype, sim in vec_hits:
-                cid = str(item_id)
-                cal = calibrate_embedding_sim(sim, config)
-                if cid in by_id:
-                    if cal > float(by_id[cid]["score"]):
-                        by_id[cid]["score"] = cal
-                        by_id[cid]["source"] = "embedding"
+                card_sim[str(item_id)] = sim
+
+            # 摘要分句子向量召回（max-pool 到卡），与整卡向量互补
+            sum_best: dict[str, float] = {}
+            if summary_split and getattr(ember_embedding, "summary_split_enabled", False):
+                try:
+                    sum_hits = await ember_embedding.search_by_text(
+                        q, top_k=cand_limit, min_cosine=min_cos, item_type="summary",
+                    )
+                    for item_id, _itype, sim in sum_hits:
+                        base = ember_embedding.card_id_from_summary_item(str(item_id))
+                        if base:
+                            sum_best[base] = max(sum_best.get(base, 0.0), sim)
+                except Exception as e:
+                    logger.warning(f"Card summary-vec search failed: {e}")
+
+            # 合并候选卡：整卡向量命中 ∪ 分句向量命中
+            for cid in set(card_sim) | set(sum_best):
+                if allow_ids is not None and cid not in allow_ids:
                     continue
                 card = surfacing.cards.get(cid)
                 if not card:
                     continue
-                by_id[cid] = _card_search_hit(card, cal, "embedding")
+                cal = calibrate_embedding_sim(card_sim.get(cid, 0.0), config)
+                if summary_split and cid in sum_best:
+                    cal = max(cal, calibrate_embedding_sim(sum_best[cid], config))
+                if cid in by_id:
+                    # 文本已命中：按融合策略决定是否覆盖主信号
+                    tn = text_norm_by_id[cid]
+                    if fusion == "max":
+                        if cal > tn:
+                            by_id[cid] = _card_search_hit(card, cal, "embedding")
+                    elif fusion == "weighted":
+                        by_id[cid] = _card_search_hit(
+                            card, w_text * tn + w_vec * cal, "hybrid",
+                        )
+                    elif fusion == "text_or_avg":
+                        # 文本 > 向量 → 取文本（强文本不被弱向量拉低）；
+                        # 文本 <= 向量 → 取平均（向量语义命中可补足文本）
+                        if tn > cal:
+                            by_id[cid] = _card_search_hit(card, tn, "text")
+                        else:
+                            by_id[cid] = _card_search_hit(
+                                card, (tn + cal) / 2.0, "hybrid",
+                            )
+                    # fallback：embedding 不覆盖文本主信号
+                    continue
+                # 文本未命中：embedding 兜底召回
+                if fusion == "max":
+                    by_id[cid] = _card_search_hit(card, cal, "embedding")
+                elif fusion == "weighted":
+                    by_id[cid] = _card_search_hit(card, w_vec * cal, "embedding")
+                else:  # fallback / text_or_avg：向量兜底降权召回
+                    by_id[cid] = _card_search_hit(card, cal * fallback_w, "embedding")
         except Exception as e:
             logger.warning(f"Card embedding search failed: {e}")
 
@@ -1197,3 +1578,155 @@ async def search_cards_hybrid(
 
     hits = sorted(by_id.values(), key=lambda h: float(h.get("score") or 0), reverse=True)
     return hits[:limit]
+
+
+_RRF_K = 60.0
+
+
+def _rrf_fuse(hit_lists, topn):
+    """Fuse multiple ranked hit lists via Reciprocal Rank Fusion (RRF)."""
+    scores = {}
+    by_id = {}
+    for lst in hit_lists:
+        for rank, h in enumerate(lst, 1):
+            cid = str(h.get("id") or "")
+            if not cid:
+                continue
+            by_id.setdefault(cid, h)
+            scores[cid] = scores.get(cid, 0.0) + 1.0 / (_RRF_K + rank)
+    ordered = sorted(scores.items(), key=lambda x: -x[1])
+    out = []
+    for cid, rrf in ordered:
+        h = by_id.get(cid)
+        if h is None:
+            continue
+        hit = dict(h)
+        hit["score"] = round(rrf, 6)
+        hit["source"] = "concept_fuse"
+        out.append(hit)
+        if len(out) >= topn:
+            break
+    return out
+
+
+async def _llm_rerank_soft_fuse(
+    query: str,
+    hits: list[dict],
+    config: dict,
+    limit: int,
+) -> list[dict]:
+    """LLM listwise rerank + soft RRF fusion with the original rank.
+
+    Expand to a larger pool, ask the LLM to listwise-rank title+excerpt, then
+    fuse: fused = text_rrf + w * llm_rrf. The LLM order only perturbs the
+    original order — it never fully replaces it — so precise text matches
+    (quote hits) are not overridden by the LLM's semantic judgment.
+    """
+    from llm_rerank import ListwiseReranker
+    from card_store import CardStore
+
+    rr_cfg = (config.get("retrieval") or {}).get("llm_rerank", {}) or {}
+    reranker = ListwiseReranker(config)
+    if not reranker.enabled or not reranker.client:
+        return hits[:limit]
+
+    store = CardStore(config)
+    candidates: list[dict] = []
+    for h in hits:
+        cid = str(h.get("id") or "")
+        card = store.get(cid)
+        if card:
+            candidates.append({
+                "id": cid,
+                "title": card.get("title") or "",
+                "excerpt": card.get("excerpt") or "",
+            })
+    if len(candidates) < 2:
+        return hits[:limit]
+
+    ranking = await reranker.rerank(query, candidates)
+    if not ranking:
+        return hits[:limit]
+
+    w = float(rr_cfg.get("fusion_weight", 0.5))
+    rrf_k = float(rr_cfg.get("rrf_k", 60.0))
+    text_rrf = {c["id"]: 1.0 / (rrf_k + i + 1) for i, c in enumerate(candidates)}
+    llm_rrf: dict[str, float] = {}
+    for rank, idx in enumerate(ranking, 1):
+        if idx < len(candidates):
+            llm_rrf[candidates[idx]["id"]] = 1.0 / (rrf_k + rank)
+
+    fused = {cid: text_rrf[cid] + w * llm_rrf.get(cid, 0.0) for cid in text_rrf}
+    ordered = sorted(fused.items(), key=lambda x: -x[1])
+    by_id = {str(h.get("id") or ""): h for h in hits}
+
+    out: list[dict] = []
+    for cid, rrf in ordered:
+        h = by_id.get(cid)
+        if h is None:
+            continue
+        hit = dict(h)
+        hit["score"] = round(rrf, 6)
+        hit["source"] = "llm_rerank"
+        out.append(hit)
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def search_cards_hybrid(
+    query: str,
+    config: dict,
+    *,
+    ember_embedding=None,
+    limit: int = 20,
+    augmented: str | None = None,
+    pool: list[dict] | None = None,
+) -> list[dict]:
+    """Hybrid card retrieval (text + optional vector) with optional concept
+    expansion and optional LLM listwise rerank.
+
+    - retrieval.concept_expand.enabled: LLM rewrites the query into category
+      words (no answer leakage), both lists fused via RRF.
+    - retrieval.llm_rerank.enabled: expand to a larger pool, LLM listwise-ranks
+      title+excerpt, then soft-fuse LLM rank with the original rank.
+    """
+    q = (query or "").strip()
+    if not q:
+        return []
+
+    sf = _surf_score_cfg(config)
+    retrieval_cfg = config.get("retrieval") or {}
+    ce_cfg = retrieval_cfg.get("concept_expand", {}) or {}
+    rr_cfg = retrieval_cfg.get("llm_rerank", {}) or {}
+    concept_enabled = bool(ce_cfg.get("enabled", False))
+    rerank_enabled = bool(rr_cfg.get("enabled", False))
+
+    if not concept_enabled and not rerank_enabled:
+        return await _search_hybrid_once(
+            q, config, ember_embedding=ember_embedding, limit=limit,
+            augmented=augmented, pool=pool,
+        )
+
+    inner_limit = max(limit, int(float(sf.get("emb_candidate_mult", 3.0)) * limit), 40)
+    base = await _search_hybrid_once(
+        q, config, ember_embedding=ember_embedding, limit=inner_limit,
+        augmented=augmented, pool=pool,
+    )
+
+    if concept_enabled:
+        from concept_expand import ConceptExpander
+        expander = ConceptExpander(config)
+        concept_q = await expander.expand(q)
+        if concept_q and concept_q != q:
+            concept_hits = await _search_hybrid_once(
+                concept_q, config, ember_embedding=ember_embedding, limit=inner_limit,
+                augmented=augmented, pool=pool,
+            )
+            base = _rrf_fuse([base, concept_hits], inner_limit)
+
+    if rerank_enabled:
+        base = await _llm_rerank_soft_fuse(q, base, config, limit)
+
+    return base[:limit]
+

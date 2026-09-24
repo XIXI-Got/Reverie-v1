@@ -49,6 +49,77 @@ def resolve_model_profile(config: dict, model: str | None) -> dict[str, Any]:
     return dict(profiles.get("default") or {"context_limit": 32768, "budget_ratio": 0.6})
 
 
+DEEPSEEK_CONTEXT_WINDOW = 1_000_000
+_INJECTION_MARKERS = (
+    "【浮现记忆】",
+    "【相关记忆】",
+    "【当前会话】",
+    "【记忆续写】",
+    "【种子上下文】",
+    "【版本日志】",
+    "【会话上下文】",
+)
+
+
+def resolve_context_window(config: dict | None, model: str | None) -> int:
+    """Full model context window for the occupancy meter (not memory-injection budget)."""
+    name = str(model or "").strip().lower()
+    if "deepseek" in name:
+        return DEEPSEEK_CONTEXT_WINDOW
+    prof = resolve_model_profile(config or {}, model)
+    window = int(prof.get("context_window") or 0)
+    if window > 0:
+        return window
+    return max(1024, int(prof.get("context_limit") or 32768))
+
+
+def _message_text_for_tokens(m: dict) -> str:
+    parts: list[str] = []
+    content = m.get("content")
+    if isinstance(content, str):
+        parts.append(content)
+    elif isinstance(content, list):
+        for p in content:
+            if isinstance(p, dict):
+                parts.append(str(p.get("text") or p.get("content") or ""))
+            elif p:
+                parts.append(str(p))
+    calls = m.get("tool_calls")
+    if calls:
+        try:
+            parts.append(json.dumps(calls, ensure_ascii=False))
+        except (TypeError, ValueError):
+            parts.append(str(calls))
+    return "\n".join(parts)
+
+
+def is_compressed_context_message(m: dict) -> bool:
+    """Memory injection / gist blocks — excluded from the live-context meter."""
+    text = _message_text_for_tokens(m).lstrip()
+    return any(text.startswith(mark) for mark in _INJECTION_MARKERS)
+
+
+def estimate_live_context_tokens(messages: list | None) -> int:
+    """Token estimate of the prompt excluding compressed memory injection."""
+    from utils import count_tokens_approx
+
+    total = 0
+    for m in messages or []:
+        if not isinstance(m, dict):
+            continue
+        if is_compressed_context_message(m):
+            continue
+        total += count_tokens_approx(_message_text_for_tokens(m))
+    return total
+
+
+def context_usage_payload(messages: list | None, config: dict | None, model: str | None) -> dict[str, Any]:
+    used = estimate_live_context_tokens(messages)
+    limit = resolve_context_window(config, model)
+    pct = round(min(100.0, (used / limit) * 100.0), 2) if limit else 0.0
+    return {"used": used, "limit": limit, "pct": pct}
+
+
 def resolve_total_budget_tokens(config: dict, model: str | None) -> int:
     bcfg = budget_cfg(config)
     manual = int(bcfg.get("total_budget") or 0)
@@ -60,12 +131,26 @@ def resolve_total_budget_tokens(config: dict, model: str | None) -> int:
     return max(256, int(limit * ratio))
 
 
+def snap_memory_share(share: float | None) -> float:
+    """UI / storage: memory share snaps to 10% steps in [0.10, 0.80]."""
+    try:
+        raw = float(share if share is not None else 0.3)
+    except (TypeError, ValueError):
+        raw = 0.3
+    stepped = round(raw * 10) / 10.0
+    return max(0.10, min(0.80, stepped))
+
+
 def memory_budget_tokens(config: dict, model: str | None) -> int:
     bcfg = budget_cfg(config)
     total = resolve_total_budget_tokens(config, model)
-    share = float(bcfg.get("memory_share") or 0.35)
-    share = max(0.05, min(share, 0.85))
+    share = snap_memory_share(bcfg.get("memory_share"))
     return max(64, int(total * share))
+
+
+def memory_budget_soft_cap(config: dict, model: str | None) -> int:
+    """Soft cut: allow up to +5% over the nominal memory budget before hard downgrade."""
+    return max(64, int(memory_budget_tokens(config, model) * 1.05))
 
 
 @dataclass
@@ -110,7 +195,8 @@ def apply_memory_line_budget(
     1) drop distant  2) cap surface count  3) truncate previews  4) gist-only
     """
     bcfg = budget_cfg(config)
-    cap = memory_budget_tokens(config, model)
+    nominal = memory_budget_tokens(config, model)
+    soft_cap = memory_budget_soft_cap(config, model)
     per_item = max(32, int(bcfg.get("per_item_max_tokens") or 400))
     surface_max = max(1, int(bcfg.get("surface_max_items") or 6))
 
@@ -126,7 +212,9 @@ def apply_memory_line_budget(
     ]
 
     log: dict[str, Any] = {
-        "cap_tokens": cap,
+        "cap_tokens": soft_cap,
+        "nominal_cap_tokens": nominal,
+        "soft_tolerance_pct": 5,
         "initial_tokens": sum(it.tokens for it in items),
         "steps": [],
     }
@@ -134,7 +222,10 @@ def apply_memory_line_budget(
     def total_tokens() -> int:
         return sum(it.tokens for it in items)
 
-    # Step 1 �� drop distant (lowest narrative priority first within distant)
+    # Soft cut: only downgrade when over nominal +5%
+    cap = soft_cap
+
+    # Step 1 — drop distant (lowest narrative priority first within distant)
     while total_tokens() > cap and any(it.kind == "distant" for it in items):
         drop_idx = max(
             (i for i, it in enumerate(items) if it.kind == "distant"),
@@ -176,15 +267,20 @@ def apply_memory_line_budget(
 
     out_lines = [it.line for it in items]
     log["final_tokens"] = sum(it.tokens for it in items)
-    log["cap_tokens"] = cap
-    log["memory_share"] = float(bcfg.get("memory_share") or 0.35)
-    log["final_share_pct"] = round(log["final_tokens"] / cap * 100, 1) if cap > 0 else 0.0
-    log["within_cap"] = log["final_tokens"] <= cap
+    log["cap_tokens"] = soft_cap
+    log["nominal_cap_tokens"] = nominal
+    log["memory_share"] = snap_memory_share(bcfg.get("memory_share"))
+    log["final_share_pct"] = (
+        round(log["final_tokens"] / nominal * 100, 1) if nominal > 0 else 0.0
+    )
+    log["within_cap"] = log["final_tokens"] <= soft_cap
+    log["within_nominal"] = log["final_tokens"] <= nominal
     if not log["within_cap"]:
         logger.warning(
-            "memory budget still over cap after downgrade: %d > %d",
+            "memory budget still over soft cap after downgrade: %d > %d (nominal %d)",
             log["final_tokens"],
-            cap,
+            soft_cap,
+            nominal,
         )
     return out_lines, log
 

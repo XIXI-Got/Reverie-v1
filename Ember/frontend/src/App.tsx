@@ -6,6 +6,7 @@ import { memoryDetailToBucketMeta, queryKeys, useBucketsQuery } from './lib/quer
 import { DashboardAuthGate } from './components/DashboardAuthGate'
 import { HomePage } from './components/HomePage'
 import { ChatPage } from './components/ChatPage'
+import { VersionLogPage } from './components/VersionLogPage'
 import { MemoryHubPage, type MemoryHubTab } from './components/MemoryHubPage'
 import { ImportPage } from './components/ImportPage'
 import { ConfigPage } from './components/ConfigPage'
@@ -17,11 +18,12 @@ import { getInitialUiStyle, type UiStyleId } from './lib/uiStyle'
 import { useIsMobile } from './lib/useIsMobile'
 import { useT } from './contexts/LanguageContext'
 
-type Page = 'home' | 'chat' | 'memory' | 'import' | 'config'
+type Page = 'home' | 'chat' | 'logs' | 'memory' | 'import' | 'config'
 
 const NAV_KEYS: { key: Page; labelKey: string }[] = [
   { key: 'home', labelKey: 'nav.home' },
   { key: 'chat', labelKey: 'nav.chat' },
+  { key: 'logs', labelKey: 'nav.logs' },
   { key: 'memory', labelKey: 'nav.memories' },
   { key: 'import', labelKey: 'nav.import' },
   { key: 'config', labelKey: 'nav.config' },
@@ -59,6 +61,13 @@ function NavBottomIcon({ tab }: { tab: Page }) {
             strokeWidth="1.35"
             strokeLinejoin="round"
           />
+        </svg>
+      )
+    case 'logs':
+      return (
+        <svg {...svgProps}>
+          <path d="M5 3.5h10v13H5V3.5Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round" />
+          <path d="M7.5 7h5M7.5 10h5M7.5 13h3" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" />
         </svg>
       )
     case 'memory':
@@ -112,7 +121,6 @@ export default function App() {
 
   const checkAuth = useCallback(() => {
     setConnectFailed(false)
-    setAuthed(null)
     auth.status()
       .then(s => {
         setAuthed(s.authenticated)
@@ -281,6 +289,7 @@ export default function App() {
           }}
         />
       )}
+      {page === 'logs' && <VersionLogPage />}
       {page === 'memory' && (
         <MemoryHubPage
           initialTab={memoryTab}

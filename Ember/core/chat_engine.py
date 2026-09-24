@@ -18,7 +18,7 @@ from typing import Any, AsyncIterator, TYPE_CHECKING
 
 from openai import AsyncOpenAI
 
-from env_config import resolve_api_key
+from llm_providers import resolve_chat_api_key
 from memory_service import CHAT_TOOLS
 from narrative_window import NARRATIVE_WINDOW_RULES, select_narrative_window
 if TYPE_CHECKING:
@@ -999,11 +999,11 @@ class ChatEngine:
         self.cognitive_store = cognitive_store
         self.ember_embedding = ember_embedding
         dehy = config.get("dehydration", {})
-        self.api_key = resolve_api_key(config)
+        self.api_key = resolve_chat_api_key(config)
         self.model = dehy.get("model", "deepseek-chat")
         self.base_url = dehy.get("base_url", "https://api.deepseek.com/v1")
         self.client = (
-            AsyncOpenAI(api_key=self.api_key, base_url=self.base_url, timeout=120.0)
+            AsyncOpenAI(api_key=self.api_key, base_url=self.base_url, timeout=300.0)
             if self.api_key else None
         )
 
@@ -1011,12 +1011,21 @@ class ChatEngine:
     def available(self) -> bool:
         return bool(self.client)
 
+    def _is_local_ollama(self) -> bool:
+        url = (self.base_url or "").lower()
+        return "11434" in url or "localhost:11434" in url or "127.0.0.1:11434" in url
+
     async def _llm_create(self, kwargs: dict[str, Any], *, show_thinking: bool | None = None):
         """chat.completions.create with optional thinking extra_body and fallbacks."""
         call = dict(kwargs)
+        extra = dict(call.get("extra_body") or {})
         if show_thinking is not None:
-            extra = dict(call.get("extra_body") or {})
             extra["thinking"] = {"type": "enabled" if show_thinking else "disabled"}
+        if self._is_local_ollama():
+            # Qwen3.8 thinks by default; DeepSeek-style thinking{} is ignored by Ollama.
+            extra["think"] = bool(show_thinking)
+            extra["keep_alive"] = -1
+        if extra:
             call["extra_body"] = extra
         try:
             return await self.client.chat.completions.create(**call)

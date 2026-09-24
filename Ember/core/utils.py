@@ -298,7 +298,7 @@ def load_config(path: str = None) -> dict:
             "overlap_tokens": 80,
             "min_tokens_for_digest": 30,
             "max_chunks_per_grow": 6,
-            "embedding_chunk_tokens": 512,
+            "embedding_chunk_tokens": 8192,
             "embedding_overlap": 64,
         },
         # --- Phase 3: Conversation context buffer for automatic topic awakening ---
@@ -360,7 +360,8 @@ def load_config(path: str = None) -> dict:
             "temperature": 0,
             "timeout_seconds": 600,
             "thinking_enabled": False,
-            "max_nodes_per_card": 6,
+            "max_nodes_per_card": 5,
+            "max_chars_per_card": 3100,
             "auto_split_oversized": True,
         },
         "cards": {
@@ -508,6 +509,15 @@ def load_config(path: str = None) -> dict:
     if env_buckets_dir:
         config["buckets_dir"] = env_buckets_dir
 
+    try:
+        from lab_store import is_lab_store
+        config["lab_store"] = bool(is_lab_store(config))
+    except Exception:
+        config["lab_store"] = bool(
+            os.environ.get("EMBER_LAB_STORE", "").strip().lower()
+            in ("1", "true", "yes", "on")
+        )
+
     env_dehy_model = get_env("REVERIE_DEHYDRATION_MODEL")
     if env_dehy_model:
         config.setdefault("dehydration", {})["model"] = env_dehy_model
@@ -530,6 +540,14 @@ def load_config(path: str = None) -> dict:
     env_embed_api_key = get_env("REVERIE_EMBEDDING_API_KEY")
     if env_embed_api_key:
         config.setdefault("embedding", {})["api_key"] = env_embed_api_key
+
+    # Test-only A/B switch for summary-split vector fusion (0/1), leaves prod config untouched.
+    env_sum_split = os.environ.get("EMBER_TEST_SUM_SPLIT", "").strip().lower()
+    if env_sum_split in ("0", "1", "false", "true"):
+        config.setdefault("surfacing", {})["emb_summary_split"] = env_sum_split in ("1", "true")
+
+    from llm_providers import apply_active_chat_role
+    apply_active_chat_role(config)
 
     # --- Ensure bucket storage directories exist ---
     # --- 确保记忆桶存储目录存在 ---
@@ -662,54 +680,11 @@ def now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-X_META_MAX_BYTES = 8192
-
-
 def normalize_project_id(project_id: str | None) -> str:
     """Normalize project_id: lowercase, trimmed. Empty string = unscoped (legacy)."""
     if not project_id:
         return ""
     return str(project_id).strip().lower()
-
-
-def validate_x_meta(x_meta: dict | None) -> dict | None:
-    """Validate x_meta: JSON-serializable dict, total size ≤ 8KB.
-
-    Pass-through slot for structured fields (not indexed, not scored).
-    Decision memories (type=decision) convention: why, alternatives, outcome,
-    session_id. Validity uses frontmatter ``resolved`` (false = still_valid).
-    """
-    if x_meta is None:
-        return None
-    if not isinstance(x_meta, dict):
-        raise ValueError("x_meta must be a dict")
-    try:
-        encoded = json.dumps(x_meta, ensure_ascii=False)
-    except (TypeError, ValueError) as e:
-        raise ValueError(f"x_meta must be JSON-serializable: {e}") from e
-    if len(encoded.encode("utf-8")) > X_META_MAX_BYTES:
-        raise ValueError(f"x_meta exceeds maximum size of {X_META_MAX_BYTES} bytes")
-    return x_meta
-
-
-def parse_x_meta_input(value) -> dict | None:
-    """Accept x_meta as dict, JSON string, or None for API/MCP callers."""
-    if value is None or value == "":
-        return None
-    if isinstance(value, dict):
-        return validate_x_meta(value)
-    if isinstance(value, str):
-        raw = value.strip()
-        if not raw:
-            return None
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"x_meta invalid JSON: {e}") from e
-        if not isinstance(parsed, dict):
-            raise ValueError("x_meta must be a JSON object")
-        return validate_x_meta(parsed)
-    raise ValueError("x_meta must be a dict or JSON string")
 
 
 class MemoryImmutableError(Exception):

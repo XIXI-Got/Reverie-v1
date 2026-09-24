@@ -1,6 +1,12 @@
 import { useState } from 'react'
 import { useT } from '../../contexts/LanguageContext'
-import type { ChatToolAction, ChatTurnTiming } from '../../lib/api'
+import type { ChatToolAction, ChatTracePart, ChatTurnTiming } from '../../lib/api'
+import {
+  contextPercent,
+  formatContextPercent,
+  formatContextTokens,
+} from '../../lib/contextMeter'
+import { ChatMarkdown } from '../ChatMarkdown'
 
 export type StreamToolCall = {
   name: string
@@ -27,6 +33,66 @@ export function ChatThinkingIndicator({ phase }: { phase: string | null }) {
         <i /><i /><i />
       </span>
       <span className="chat-thinking-wait-label">{label}</span>
+    </div>
+  )
+}
+
+export function ChatThinkingBlock({
+  content,
+  defaultOpen = false,
+}: {
+  content: string
+  defaultOpen?: boolean
+}) {
+  const { t } = useT()
+  const [open, setOpen] = useState(defaultOpen)
+  const trimmed = content.trim()
+  if (!trimmed) return null
+  return (
+    <div className={`chat-thinking${open ? ' open' : ''}`}>
+      <button
+        type="button"
+        className="chat-thinking-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+      >
+        {t('chat.thinking')}
+        <span className="chat-thinking-chevron" aria-hidden>{open ? '▾' : '▸'}</span>
+      </button>
+      {open && (
+        <div className="chat-thinking-body">
+          <ChatMarkdown content={trimmed} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Render chronological thinking ↔ tool steps (final answer stays outside). */
+export function ChatTraceList({
+  parts,
+  thinkingDefaultOpen = false,
+}: {
+  parts: ChatTracePart[]
+  thinkingDefaultOpen?: boolean
+}) {
+  if (!parts.length) return null
+  return (
+    <div className="chat-trace-list">
+      {parts.map((part, i) => {
+        if (part.type === 'thinking') {
+          return (
+            <ChatThinkingBlock
+              key={`think-${i}`}
+              content={part.content}
+              defaultOpen={thinkingDefaultOpen}
+            />
+          )
+        }
+        return (
+          <ChatToolCalls key={`tool-${i}-${part.name}`} tools={[part]} />
+        )
+      })}
     </div>
   )
 }
@@ -104,6 +170,47 @@ export function ChatTimingStrip({ timing }: { timing?: ChatTurnTiming | null }) 
           {t('chat.timingTotal')} {formatMs(timing.total_ms)}
         </span>
       )}
+      {typeof timing.total_tokens === 'number' && timing.total_tokens > 0 && (
+        <span className="chat-timing-part chat-timing-tokens">
+          {t('chat.timingTokens', { n: timing.total_tokens })}
+        </span>
+      )}
     </div>
+  )
+}
+
+export function ChatContextMeter({
+  used,
+  limit,
+}: {
+  used: number
+  limit: number
+}) {
+  const { t } = useT()
+  const pct = contextPercent(used, limit)
+  const r = 7
+  const c = 2 * Math.PI * r
+  const dash = (pct / 100) * c
+  const tone = pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : 'ok'
+  const title = t('chat.contextMeterHint', {
+    used: formatContextTokens(used),
+    limit: formatContextTokens(limit),
+    pct: formatContextPercent(pct),
+  })
+  return (
+    <span className={`chat-context-meter ${tone}`} title={title} aria-label={title}>
+      <svg className="chat-context-ring" viewBox="0 0 18 18" width="16" height="16" aria-hidden>
+        <circle className="chat-context-ring-track" cx="9" cy="9" r={r} />
+        <circle
+          className="chat-context-ring-fill"
+          cx="9"
+          cy="9"
+          r={r}
+          strokeDasharray={`${dash} ${c}`}
+          transform="rotate(-90 9 9)"
+        />
+      </svg>
+      <span className="chat-context-pct">{formatContextPercent(pct)}</span>
+    </span>
   )
 }

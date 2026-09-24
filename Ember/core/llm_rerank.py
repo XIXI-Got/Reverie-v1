@@ -1,27 +1,27 @@
 # ============================================================
 # Module: LLM Rerank (llm_rerank.py)
-# Lightweight LLM relevance re-ranking for breath search results.
-# LLM 轻量重排序：breath 返回 TOP_K 候选后，LLM 逐条判断相关性。
-#
-# Design:
-#   - After breath() collects TOP_K results, optionally call LLM to
-#     judge each result''s relevance to the original query.
-#   - Binary + confidence scoring per item.
-#   - Re-rank by relevance, pushing truly relevant items to the top
-#     and demoting/cutting false positives.
-#   - Uses the same API client pattern as Dehydrator.
-#   - Controlled by config: retrieval.llm_rerank.enabled
+# Two rerankers live here:
+#   - LLMReranker      (pointwise, legacy) — used by memory_service / breath
+#     to judge each candidate relevant/not with confidence, then re-sort.
+#   - ListwiseReranker (listwise + soft RRF fusion) — used by card_surfacing
+#     hybrid retrieval. Feeds title+excerpt, asks the LLM to order indices,
+#     then soft-fuses LLM rank with the original rank (never full override).
 # ============================================================
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import TYPE_CHECKING
 
 from openai import AsyncOpenAI
 
 logger = logging.getLogger("ember.llm_rerank")
+
+# ---------------------------------------------------------------------------
+# Pointwise LLMReranker (legacy: memory_service / breath)
+# ---------------------------------------------------------------------------
 
 RERANK_PROMPT = """你是一个记忆相关性判断助手。给定一个查询和若干候选记忆摘要，判断每条记忆是否与查询相关。
 
@@ -52,7 +52,7 @@ class LLMReranker:
             self.client = None
             return
 
-        dehy_cfg = config.get("dehydration", {})
+        dehy_cfg = config.get("dehydration", {}) or {}
         from env_config import resolve_api_key
         self.api_key = resolve_api_key(config)
         self.model = rr_cfg.get("model") or dehy_cfg.get("model", "deepseek-chat")
@@ -74,19 +74,7 @@ class LLMReranker:
         query: str,
         candidates: list[dict],
     ) -> list[dict]:
-        """
-        Re-rank candidates by LLM relevance judgment.
-
-        Args:
-            query: Original search query.
-            candidates: List of candidate dicts, each with at least:
-                - "id": bucket id
-                - "title": memory title/name
-                - "summary": short text summary
-
-        Returns:
-            Re-ordered list, with irrelevant items filtered or demoted.
-        """
+        """Re-rank candidates by LLM relevance judgment (pointwise)."""
         if not self.enabled or not self.client:
             return candidates
         if not candidates:
@@ -96,7 +84,6 @@ class LLMReranker:
         if len(q) < 2:
             return candidates
 
-        # Build lightweight candidate list for the LLM
         items_for_llm = []
         for i, c in enumerate(candidates[:self.max_items]):
             sid = c.get("id", f"item_{i}")
@@ -137,7 +124,6 @@ class LLMReranker:
         if not judgments:
             return candidates
 
-        # Build score map from LLM judgments
         score_map: dict[str, float] = {}
         for j in judgments:
             jid = j.get("id", "")
@@ -146,7 +132,6 @@ class LLMReranker:
             else:
                 score_map[jid] = j.get("confidence", 0.5) * 0.3
 
-        # Attach rerank info and sort
         for c in candidates:
             cid = c.get("id", "")
             if cid in score_map:
@@ -185,5 +170,111 @@ class LLMReranker:
                     "reason": str(d.get("reason", ""))[:20],
                 })
             return out
-        except (json.JSONDecodeError, Exception):
+        except Exception:
+            return []
+
+
+# ---------------------------------------------------------------------------
+# ListwiseReranker (listwise + soft RRF fusion, for card_surfacing hybrid)
+# ---------------------------------------------------------------------------
+
+_SYS_LISTWISE = (
+    "You are a memory relevance ranker. Given a query and a list of candidate "
+    "memories (each with index, title, content), select the 20 most relevant "
+    "memories and output their indices in DESCENDING order of relevance. "
+    "Output JSON only: {\"ranking\": [i1, i2, ...]}. No explanation, no prose."
+)
+
+_JSON_STRIP_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+
+
+class ListwiseReranker:
+    """LLM-based listwise reranking (feed title + excerpt)."""
+
+    def __init__(self, config: dict):
+        retrieval_cfg = config.get("retrieval", {}) or {}
+        rr_cfg = retrieval_cfg.get("llm_rerank", {}) or {}
+        self.enabled = bool(rr_cfg.get("enabled", False))
+        self.excerpt_chars = int(rr_cfg.get("excerpt_chars", 300))
+        self.top_ask = int(rr_cfg.get("top_ask", 20))
+
+        if not self.enabled:
+            self.client = None
+            return
+
+        dehy_cfg = config.get("dehydration", {}) or {}
+        providers = config.get("llm_providers", {}) or {}
+        deepseek = providers.get("deepseek", {}) or {}
+        from env_config import resolve_api_key
+
+        self.api_key = resolve_api_key(config)
+        self.model = rr_cfg.get("model") or deepseek.get("model") or dehy_cfg.get("model") or "deepseek-chat"
+        self.base_url = (
+            rr_cfg.get("base_url")
+            or deepseek.get("base_url")
+            or dehy_cfg.get("base_url")
+            or "https://api.deepseek.com/v1"
+        )
+        self.temperature = float(rr_cfg.get("temperature", 0.0))
+
+        if self.api_key:
+            self.client = AsyncOpenAI(
+                api_key=self.api_key,
+                base_url=self.base_url,
+                timeout=60.0,
+            )
+        else:
+            self.client = None
+            self.enabled = False
+
+    def _parse_ranking(self, raw: str, n: int) -> list[int]:
+        t = _JSON_STRIP_RE.sub("", (raw or "").strip())
+        try:
+            data = json.loads(t)
+        except Exception:
+            return []
+        ranking: list[int] = []
+        if isinstance(data, dict) and isinstance(data.get("ranking"), list):
+            for x in data["ranking"]:
+                try:
+                    idx = int(x)
+                    if 0 <= idx < n and idx not in ranking:
+                        ranking.append(idx)
+                except (TypeError, ValueError):
+                    continue
+        return ranking
+
+    async def rerank(self, query: str, candidates: list[dict]) -> list[int]:
+        """Return candidate indices in descending relevance order (LLM view).
+
+        ``candidates`` is a list of {id, title, excerpt}. Returns a list of
+        indices into ``candidates`` (best first). Empty on failure/disabled.
+        """
+        if not self.enabled or not self.client or not candidates:
+            return []
+        q = (query or "").strip()
+        if not q:
+            return []
+        lines = []
+        for i, c in enumerate(candidates):
+            t = (c.get("title") or "")[:40]
+            s = (c.get("excerpt") or c.get("summary") or "")[: self.excerpt_chars]
+            lines.append(f"[{i}] {t} | {s}")
+        user = f"QUERY: {q}\n\n" + "\n".join(lines)
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {"role": "system", "content": _SYS_LISTWISE},
+                    {"role": "user", "content": user},
+                ],
+                max_tokens=800,
+                temperature=self.temperature,
+            )
+            if not response.choices:
+                return []
+            raw = (response.choices[0].message.content or "").strip()
+            return self._parse_ranking(raw, len(candidates))
+        except Exception as e:
+            logger.warning(f"LLM listwise rerank failed: {e}")
             return []

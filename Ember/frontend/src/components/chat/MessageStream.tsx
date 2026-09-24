@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo, type ReactNode } from 'react'
 import {
   api,
   type BreathHit,
@@ -12,6 +12,7 @@ import {
   type ConversationDetail,
   type MemoryRef,
   type PersonaAnchorInfo,
+  type ProjectSummary,
 } from '../../lib/api'
 import { parseCardIdFromMemoryRef } from '../../lib/memoryCardRef'
 import { ChatMarkdown } from '../ChatMarkdown'
@@ -21,35 +22,20 @@ import { queryKeys, useConfigQuery } from '../../lib/queries'
 import { useQueryClient } from '@tanstack/react-query'
 import { BUDGET_PRESET_META } from '../../lib/budgetPresets'
 import { IconPlus, IconSendUp, IconStopSquare } from './chatIcons'
-import { parseThinkingStream, useChatStream } from './useChatStream'
-import { ChatThinkingIndicator, ChatTimingStrip, ChatToolCalls } from './ChatStreamChrome'
+import { parseThinkingStream, useChatStream, type ToolMarkupConfirm } from './useChatStream'
+import { ChatContextMeter, ChatThinkingIndicator, ChatTimingStrip, ChatTraceList } from './ChatStreamChrome'
 import { formatRelativeChatTime } from '../../lib/formatRelativeTime'
-import type { ConflictReportEntry } from '../../lib/api'
-
-function ChatThinkingBlock({ content, defaultOpen = false }: { content: string; defaultOpen?: boolean }) {
-  const { t } = useT()
-  const [open, setOpen] = useState(defaultOpen)
-  const trimmed = content.trim()
-  if (!trimmed) return null
-  return (
-    <div className={`chat-thinking${open ? ' open' : ''}`}>
-      <button
-        type="button"
-        className="chat-thinking-toggle"
-        aria-expanded={open}
-        onClick={() => setOpen(o => !o)}
-      >
-        {t('chat.thinking')}
-        <span className="chat-thinking-chevron" aria-hidden>{open ? '▾' : '▸'}</span>
-      </button>
-      {open && (
-        <div className="chat-thinking-body">
-          <ChatMarkdown content={trimmed} />
-        </div>
-      )}
-    </div>
-  )
-}
+import {
+  contextWindowForModel,
+  estimateTokensApprox,
+  type ContextUsage,
+} from '../../lib/contextMeter'
+import type { ChatTracePart, ConflictReportEntry } from '../../lib/api'
+import {
+  appendThinkingPart,
+  resolveMessageTrace,
+  upsertToolPart,
+} from '../../lib/chatTrace'
 
 function formatMemoryRefLabel(r: MemoryRef, t: (key: string, params?: Record<string, string | number>) => string): string {
   const subject = r.about || r.name
@@ -66,7 +52,7 @@ export type MessageStreamProps = {
   conversationId: string | null
   convMeta: Pick<
     ConversationDetail,
-    'seeded_card_ids' | 'seeded_segment_groups' | 'seed_injected_index' | 'title' | 'memory_scope'
+    'seeded_card_ids' | 'seeded_segment_groups' | 'seed_injected_index' | 'title' | 'memory_scope' | 'mode' | 'project_id'
   > | null
   seedPhaseActive: boolean
   effectiveGroupId: string | null
@@ -74,11 +60,18 @@ export type MessageStreamProps = {
   scopeLocked: boolean
   showExplicitImport: boolean
   groupLabel: (id: string | null | undefined) => string
+  chatMode: 'chat' | 'project'
+  projectId: string
+  projects: ProjectSummary[]
+  onChatModeChange: (mode: 'chat' | 'project') => void
+  onProjectBind: (projectId: string) => void
+  onProjectCreate: (path: string) => Promise<void>
   error: string
   setError: (msg: string) => void
   ensureConversationId: () => Promise<string>
   loadList: () => Promise<void>
   loadConversation: (id: string) => Promise<void>
+  onStreamSettled?: (id: string) => void
   onSelectMemory?: (item: BreathHit) => void
   onCardDetail: (cardId: string) => void
   onOpenImportDrawer: () => void
@@ -126,6 +119,81 @@ function filesFromDataTransfer(data: DataTransfer | null): File[] {
   }
   return out
 }
+
+function resizeTextarea(el: HTMLTextAreaElement | null) {
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+}
+
+/** Memoized so composer keystrokes do not re-parse every bubble's markdown. */
+const ChatHistoryBubble = memo(function ChatHistoryBubble({
+  message: m,
+  onOpenConflict,
+  renderMemoryRefLabel,
+  formatTime,
+  t,
+}: {
+  message: ChatMessage
+  onOpenConflict?: (conflicts: ConflictReportEntry[]) => void
+  renderMemoryRefLabel: (r: MemoryRef, clickable?: boolean) => ReactNode
+  formatTime: (date: Date | string | number, options?: Intl.DateTimeFormatOptions) => string
+  t: (key: string, params?: Record<string, string | number>) => string
+}) {
+  const ts = formatRelativeChatTime(m.created_at, t, formatTime)
+  return (
+    <div className={`chat-bubble-wrap ${m.role}`}>
+      <div className="chat-bubble-meta">
+        <time className="chat-msg-time" dateTime={m.created_at} title={ts.full}>{ts.label}</time>
+      </div>
+      <div className={`chat-bubble ${m.role}`}>
+        {m.role === 'assistant' && (
+          <ChatTraceList
+            parts={resolveMessageTrace(m)}
+            thinkingDefaultOpen={!m.content?.trim()}
+          />
+        )}
+        {m.content?.trim() ? <ChatMarkdown content={m.content} /> : null}
+        {m.role === 'assistant' && m.conflict_hint && m.conflicts?.length ? (
+          <button
+            type="button"
+            className="chat-conflict-badge"
+            onClick={() => onOpenConflict?.(m.conflicts!)}
+          >
+            ⚠ {t('chat.memoryConflict')}
+          </button>
+        ) : null}
+        {m.attachments && m.attachments.length > 0 && (
+          <div className="chat-attachments">
+            {m.attachments.map(a => (
+              a.mime_type?.startsWith('image/') ? (
+                <a key={a.id} href={a.url} target="_blank" rel="noreferrer">
+                  <img className="chat-attach-img" src={a.url} alt={a.filename || t('common.attachment')} />
+                </a>
+              ) : (
+                <a key={a.id} className="chat-attach-link" href={a.url} target="_blank" rel="noreferrer">
+                  📎 {a.filename || a.id}
+                </a>
+              )
+            ))}
+          </div>
+        )}
+        {m.memory_refs && m.memory_refs.length > 0 && (
+          <div className="chat-memory-refs">
+            {m.memory_refs.map(r => (
+              <div key={r.id} className="chat-memory-ref-item">
+                {renderMemoryRefLabel(r)}
+              </div>
+            ))}
+          </div>
+        )}
+        {m.role === 'assistant' && m.timing && (
+          <ChatTimingStrip timing={m.timing} />
+        )}
+      </div>
+    </div>
+  )
+})
 
 function looksLikeLocalFilePath(text: string): boolean {
   const t = text.trim().replace(/^"+|"+$/g, '')
@@ -175,6 +243,7 @@ const LLM_PRESET_MODELS = [
   'deepseek-reasoner',
   'deepseek-v4-flash',
   'deepseek-v4-pro',
+  'qwen38-local',
 ]
 
 export function MessageStream({
@@ -190,11 +259,18 @@ export function MessageStream({
   scopeLocked,
   showExplicitImport,
   groupLabel,
+  chatMode,
+  projectId,
+  projects,
+  onChatModeChange,
+  onProjectBind,
+  onProjectCreate,
   error,
   setError,
   ensureConversationId,
   loadList,
   loadConversation,
+  onStreamSettled,
   onSelectMemory,
   onCardDetail,
   onOpenImportDrawer,
@@ -209,12 +285,17 @@ export function MessageStream({
   const { data: runtimeConfig } = useConfigQuery()
 
   const [input, setInput] = useState('')
+  const deferredInput = useDeferredValue(input)
   const [streaming, setStreaming] = useState(false)
   const [streamBuf, setStreamBuf] = useState('')
   const [streamReasoning, setStreamReasoning] = useState('')
-  const [streamTools, setStreamTools] = useState<Array<{ name: string; result: string; status?: 'running' | 'done' }>>([])
+  const [streamTrace, setStreamTrace] = useState<ChatTracePart[]>([])
   const [streamPhase, setStreamPhase] = useState<string | null>(null)
   const [streamTiming, setStreamTiming] = useState<ChatTurnTiming | null>(null)
+  const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null)
+  const [newProjectName, setNewProjectName] = useState('')
+  const [creatingProject, setCreatingProject] = useState(false)
+  const boundProject = projects.find(p => p.id === projectId)
   const [memoryRefs, setMemoryRefs] = useState<MemoryRef[]>([])
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([])
   const [uploading, setUploading] = useState(false)
@@ -227,8 +308,6 @@ export function MessageStream({
   const [modelSaving, setModelSaving] = useState(false)
   const [modelDraft, setModelDraft] = useState('')
   const [modelCustomMode, setModelCustomMode] = useState(false)
-  const [lastTurnTokens, setLastTurnTokens] = useState<number | null>(null)
-  const [conversationTokens, setConversationTokens] = useState(0)
   const [localMaxTokens, setLocalMaxTokens] = useState(settings.max_output_tokens)
 
   useEffect(() => {
@@ -244,32 +323,27 @@ export function MessageStream({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
   const [streamConflicts, setStreamConflicts] = useState<ConflictReportEntry[]>([])
+  const [markupConfirm, setMarkupConfirm] = useState<ToolMarkupConfirm | null>(null)
+  const [markupConfirmBusy, setMarkupConfirmBusy] = useState(false)
 
   const streamHandlers = useMemo(() => ({
     onReset: () => {
       setStreamBuf('')
       setStreamReasoning('')
-      setStreamTools([])
+      setStreamTrace([])
       setMemoryRefs([])
       setStreamConflicts([])
       setStreamPhase(null)
       setStreamTiming(null)
+      setMarkupConfirm(null)
     },
     onToken: setStreamBuf,
-    onReasoning: setStreamReasoning,
+    onReasoning: (delta: string, accumulated: string) => {
+      setStreamReasoning(accumulated)
+      setStreamTrace(prev => appendThinkingPart(prev, delta))
+    },
     onTool: (tool: { name: string; result: string; status?: 'running' | 'done' }) => {
-      setStreamTools(prev => {
-        if (tool.status === 'done') {
-          const idx = [...prev].reverse().findIndex(p => p.name === tool.name && p.status === 'running')
-          if (idx >= 0) {
-            const real = prev.length - 1 - idx
-            const next = [...prev]
-            next[real] = { ...tool, status: 'done' }
-            return next
-          }
-        }
-        return [...prev, { ...tool, status: tool.status || (tool.result ? 'done' : 'running') }]
-      })
+      setStreamTrace(prev => upsertToolPart(prev, tool))
     },
     onMemory: setMemoryRefs,
     onPersona: () => {},
@@ -278,15 +352,43 @@ export function MessageStream({
     },
     onStatus: setStreamPhase,
     onTiming: setStreamTiming,
+    onContext: setContextUsage,
+    onToolMarkupConfirm: setMarkupConfirm,
   }), [])
+
+  const resolveMarkupConfirm = useCallback(async (accept: boolean) => {
+    if (!markupConfirm || !conversationId || markupConfirmBusy) return
+    setMarkupConfirmBusy(true)
+    setError('')
+    try {
+      const res = await api.confirmToolMarkup(conversationId, {
+        confirm_id: markupConfirm.confirm_id,
+        accept,
+      })
+      setMarkupConfirm(null)
+      const mid = res.message_id || markupConfirm.message_id
+      if (mid && res.content != null) {
+        setMessages(prev => prev.map(m => {
+          if (m.id !== mid) return m
+          return {
+            ...m,
+            content: res.content || m.content,
+            tool_actions: res.tool_actions?.length ? res.tool_actions : m.tool_actions,
+            trace: res.trace?.length ? res.trace : m.trace,
+          }
+        }))
+      } else {
+        await loadConversation(conversationId)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('chat.toolMarkupConfirmFailed'))
+    } finally {
+      setMarkupConfirmBusy(false)
+    }
+  }, [markupConfirm, conversationId, markupConfirmBusy, loadConversation, setError, setMessages, t])
 
   const handleTurnMeta = useCallback((meta: { model?: string; usage?: ChatTokenUsage | null }) => {
     if (meta.model) setChatModel(meta.model)
-    const total = meta.usage?.total_tokens
-    if (typeof total === 'number' && total > 0) {
-      setLastTurnTokens(total)
-      setConversationTokens(prev => prev + total)
-    }
   }, [])
 
   const { send, cancelStream } = useChatStream({
@@ -297,6 +399,7 @@ export function MessageStream({
     onAssistantMessage: msg => setMessages(prev => [...prev, msg]),
     onReloadList: () => { void loadList() },
     onReloadConversation: id => { void loadConversation(id) },
+    onStreamSettled,
     onError: setError,
     onStreamingChange: setStreaming,
     onTurnMeta: handleTurnMeta,
@@ -309,17 +412,53 @@ export function MessageStream({
     thinking: streamReasoning || streamTagParsed.thinking || '',
     content: streamReasoning ? streamBuf : (streamTagParsed.content || streamBuf),
   }
+  const streamTraceView = useMemo(() => {
+    if (streamTrace.length) return streamTrace
+    // Tag-parsed thinking from content when no reasoning SSE
+    if (streamTagParsed.thinking) {
+      return [{ type: 'thinking' as const, content: streamTagParsed.thinking }]
+    }
+    return []
+  }, [streamTrace, streamTagParsed.thinking])
 
   const displayModel = chatModel || runtimeConfig?.dehydration?.model || '—'
+  const conversationTokens = useMemo(() => {
+    return messages.reduce((n, m) => {
+      const val = Number(m.timing?.total_tokens || 0)
+      return n + (Number.isFinite(val) ? val : 0)
+    }, 0)
+  }, [messages])
+  const lastTurnTokens = useMemo(() => {
+    const fromStream = streamTiming?.total_tokens
+    if (typeof fromStream === 'number' && fromStream > 0) return fromStream
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const val = Number(messages[i].timing?.total_tokens || 0)
+      if (val > 0) return val
+    }
+    return null
+  }, [messages, streamTiming])
 
   useEffect(() => {
-    setLastTurnTokens(null)
-    setConversationTokens(0)
+    setContextUsage(null)
+    setMarkupConfirm(null)
   }, [conversationId])
+
+  const contextMeter = useMemo(() => {
+    const fromMsg = [...messages].reverse().find(m => Number(m.timing?.context_tokens || 0) > 0)
+    const limit = Number(contextUsage?.limit || fromMsg?.timing?.context_limit || 0)
+      || contextWindowForModel(displayModel)
+    let used: number | null = typeof contextUsage?.used === 'number' ? contextUsage.used : null
+    if (used == null && fromMsg) used = Number(fromMsg.timing?.context_tokens || 0)
+    if (used == null || used <= 0) {
+      used = messages.reduce((n, m) => n + estimateTokensApprox(m.content || ''), 0)
+    }
+    if (!streaming && deferredInput.trim()) used += estimateTokensApprox(deferredInput)
+    return { used, limit }
+  }, [contextUsage, messages, deferredInput, displayModel, streaming])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, streamBuf, streamTools, streamPhase, streaming])
+  }, [messages, streamBuf, streamTrace, streamPhase, streaming])
 
   useEffect(() => {
     if (!settingsOpen) return
@@ -416,11 +555,8 @@ export function MessageStream({
   }
 
   useEffect(() => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
-  }, [input])
+    resizeTextarea(textareaRef.current)
+  }, [conversationId])
 
   const handleMemoryRefClick = useCallback((ref: MemoryRef) => {
     const cardId = parseCardIdFromMemoryRef(ref)
@@ -587,72 +723,24 @@ export function MessageStream({
           {messages.length === 0 && !streaming && (
             <div className="chat-empty">{t('chat.emptyState')}</div>
           )}
-          {messages.map(m => {
-            const ts = formatRelativeChatTime(m.created_at, t, formatTime)
-            return (
-            <div key={m.id} className={`chat-bubble-wrap ${m.role}`}>
-              <div className="chat-bubble-meta">
-                <time className="chat-msg-time" dateTime={m.created_at} title={ts.full}>{ts.label}</time>
-              </div>
-              <div className={`chat-bubble ${m.role}`}>
-                {m.role === 'assistant' && m.thinking && (
-                  <ChatThinkingBlock
-                    content={m.thinking}
-                    defaultOpen={!m.content?.trim()}
-                  />
-                )}
-                {m.content?.trim() ? <ChatMarkdown content={m.content} /> : null}
-                {m.role === 'assistant' && m.conflict_hint && m.conflicts?.length ? (
-                  <button
-                    type="button"
-                    className="chat-conflict-badge"
-                    onClick={() => onOpenConflict?.(m.conflicts!)}
-                  >
-                    ⚠ {t('chat.memoryConflict')}
-                  </button>
-                ) : null}
-                {m.attachments && m.attachments.length > 0 && (
-                  <div className="chat-attachments">
-                    {m.attachments.map(a => (
-                      a.mime_type?.startsWith('image/') ? (
-                        <a key={a.id} href={a.url} target="_blank" rel="noreferrer">
-                          <img className="chat-attach-img" src={a.url} alt={a.filename || t('common.attachment')} />
-                        </a>
-                      ) : (
-                        <a key={a.id} className="chat-attach-link" href={a.url} target="_blank" rel="noreferrer">
-                          📎 {a.filename || a.id}
-                        </a>
-                      )
-                    ))}
-                  </div>
-                )}
-                {m.memory_refs && m.memory_refs.length > 0 && (
-                  <div className="chat-memory-refs">
-                    {m.memory_refs.map(r => (
-                      <div key={r.id} className="chat-memory-ref-item">
-                        {renderMemoryRefLabel(r)}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {m.tool_actions && m.tool_actions.length > 0 && (
-                  <ChatToolCalls tools={m.tool_actions} />
-                )}
-                {m.role === 'assistant' && m.timing && (
-                  <ChatTimingStrip timing={m.timing} />
-                )}
-              </div>
-            </div>
-          )})}
+          {messages.map(m => (
+            <ChatHistoryBubble
+              key={m.id}
+              message={m}
+              onOpenConflict={onOpenConflict}
+              renderMemoryRefLabel={renderMemoryRefLabel}
+              formatTime={formatTime}
+              t={t}
+            />
+          ))}
           {streaming && (
             <div className="chat-bubble-wrap assistant">
               <div className={`chat-bubble assistant streaming`}>
-                {(!streamBuf && !streamDisplay.thinking) && (
+                {(!streamBuf && !streamTraceView.length) && (
                   <ChatThinkingIndicator phase={streamPhase} />
                 )}
-                {streamTools.length > 0 && <ChatToolCalls tools={streamTools} />}
-                {streamDisplay.thinking && (
-                  <ChatThinkingBlock content={streamDisplay.thinking} defaultOpen />
+                {streamTraceView.length > 0 && (
+                  <ChatTraceList parts={streamTraceView} thinkingDefaultOpen />
                 )}
                 {streamDisplay.content && <ChatMarkdown content={streamDisplay.content} />}
                 {streamConflicts.length > 0 && (
@@ -670,6 +758,37 @@ export function MessageStream({
             </div>
           )}
           {error && <div className="chat-error">{error}</div>}
+          {markupConfirm && (
+            <div className="chat-tool-markup-confirm" role="group" aria-label={t('chat.toolMarkupConfirmTitle')}>
+              <div className="chat-tool-markup-confirm-title">{t('chat.toolMarkupConfirmTitle')}</div>
+              <p className="chat-tool-markup-confirm-hint">{t('chat.toolMarkupConfirmHint')}</p>
+              <ul className="chat-tool-markup-confirm-tools">
+                {(markupConfirm.tools || []).map((tool, i) => (
+                  <li key={`${tool.name || 'tool'}-${i}`}>
+                    <code>{tool.summary || tool.name || 'tool'}</code>
+                  </li>
+                ))}
+              </ul>
+              <div className="chat-tool-markup-confirm-actions">
+                <button
+                  type="button"
+                  className="config-btn"
+                  disabled={markupConfirmBusy}
+                  onClick={() => { void resolveMarkupConfirm(true) }}
+                >
+                  {markupConfirmBusy ? t('chat.toolMarkupConfirmWorking') : t('chat.toolMarkupConfirmYes')}
+                </button>
+                <button
+                  type="button"
+                  className="config-btn config-btn-sm"
+                  disabled={markupConfirmBusy}
+                  onClick={() => { void resolveMarkupConfirm(false) }}
+                >
+                  {t('chat.toolMarkupConfirmNo')}
+                </button>
+              </div>
+            </div>
+          )}
           <div ref={bottomRef} />
         </div>
       </div>
@@ -727,7 +846,10 @@ export function MessageStream({
                 placeholder={t('chat.inputPlaceholder')}
                 rows={1}
                 value={input}
-                onChange={e => setInput(e.target.value)}
+                onChange={e => {
+                  setInput(e.target.value)
+                  resizeTextarea(e.target)
+                }}
                 onPaste={handleComposerPaste}
                 onKeyDown={e => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -755,6 +877,8 @@ export function MessageStream({
               >
                 {displayModel}
               </button>
+              <span className="chat-input-meta-sep" aria-hidden>·</span>
+              <ChatContextMeter used={contextMeter.used} limit={contextMeter.limit} />
               <span className="chat-input-meta-sep" aria-hidden>·</span>
               <span className="chat-input-meta-tokens">
                 {conversationTokens > 0
@@ -915,8 +1039,81 @@ export function MessageStream({
                         ? t(BUDGET_PRESET_META[scenePreset].labelKey)
                         : (scenePreset || t('config.currentPresetCustomShort'))}
                     </div>
-                    <div className="chat-settings-label chat-settings-muted">{t('chat.conversationMode')}</div>
-                    <div className="chat-settings-item chat-settings-muted">{t('chat.projectChatMode')}</div>
+                    <div className="chat-settings-label">{t('chat.conversationMode')}</div>
+                    <div className="chat-settings-mode-row">
+                      <button
+                        type="button"
+                        className={`chat-settings-mode-btn${chatMode === 'chat' ? ' active' : ''}`}
+                        onClick={() => onChatModeChange('chat')}
+                      >
+                        {t('chat.modeChat')}
+                      </button>
+                      <button
+                        type="button"
+                        className={`chat-settings-mode-btn${chatMode === 'project' ? ' active' : ''}`}
+                        onClick={() => onChatModeChange('project')}
+                      >
+                        {t('chat.modeProject')}
+                      </button>
+                    </div>
+                    {chatMode === 'project' && (
+                      <div className="chat-settings-project">
+                        <div className="chat-settings-item chat-settings-muted">
+                          {projectId
+                            ? (boundProject?.name || projectId)
+                            : t('chat.noProjectBound')}
+                        </div>
+                        {boundProject?.root ? (
+                          <div className="chat-settings-item chat-settings-muted chat-settings-root" title={boundProject.root}>
+                            {t('chat.projectRootLabel')}: {boundProject.root}
+                          </div>
+                        ) : null}
+                        <select
+                          className="chat-settings-select"
+                          value={projectId}
+                          onChange={e => onProjectBind(e.target.value)}
+                        >
+                          <option value="">{t('chat.selectProject')}</option>
+                          {projects.map(p => (
+                            <option key={p.id} value={p.id}>
+                              {p.root ? `${p.name} — ${p.root}` : p.name}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="chat-settings-new-project">
+                          <input
+                            type="text"
+                            className="chat-settings-input"
+                            value={newProjectName}
+                            placeholder={t('chat.newProjectName')}
+                            onChange={e => setNewProjectName(e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                const path = newProjectName.trim()
+                                if (!path || creatingProject) return
+                                setCreatingProject(true)
+                                void onProjectCreate(path).then(() => setNewProjectName('')).finally(() => setCreatingProject(false))
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="chat-settings-scope-btn"
+                            disabled={!newProjectName.trim() || creatingProject}
+                            onClick={() => {
+                              const path = newProjectName.trim()
+                              if (!path || creatingProject) return
+                              setCreatingProject(true)
+                              void onProjectCreate(path).then(() => setNewProjectName('')).finally(() => setCreatingProject(false))
+                            }}
+                          >
+                            {t('chat.createProject')}
+                          </button>
+                        </div>
+                        <div className="chat-settings-item chat-settings-muted">{t('chat.projectWorkspaceHint')}</div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

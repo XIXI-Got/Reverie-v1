@@ -2,13 +2,16 @@ from . import auth
 from . import breath
 from . import chat
 from . import demo
+from . import experiments
 from . import health
 from . import host_vault
 from . import ingest
 from . import maintenance
 from . import memories
 from . import network
+from . import projects
 from . import session
 from . import settings
 from . import vault
 from . import context
+from . import lab

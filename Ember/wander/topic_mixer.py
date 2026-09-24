@@ -171,9 +171,15 @@ class TopicMixer:
             if not cid or cid not in embed_id_set:
                 continue
 
+            if card.get("pinned"):
+                continue
+
             cs = card.get("custom_scores") or {}
             try:
-                interest = float(cs.get("interest", 0.5))
+                if "interest" in cs:
+                    interest = float(cs.get("interest", 0.5))
+                else:
+                    interest = float(card.get("importance") or card.get("score") or 0.5)
             except (TypeError, ValueError):
                 interest = 0.5
             if interest < min_interest:

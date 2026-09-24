@@ -260,70 +260,59 @@ async def spread_wander(payload: dict = Body(default={})):
 
 @router.post("/api/live-slice")
 async def force_live_slice(payload: dict = Body(default={})):
-    """Manually force-slice live_chain into cards — bypasses boundary detection."""
+    """Force catch-up live slicing via LiveCardBridge (same field rules as auto-slice)."""
     try:
         conv_id = str(payload.get("conv_id") or "").strip()
         if not conv_id:
             return _err("conv_id is required", 422)
         from live_chain import chain_id_for_conv
-        from live_card_bridge import LiveCardBridge
-        from chain_store import ChainStore
+        from live_card_bridge import LiveCardBridge, clear_state
+        from chain_store import ChainStore, chain_memory_group_id
+        from memory_group_store import group_is_immutable
         from card_store import CardStore
 
         chain_id = chain_id_for_conv(conv_id)
         chain_store = ChainStore(config)
-        card_store = CardStore(config)
         chain = chain_store.get(chain_id)
         if not chain:
             return _err("no live chain found for this conversation", 404)
 
-        from chain_store import chain_memory_group_id
-        from memory_group_store import group_is_immutable
-
         mg_id = str(payload.get("memory_group_id", chain.get("memory_group_id", "")))
         mg_resolved = mg_id or chain_memory_group_id(chain)
         if mg_resolved and group_is_immutable(mg_resolved):
-            logger.info(
-                "live-slice skipped conv=%s chain=%s group=%s locked",
-                conv_id[:12], chain_id[:12], mg_resolved,
-            )
             return _ok({"skipped": True, "reason": "memory group locked"})
 
         nodes = chain.get("nodes") or []
         if len(nodes) < 2:
             return _err("need at least 2 turns to slice", 422)
 
-        # Direct slice: format all nodes → create one card
-        body = chain_store.format_nodes_list(chain_id, nodes, max_chars=4000)
-        title = (nodes[0].get("content") or "").strip()
-        if "[user]" in title:
-            title = title.split("[user]", 1)[-1].strip()[:40]
-        category = "personal"  # default for live chat
-        import uuid
-        cid = "card_" + uuid.uuid4().hex[:12]
-        sg = "live:" + conv_id
-
-        card = {
-            "id": cid, "title": title, "summary": body, "content": body,
-            "category": category, "segment_group": sg,
-            "segment_index": 1, "segment_total": 1,
-            "node_start": 1, "node_end": len(nodes),
-            "chain_id": chain_id, "topic_labels": [],
-            "memory_group_id": mg_resolved,
-            "timeline_order": 1,
-        }
-        saved = card_store.save(card)
-        if ember_embedding:
-            try:
-                labels = ", ".join(str(l) for l in (card.get("topic_labels") or []))
-                text = f"{title}\n{body}\n{labels}"
-                ok = await ember_embedding.generate_and_store(saved, "card", text)
-                if not ok:
-                    logger.warning("card embedding failed for %s", saved)
-            except Exception as e:
-                logger.warning("card embedding failed for %s: %s", saved, e)
-        logger.info(f"live-slice manual: conv={conv_id[:12]} card={saved} nodes={len(nodes)}")
-        return _ok({"card_id": saved, "nodes_sliced": len(nodes)})
+        last = nodes[-1]
+        turn_index = int(last.get("index") or len(nodes))
+        turn_text = str(last.get("content") or "force-slice")
+        clear_state(conv_id)
+        bridge = LiveCardBridge(config, ember_embedding=ember_embedding)
+        saved = await bridge.check_and_slice(
+            conv_id,
+            chain_id,
+            turn_text,
+            turn_index,
+            memory_group_id=mg_resolved,
+            project_id=str(payload.get("project_id") or chain.get("project_id") or ""),
+        )
+        cards = [
+            c for c in CardStore(config).list_all()
+            if str(c.get("chain_id") or "") == chain_id
+            and str(c.get("segment_group") or "") == f"live:{conv_id}"
+        ]
+        logger.info(
+            "live-slice force: conv=%s cards=%d last=%s",
+            conv_id[:12], len(cards), saved,
+        )
+        return _ok({
+            "card_id": saved,
+            "card_count": len(cards),
+            "nodes_sliced": len(nodes),
+        })
     except Exception as e:
         logger.exception("force_live_slice failed")
         return _err(f"live-slice error: {e}", 500)

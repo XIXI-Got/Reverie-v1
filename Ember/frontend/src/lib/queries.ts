@@ -21,6 +21,7 @@ export const queryKeys = {
     q?.trim() ? (['conversations', q.trim()] as const) : (['conversations'] as const),
   conversation: (id: string) => ['conversation', id] as const,
   memoryGroups: ['memory-groups'] as const,
+  projects: ['projects'] as const,
   defaultLiveGroup: ['memory-groups', 'default-live'] as const,
   surfacingSettings: ['surfacing-settings'] as const,
   status: ['status'] as const,
@@ -82,6 +83,15 @@ export function useMemoryGroupsQuery(enabled = true) {
     queryFn: () => api.listMemoryGroups(),
     enabled,
     select: data => data.groups || [],
+  })
+}
+
+export function useProjectsQuery(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.projects,
+    queryFn: () => api.listProjects(),
+    enabled,
+    select: data => data.projects || [],
   })
 }
 

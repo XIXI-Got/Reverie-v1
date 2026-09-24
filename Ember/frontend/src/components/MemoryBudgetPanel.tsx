@@ -45,8 +45,9 @@ export function MemoryBudgetPanel() {
     return <div className="loading-text">{t('common.loading')}</div>
   }
 
-  const memorySharePct = Math.round(settings.memory_share * 100)
+  const memorySharePct = Math.round(settings.memory_share * 10) * 10
   const approxTokens = settings.memory_budget_resolved
+  const softCap = settings.memory_budget_soft_cap ?? Math.round(approxTokens * 1.05)
 
   return (
     <div className="memory-budget-panel" id="memory-budget-panel">
@@ -75,18 +76,22 @@ export function MemoryBudgetPanel() {
         <span className="theme-tune-label">{t('config.budgetMemorySharePct')}</span>
         <input
           type="range"
-          min={0.05}
-          max={0.85}
-          step={0.01}
+          min={0.1}
+          max={0.8}
+          step={0.1}
           value={settings.memory_share}
           disabled={saving}
-          onChange={e => setSettings({ ...settings, memory_share: parseFloat(e.target.value) })}
-          onMouseUp={() => savePatch({ memory_share: settings.memory_share })}
-          onTouchEnd={() => savePatch({ memory_share: settings.memory_share })}
+          onChange={e => {
+            const snapped = Math.round(parseFloat(e.target.value) * 10) / 10
+            setSettings({ ...settings, memory_share: snapped })
+          }}
+          onMouseUp={() => savePatch({ memory_share: Math.round(settings.memory_share * 10) / 10 })}
+          onTouchEnd={() => savePatch({ memory_share: Math.round(settings.memory_share * 10) / 10 })}
         />
         <span className="theme-tune-val">{memorySharePct}%</span>
       </label>
       <p className="config-hint">{t('config.budgetShareHelper', { pct: memorySharePct, tokens: approxTokens })}</p>
+      <p className="config-hint">{t('config.budgetSoftCapHint', { soft: softCap, nominal: approxTokens })}</p>
 
       <label className="theme-tune-row">
         <span className="theme-tune-label">{t('config.budgetSurfaceTier')}</span>

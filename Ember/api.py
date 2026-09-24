@@ -55,12 +55,15 @@ from routers import (
     chat,
     context,
     demo,
+    experiments,
     health,
     host_vault,
     ingest,
     maintenance,
     memories,
     network,
+    lab,
+    projects,
     session,
     settings,
     vault,
@@ -147,6 +150,13 @@ async def lifespan(app: FastAPI):
         await embedding_engine.ensure_write_worker_started()
     except Exception as e:
         logger.warning(f"Embedding write worker start skipped: {e}")
+    # P0-2: periodic backfill scan for pending/failed live-card annotations
+    try:
+        from live_card_annotate import backfill_scheduler
+
+        await backfill_scheduler.ensure_started()
+    except Exception as e:
+        logger.warning(f"Live annotate backfill start skipped: {e}")
     yield
     from bg_tasks import cancel_background_tasks
 
@@ -159,6 +169,12 @@ async def lifespan(app: FastAPI):
             await coro
         except Exception as e:
             logger.warning("%s shutdown error: %s", name, e)
+    try:
+        from live_card_annotate import backfill_scheduler
+
+        await backfill_scheduler.stop()
+    except Exception as e:
+        logger.warning("live annotate backfill shutdown error: %s", e)
     try:
         await cancel_background_tasks()
     except Exception as e:
@@ -240,6 +256,9 @@ for _router in (
     vault.router,
     chat.router,
     context.router,
+    experiments.router,
+    projects.router,
+    lab.router,
 ):
     app.include_router(_router)
 

@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import os
+import re
 import sqlite3
 import asyncio
 from dataclasses import dataclass
@@ -71,6 +72,10 @@ class EmberEmbeddingStore:
 
         chunk_cfg = config.get("chunk", {})
         self.embedding_truncate_chars = int(chunk_cfg.get("embedding_chunk_tokens", 512))
+
+        # 摘要分句子向量（整卡 + 分句取 max 融合）：开关在 surfacing 段
+        surf_cfg = config.get("surfacing", {}) or {}
+        self.summary_split_enabled = bool(surf_cfg.get("emb_summary_split", False))
 
         # --- Ollama detection ---
         self._embeddings_url = self._resolve_embeddings_url(self.base_url)
@@ -321,6 +326,39 @@ class EmberEmbeddingStore:
         except Exception as e:
             logger.warning(f"EmberEmbeddingStore generate_and_store failed for {item_id}: {e}")
             return False
+
+    _SUMMARY_SPLIT_RE = re.compile(r"[。；;！!？?\n]+")
+    SUMMARY_SPLIT_SEP = "#s"
+
+    @classmethod
+    def split_summary_sentences(cls, summary: str) -> list[str]:
+        """Split a card summary into sentence chunks for sub-vector indexing."""
+        return [p.strip() for p in cls._SUMMARY_SPLIT_RE.split(summary or "") if p.strip()]
+
+    @classmethod
+    def summary_item_id(cls, card_id: str, idx: int) -> str:
+        return f"{card_id}{cls.SUMMARY_SPLIT_SEP}{idx}"
+
+    @classmethod
+    def card_id_from_summary_item(cls, item_id: str) -> str | None:
+        if cls.SUMMARY_SPLIT_SEP not in item_id:
+            return None
+        return item_id.split(cls.SUMMARY_SPLIT_SEP, 1)[0]
+
+    async def store_card_vectors(self, card_id: str, card_text: str, summary_text: str) -> int:
+        """Store whole-card vector + (optional) per-sentence summary vectors.
+
+        Returns number of vectors stored.
+        """
+        n = 0
+        if card_text and card_text.strip():
+            if await self.generate_and_store(card_id, "card", card_text):
+                n += 1
+        if self.summary_split_enabled:
+            for i, s in enumerate(self.split_summary_sentences(summary_text)):
+                if await self.generate_and_store(self.summary_item_id(card_id, i), "summary", s):
+                    n += 1
+        return n
 
     # ---------------------------------------------------------
     # Async write queue (lightweight)

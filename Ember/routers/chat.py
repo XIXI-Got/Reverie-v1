@@ -48,27 +48,31 @@ async def create_conversation(payload: dict = Body(default={})):
         if raw_group_ids is not None and isinstance(raw_group_ids, list):
             memory_group_ids = [str(x).strip() for x in raw_group_ids if str(x).strip()] or []
 
+        mode = str(payload.get("mode") or "chat").strip().lower()
+        project_id = str(payload.get("project_id") or "").strip()
+        create_kwargs = {
+            "title": title_s,
+            "memory_group_ids": memory_group_ids,
+            "mode": mode,
+            "project_id": project_id,
+        }
+
         if raw_segments and isinstance(raw_segments, list):
             segment_groups = [str(x).strip() for x in raw_segments if str(x).strip()]
             conv = await conversation_store.create(
-                title=title_s,
                 seeded_segment_groups=segment_groups,
-                memory_group_ids=memory_group_ids,
+                **create_kwargs,
             )
         else:
             raw_ids = payload.get("card_ids") or payload.get("seeded_card_ids")
             if raw_ids and isinstance(raw_ids, list):
                 card_ids = [str(x).strip() for x in raw_ids if str(x).strip()]
                 conv = await conversation_store.create(
-                    title=title_s,
                     seeded_card_ids=card_ids,
-                    memory_group_ids=memory_group_ids,
+                    **create_kwargs,
                 )
             else:
-                conv = await conversation_store.create(
-                    title=title_s,
-                    memory_group_ids=memory_group_ids,
-                )
+                conv = await conversation_store.create(**create_kwargs)
         return _ok(conv)
     except Exception as e:
         logger.exception("create_conversation failed")
@@ -88,6 +92,13 @@ async def get_conversation(conversation_id: str):
 @router.delete("/api/conversations/{conversation_id}")
 async def delete_conversation(conversation_id: str):
     try:
+        # P0-1 v2：删除前先 flush 未切尾部（keep_recent 尾部不丢）
+        try:
+            from live_card_bridge import flush_tail
+
+            await flush_tail(conversation_id, config)
+        except Exception as e:
+            logger.debug("flush_tail on delete skipped: %s", e)
         ok = await conversation_store.delete(conversation_id)
         if not ok:
             return _err("conversation not found", 404)
@@ -111,6 +122,20 @@ async def patch_conversation(conversation_id: str, payload: dict = Body(...)):
                 return _err("conversation not found", 404)
             return _ok(conv)
 
+        if "mode" in payload or "project_id" in payload:
+            mode = payload["mode"] if "mode" in payload else None
+            project_id = payload["project_id"] if "project_id" in payload else None
+            if mode is not None and str(mode).strip().lower() not in ("chat", "project"):
+                return _err("mode must be chat or project", 422)
+            conv = await conversation_store.update_project_binding(
+                conversation_id,
+                mode=None if mode is None else str(mode),
+                project_id=None if project_id is None else str(project_id),
+            )
+            if not conv:
+                return _err("conversation not found", 404)
+            return _ok(conv)
+
         settings = {}
         if "show_thinking" in payload:
             settings["show_thinking"] = bool(payload["show_thinking"])
@@ -129,7 +154,7 @@ async def patch_conversation(conversation_id: str, payload: dict = Body(...)):
                 return _err("conversation not found", 404)
             return _ok(conv)
         return _err(
-            "no supported fields in payload (title, show_thinking, depth, auto_surface, max_output_tokens)",
+            "no supported fields in payload (title, show_thinking, depth, auto_surface, max_output_tokens, mode, project_id)",
             422,
         )
     except Exception as e:
@@ -235,6 +260,7 @@ async def send_message(conversation_id: str, payload: dict = Body(...)):
             pass
 
     async def event_stream():
+        yield 'data: {"type":"status","phase":"llm_loading"}\n\n'
         async for line in deps.chat_engine.stream_reply(
             conversation_id,
             content,
@@ -255,3 +281,24 @@ async def send_message(conversation_id: str, payload: dict = Body(...)):
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post("/api/conversations/{conversation_id}/tool-markup-confirm")
+async def tool_markup_confirm(conversation_id: str, payload: dict = Body(...)):
+    """User confirms whether dumped tool markup should run as tools or stay as body."""
+    confirm_id = str(payload.get("confirm_id") or "").strip()
+    if not confirm_id:
+        return _err("confirm_id required", 422)
+    accept = bool(payload.get("accept"))
+    try:
+        result = await deps.chat_engine.resolve_tool_markup_confirm(
+            conversation_id,
+            confirm_id,
+            accept=accept,
+        )
+        return _ok(result)
+    except ValueError as e:
+        return _err(str(e), 404)
+    except Exception as e:
+        logger.exception("tool_markup_confirm failed")
+        return _err(f"tool-markup-confirm error: {e}", 500)

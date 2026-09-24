@@ -1,0 +1,13 @@
+{
+  "name": "dsh-desktop-widget",
+  "version": "0.1.0",
+  "description": "Transparent always-on-top desktop widget for the DeepSeek Harness GUI",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^43.4.0"
+  }
+}

@@ -74,23 +74,34 @@ class DecayEngine:
         subjective_time: Optional["SubjectiveTimeEngine"] = None,
         dedup_engine: Optional["DedupEngine"] = None,
     ):
-        # --- Load decay parameters / 加载衰减参数 ---
-        decay_cfg = config.get("decay", {})
+        self.bucket_mgr = bucket_mgr
+        self.dedup_engine = dedup_engine
+        self.subjective_time = subjective_time
+
+        # Engagement tracking
+        self.engagement_stats: dict[str, dict] = {}
+        self._engagement_dirty = False
+        self._engagement_lock = asyncio.Lock()
+
+        # --- Background task control / 后台任务控制 ---
+        self._task: asyncio.Task | None = None
+        self._running = False
+        self._apply_decay_config(config)
+
+    def _apply_decay_config(self, config: dict) -> None:
+        """Copy curve params from config onto this live instance."""
+        decay_cfg = (config or {}).get("decay", {}) or {}
         self.decay_lambda = decay_cfg.get("lambda", 0.05)
         self.threshold = decay_cfg.get("threshold", 0.3)
         self.check_interval = decay_cfg.get("check_interval_hours", 24)
-        self.subjective_time = subjective_time
+        self.skip_startup = bool(decay_cfg.get("skip_startup_cycle", False))
 
-        # --- Emotion weight params (continuous arousal coordinate) ---
-        # --- 情感权重参数（基于连续 arousal 坐标）---
-        emotion_cfg = decay_cfg.get("emotion_weights", {})
+        emotion_cfg = decay_cfg.get("emotion_weights", {}) or {}
         self.emotion_base = emotion_cfg.get("base", 1.0)
         self.arousal_boost = emotion_cfg.get("arousal_boost", 0.8)
 
-        # Phase 6: domain-specific overrides (e.g. news lambda=0.15 for faster forgetting of external knowledge)
         self.domain_overrides = decay_cfg.get("domain_overrides", {}) or {}
 
-        # ── Reverie v2: Adaptive Lambda config ──────────────────
         ad_cfg = decay_cfg.get("adaptive", {}) or {}
         self.adaptive_enabled = bool(ad_cfg.get("enabled", True))
         self.base_domain_multipliers: dict[str, float] = {
@@ -106,18 +117,14 @@ class DecayEngine:
         self.richness_short_multiplier = float(ad_cfg.get("richness_short_multiplier", 0.8))
         self.richness_long_multiplier = float(ad_cfg.get("richness_long_multiplier", 0.6))
 
-        # Engagement tracking
-        self.engagement_stats: dict[str, dict] = {}
-        self._engagement_dirty = False
-        self._engagement_lock = asyncio.Lock()
-
-        self.bucket_mgr = bucket_mgr
-        self.dedup_engine = dedup_engine
-
-        # --- Background task control / 后台任务控制 ---
-        self._task: asyncio.Task | None = None
-        self._running = False
-        self.skip_startup = bool(decay_cfg.get("skip_startup_cycle", False))
+    def reload_params(self, config: dict) -> None:
+        """Hot-reload curve params without stopping the 24h archive loop."""
+        old_lambda = self.decay_lambda
+        self._apply_decay_config(config)
+        logger.info(
+            "DecayEngine params reloaded lambda %s -> %s (loop running=%s)",
+            old_lambda, self.decay_lambda, self._running,
+        )
 
     @property
     def is_running(self) -> bool:

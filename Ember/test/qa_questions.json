@@ -1,0 +1,3302 @@
+[
+  {
+    "qa_id": "Q001",
+    "category": "single-hop",
+    "question": "沈砚和陆衍是怎么认识的？在一起多久了？",
+    "answer": "大学认识的，恋爱四年。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_01",
+        "month": "M1",
+        "turn": 51,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M4",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q002",
+    "category": "single-hop",
+    "question": "沈砚养的狗是什么品种？多大了？",
+    "answer": "柯基，四岁。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_02",
+        "month": "M1",
+        "turn": 25,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M4",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q003",
+    "category": "single-hop",
+    "question": "顾明澜的女朋友叫什么名字？做什么工作？",
+    "answer": "叫林知夏，画插画的。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_03",
+        "month": "M1",
+        "turn": 38,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_03",
+        "month": "M1",
+        "turn": 39,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M4",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q004",
+    "category": "single-hop",
+    "question": "王教授给沈砚派了什么新项目？",
+    "answer": "一个单细胞相关的新项目。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_04",
+        "month": "M1",
+        "turn": 17,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M4",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q005",
+    "category": "single-hop",
+    "question": "沈砚今年一开始在纠结一个什么选择？",
+    "answer": "继续做博士后，还是去外面公司，还没想清楚。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_05",
+        "month": "M1",
+        "turn": 68,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M4",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q006",
+    "category": "single-hop",
+    "question": "陈嘉树建议沈砚考虑哪方面的机会？",
+    "answer": "建议她去工作，说后端还缺人。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_01",
+        "month": "M2",
+        "turn": 8,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_01",
+        "month": "M2",
+        "turn": 9,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M5",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q007",
+    "category": "single-hop",
+    "question": "四月中旬苏晚转到了什么工作？",
+    "answer": "已经转到药企做临床数据。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_02",
+        "month": "M2",
+        "turn": 37,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M5",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q008",
+    "category": "multi-hop",
+    "question": "沈砚的父母住在哪里？分别做什么工作？",
+    "answer": "住在苏州；父亲以前教中学物理、已退休；母亲是护士。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_03",
+        "month": "M4",
+        "turn": 13,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_03",
+        "month": "M2",
+        "turn": 46,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_03",
+        "month": "M2",
+        "turn": 77,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M5",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q009",
+    "category": "single-hop",
+    "question": "沈砚自学了哪些技术？",
+    "answer": "自己看官方文档、跑了个很浅的教程，碰了一点 Docker 和 SQL。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_04",
+        "month": "M2",
+        "turn": 30,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_04",
+        "month": "M2",
+        "turn": 41,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_04",
+        "month": "M2",
+        "turn": 23,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M5",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q010",
+    "category": "single-hop",
+    "question": "四月初陆衍为什么加班很多？",
+    "answer": "接了一个新的项目，甲方爱改图。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_05",
+        "month": "M2",
+        "turn": 4,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M5",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q011",
+    "category": "single-hop",
+    "question": "沈砚复现一篇论文流程时遇到了什么问题？",
+    "answer": "按论文的过滤阈值走，细胞少了一截，图画出来和论文里的细胞簇对不上。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_02",
+        "month": "M3",
+        "turn": 7,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M6",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q012",
+    "category": "single-hop",
+    "question": "顾小满实验卡住时，想让沈砚帮她什么？",
+    "answer": "想让她看数据。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_04",
+        "month": "M3",
+        "turn": 8,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M6",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q013",
+    "category": "single-hop",
+    "question": "沈砚回苏州看父母时，和家人聊到了什么？",
+    "answer": "聊到了买房的事。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_01",
+        "month": "M4",
+        "turn": 49,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_01",
+        "month": "M4",
+        "turn": 50,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M7",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q014",
+    "category": "single-hop",
+    "question": "年糕六月份为什么闹肚子？",
+    "answer": "换粮了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_03",
+        "month": "M4",
+        "turn": 14,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M7",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q015",
+    "category": "single-hop",
+    "question": "沈砚和陆衍讨论买房的结论是什么？",
+    "answer": "两个人达成一致：上海房价太高，现在负担不起，先租着。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_04",
+        "month": "M4",
+        "turn": 76,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M7",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q016",
+    "category": "single-hop",
+    "question": "沈砚用 Seurat 跑大矩阵时出了什么问题？",
+    "answer": "矩阵太大，内存爆了，数据对象没了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_01",
+        "month": "M5",
+        "turn": 16,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M8",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q017",
+    "category": "single-hop",
+    "question": "沈砚用什么工具来管理分析脚本？",
+    "answer": "用 Git 管分析脚本。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_02",
+        "month": "M5",
+        "turn": 35,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M8",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q018",
+    "category": "single-hop",
+    "question": "江澈经常问沈砚什么？",
+    "answer": "常问 Python。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_03",
+        "month": "M5",
+        "turn": 40,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M8",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q019",
+    "category": "single-hop",
+    "question": "组里有人发了篇不错的文章时，沈砚是什么感受？",
+    "answer": "有点羡慕。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_05",
+        "month": "M5",
+        "turn": 55,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M8",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q020",
+    "category": "single-hop",
+    "question": "沈砚八月份邮箱里收到了什么？她点开里面的链接了吗？",
+    "answer": "收到公司的面试邀约，链接没点开。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M6_01",
+        "month": "M6",
+        "turn": 17,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M9",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q021",
+    "category": "single-hop",
+    "question": "苏晚劝沈砚去工作时，跟她说了什么？",
+    "answer": "劝她去工作，说药企待遇能看明白，下班就是下班。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M6_03",
+        "month": "M6",
+        "turn": 43,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M9",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q022",
+    "category": "single-hop",
+    "question": "顾明澜和林知夏在计划什么？",
+    "answer": "在计划领养一个孩子。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M7_02",
+        "month": "M7",
+        "turn": 36,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M10",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q023",
+    "category": "single-hop",
+    "question": "沈砚把生信流程整理成了什么？",
+    "answer": "整理成了一个工具包，收进 src 目录。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_01",
+        "month": "M8",
+        "turn": 2,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M11",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q024",
+    "category": "single-hop",
+    "question": "沈砚投稿后收到了什么反馈？",
+    "answer": "收到审稿意见，要改很多。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_02",
+        "month": "M8",
+        "turn": 10,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M11",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q025",
+    "category": "single-hop",
+    "question": "沈砚在犹豫要不要给开源包挂什么？",
+    "answer": "犹豫要不要挂导师的名字，作者那一栏空着。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_05",
+        "month": "M8",
+        "turn": 54,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M11",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q026",
+    "category": "single-hop",
+    "question": "顾小满出结果之后，她们做了什么庆祝？",
+    "answer": "茶水间一起吃蛋糕。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M9_01",
+        "month": "M9",
+        "turn": 25,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q027",
+    "category": "single-hop",
+    "question": "十二月份年糕怎么了？沈砚怎么应对？",
+    "answer": "它吐了、几乎没吃，沈砚请假带它去看。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M10_02",
+        "month": "M10",
+        "turn": 44,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q028",
+    "category": "single-hop",
+    "question": "沈砚的文章是什么时候重投的？",
+    "answer": "十二月，最后一条改完之后点了重投。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M10_01",
+        "month": "M10",
+        "turn": 61,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_01",
+        "month": "M10",
+        "turn": 62,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q029",
+    "category": "single-hop",
+    "question": "沈砚过年回了哪里？家人又问了什么？",
+    "answer": "回苏州过年；早饭时妈妈问还不打算把婚事定下来。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M11_01",
+        "month": "M11",
+        "turn": 2,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_01",
+        "month": "M11",
+        "turn": 45,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q030",
+    "category": "single-hop",
+    "question": "沈砚二月份做了一个什么职业决定？",
+    "answer": "眼下先不去公司工作，打算先在研究所把博士后读完。不是一定要做一辈子学术，只是想先把博士后这段旅程走完。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M12_01",
+        "month": "M12",
+        "turn": 46,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q031",
+    "category": "temporal",
+    "question": "沈砚第一次开始纠结「继续学术还是去工作」，是在哪个月？",
+    "answer": "三月份。江澈问她以后是一直留在所里做博后，还是出去找工作，她说还没想好。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_05",
+        "month": "M1",
+        "turn": 68,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M6",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q032",
+    "category": "temporal",
+    "question": "沈砚最终决定「继续博士后」是在哪个月？",
+    "answer": "二月份。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M12_01",
+        "month": "M12",
+        "turn": 46,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q033",
+    "category": "temporal",
+    "question": "沈砚收到面试邀约，是在「复现论文踩坑」之前还是之后？",
+    "answer": "之后。复现踩坑在五月，收到邀约在八月。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_02",
+        "month": "M3",
+        "turn": 7,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_01",
+        "month": "M6",
+        "turn": 17,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M9",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q034",
+    "category": "temporal",
+    "question": "年糕这一年身体出过几次问题？分别是什么时候？",
+    "answer": "两次：六月换粮闹肚子，十二月吐了请假去看。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_03",
+        "month": "M4",
+        "turn": 14,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_02",
+        "month": "M10",
+        "turn": 44,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q035",
+    "category": "temporal",
+    "question": "沈砚的文章从投稿到重投，中间隔了多久？",
+    "answer": "大约两个多月。九月底收到审稿意见，十二月改完才重投。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_02",
+        "month": "M8",
+        "turn": 10,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_01",
+        "month": "M10",
+        "turn": 62,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q036",
+    "category": "temporal",
+    "question": "顾小满的实验从「卡住」到「出结果」，中间跨了多久？",
+    "answer": "从五月卡住，到十一月出结果，跨了半年多。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_04",
+        "month": "M3",
+        "turn": 8,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_01",
+        "month": "M9",
+        "turn": 22,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q037",
+    "category": "temporal",
+    "question": "沈砚和陆衍第一次聊到「结婚」，是什么时候？",
+    "answer": "九月份，出门前聊结婚，两边都说不急。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M7_01",
+        "month": "M7",
+        "turn": 47,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q038",
+    "category": "temporal",
+    "question": "沈砚烧退之后出去跑，是在哪个月？",
+    "answer": "九月份，烧退了，出去跑了很短的一段。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M7_05",
+        "month": "M7",
+        "turn": 10,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q039",
+    "category": "temporal",
+    "question": "沈砚的妈妈身体，从出问题到好转，分别是什么时候？",
+    "answer": "七月妈妈拿复查单、她担心；一月过年看见妈妈走路利落，身体好多了，菜场还能砍价。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_05",
+        "month": "M4",
+        "turn": 59,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_03",
+        "month": "M11",
+        "turn": 40,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q040",
+    "category": "temporal",
+    "question": "沈砚天热跑不动去游泳，是在哪个月？",
+    "answer": "七月份。天热跑到街口就折返，去泳池游了二十多分钟。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_06",
+        "month": "M4",
+        "turn": 104,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M6",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q041",
+    "category": "temporal",
+    "question": "沈砚和陆衍视频拜年，是在哪个月？",
+    "answer": "一月份，大年初一。妈妈催她给陆衍打个视频电话，说拜年该给到的问候都得送到。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M11_02",
+        "month": "M11",
+        "turn": 67,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q042",
+    "category": "temporal",
+    "question": "沈砚「突然有到了某个阶段的感慨」是在什么时候？",
+    "answer": "九月份，在地铁里忽然觉得自己到了某个阶段。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M7_03",
+        "month": "M7",
+        "turn": 58,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q043",
+    "category": "temporal",
+    "question": "沈砚和陈嘉树、苏晚的那次聚会，是在哪个月？",
+    "answer": "十一月份。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M9_02",
+        "month": "M9",
+        "turn": 43,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q044",
+    "category": "temporal",
+    "question": "沈砚开始用 Git 管脚本，是在哪个月？",
+    "answer": "七月份。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_02",
+        "month": "M5",
+        "turn": 35,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M9",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q045",
+    "category": "temporal",
+    "question": "沈砚自学 Docker，是在哪个月？",
+    "answer": "四月份。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_04",
+        "month": "M2",
+        "turn": 41,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M7",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q046",
+    "category": "temporal",
+    "question": "沈砚注意到江澈把质量控制写成函数、比春天像人话多了，是哪个月？",
+    "answer": "九月份。江澈把质量控制写成函数，比春天像人话多了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_04",
+        "month": "M8",
+        "turn": 7,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M11",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q047",
+    "category": "temporal",
+    "question": "沈砚第一次回苏州看父母，是几月？",
+    "answer": "七月份。七月一日早上走的。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_01",
+        "month": "M4",
+        "turn": 47,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M8",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q048",
+    "category": "temporal",
+    "question": "年糕在阳台追光，是哪个月？",
+    "answer": "十一月份。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M9_05",
+        "month": "M9",
+        "turn": 15,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q049",
+    "category": "temporal",
+    "question": "组里有人发文章、沈砚有点羡慕，是在哪个月？",
+    "answer": "七月份。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_05",
+        "month": "M5",
+        "turn": 55,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M9",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q050",
+    "category": "temporal",
+    "question": "沈砚最终提交年终表是在哪个月？",
+    "answer": "十二月份。下午提交了，系统显示已提交。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M10_03",
+        "month": "M10",
+        "turn": 22,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q051",
+    "category": "temporal",
+    "question": "林知夏单独问沈砚「养狗和养小孩能不能一起考虑」，是在哪个月？",
+    "answer": "九月份。林知夏单独问养狗和养小孩能不能一起考虑。沈砚说年糕已经够费心了，养小孩可不像再多养一条狗；林知夏说懂，只是怕自己把生育这件事理想化了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M7_02",
+        "month": "M7",
+        "turn": 70,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q052",
+    "category": "temporal",
+    "question": "沈砚「回头看过去一年觉得有长进」是在哪个月？",
+    "answer": "二月份。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M12_03",
+        "month": "M12",
+        "turn": 32,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q053",
+    "category": "temporal",
+    "question": "沈砚「许了跟科研和健康有关的愿望」是在什么时候？",
+    "answer": "一月过年的时候。科研做稳、健康少熬。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M11_05",
+        "month": "M11",
+        "turn": 72,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q054",
+    "category": "temporal",
+    "question": "沈砚整理开源包，和收到投稿审稿意见，哪个更早？",
+    "answer": "整理包更早。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_01",
+        "month": "M8",
+        "turn": 2,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M8_02",
+        "month": "M8",
+        "turn": 10,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M11",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q055",
+    "category": "temporal",
+    "question": "沈砚用胶片机拍窗外晾衣杆，是在哪个月？",
+    "answer": "三月份。用老海鸥拍过窗外晾衣杆，后来送去洗了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 86,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q056",
+    "category": "multi-hop",
+    "question": "在沈砚的职业选择上，有哪些人给过她建议？分别大致怎么说的？",
+    "answer": "陈嘉树建议去工作、看后端；苏晚劝她去工作、说工作下班就是下班；陆衍说去或不去都支持。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_01",
+        "month": "M2",
+        "turn": 9,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_03",
+        "month": "M6",
+        "turn": 43,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_04",
+        "month": "M6",
+        "turn": 66,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q057",
+    "category": "multi-hop",
+    "question": "沈砚这一年在技术上自学或接触了哪些东西？",
+    "answer": "四月看过 Docker 官方说明、跑过很浅的教程；补过一点 SQL；七月开始用 Git 管脚本。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_04",
+        "month": "M2",
+        "turn": 30,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_04",
+        "month": "M2",
+        "turn": 41,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_04",
+        "month": "M2",
+        "turn": 23,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M5_02",
+        "month": "M5",
+        "turn": 35,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q058",
+    "category": "multi-hop",
+    "question": "陆衍是做什么的？这一年他的工作状态如何？",
+    "answer": "做建筑；这一年赶项目、改图多。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_01",
+        "month": "M1",
+        "turn": 26,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_05",
+        "month": "M2",
+        "turn": 4,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q059",
+    "category": "multi-hop",
+    "question": "沈砚的父母是什么情况（住址、职业、身体）？",
+    "answer": "住在苏州；父亲教过中学物理、已退休，母亲是护士；妈妈六月身体有小毛病，一月过年时走路利落些。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_03",
+        "month": "M4",
+        "turn": 13,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_03",
+        "month": "M2",
+        "turn": 46,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_03",
+        "month": "M2",
+        "turn": 77,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_05",
+        "month": "M4",
+        "turn": 59,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_03",
+        "month": "M11",
+        "turn": 40,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q060",
+    "category": "multi-hop",
+    "question": "年糕这一年的健康状况经历了哪些？",
+    "answer": "肠胃一直敏感；六月换粮闹肚子；十二月吐了请假去看。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_02",
+        "month": "M1",
+        "turn": 4,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_03",
+        "month": "M4",
+        "turn": 14,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_02",
+        "month": "M10",
+        "turn": 44,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q061",
+    "category": "multi-hop",
+    "question": "顾明澜和林知夏是谁？沈砚和她们这一年有哪些往来？",
+    "answer": "顾明澜是以前一起做事的、做数据的；女朋友叫林知夏，画插画的；九月两人说在计划领养一个孩子。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_03",
+        "month": "M1",
+        "turn": 38,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_03",
+        "month": "M1",
+        "turn": 39,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M7_02",
+        "month": "M7",
+        "turn": 36,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q062",
+    "category": "multi-hop",
+    "question": "沈砚的单细胞项目这一年的进展是怎样的？",
+    "answer": "三月王教授派了单细胞项目；五月还在做差异分析和批次。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_04",
+        "month": "M1",
+        "turn": 17,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M3_01",
+        "month": "M3",
+        "turn": 1,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M3_01",
+        "month": "M3",
+        "turn": 2,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q063",
+    "category": "multi-hop",
+    "question": "从关于「实验可重复性」讨论上看，沈砚对科研态度是什么？从「同组人发文章」这个事件上看，沈砚对他人的成就感受是什么？",
+    "answer": "觉得实验也能跑通，有可重复性才算有效实验；看到组里有人发文章有点羡慕。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_03",
+        "month": "M3",
+        "turn": 27,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M5_05",
+        "month": "M5",
+        "turn": 55,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q064",
+    "category": "multi-hop",
+    "question": "沈砚和陆衍这一年聊「结婚/订婚」的结论是怎么变化的？",
+    "answer": "九月聊结婚都不急；十一月年前订婚没定；十二月说不用太早；二月她回了明年可以再考虑、不着急，订不订婚还是没定。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M7_01",
+        "month": "M7",
+        "turn": 47,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_04",
+        "month": "M9",
+        "turn": 65,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_04",
+        "month": "M10",
+        "turn": 75,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_02",
+        "month": "M12",
+        "turn": 39,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_02",
+        "month": "M12",
+        "turn": 40,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q065",
+    "category": "multi-hop",
+    "question": "陈嘉树这一年和沈砚聊了哪些事？",
+    "answer": "建议去工作、帮拆面试利弊、聊科研和工程技术栈。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_01",
+        "month": "M2",
+        "turn": 8,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_01",
+        "month": "M2",
+        "turn": 9,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_02",
+        "month": "M6",
+        "turn": 26,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_02",
+        "month": "M6",
+        "turn": 27,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M5_04",
+        "month": "M5",
+        "turn": 65,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M5_04",
+        "month": "M5",
+        "turn": 66,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q066",
+    "category": "multi-hop",
+    "question": "苏晚这一年和沈砚有哪些交流？",
+    "answer": "转到药企做临床数据；劝沈砚去工作；十一月一起吃过家常菜。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_02",
+        "month": "M2",
+        "turn": 37,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_03",
+        "month": "M6",
+        "turn": 43,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_02",
+        "month": "M9",
+        "turn": 43,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q067",
+    "category": "multi-hop",
+    "question": "沈砚做开源包这件事，从开始到结束心理路程是什么？",
+    "answer": "开始时忽然觉得整理顺了能帮到别人、想开源；后来卡在作者署名，挂导师不像自己写的、不挂又怕不懂规矩。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_01",
+        "month": "M8",
+        "turn": 2,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M8_05",
+        "month": "M8",
+        "turn": 54,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q068",
+    "category": "multi-hop",
+    "question": "沈砚的投稿这件事，这一年经历了什么？",
+    "answer": "十月收到审稿意见要改很多；十二月最后一条改完后点了重投。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_02",
+        "month": "M8",
+        "turn": 10,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_01",
+        "month": "M10",
+        "turn": 62,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q069",
+    "category": "multi-hop",
+    "question": "顾小满是谁？沈砚和她有哪些日常往来？",
+    "answer": "组里的师妹。平时会探头问她周末是不是又只跟数据过；沈砚回苏州给她带过桂花糕；出结果后茶水间一起吃蛋糕。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_04",
+        "month": "M4",
+        "turn": 1,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M3_04",
+        "month": "M3",
+        "turn": 2,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M3_04",
+        "month": "M4",
+        "turn": 80,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_01",
+        "month": "M9",
+        "turn": 25,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q070",
+    "category": "multi-hop",
+    "question": "江澈是谁？沈砚和他的往来是怎样的？",
+    "answer": "组里的师弟。常问 Python；十月把质量控制写成函数，进步很快。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_03",
+        "month": "M4",
+        "turn": 3,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M5_03",
+        "month": "M5",
+        "turn": 40,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M8_04",
+        "month": "M8",
+        "turn": 7,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q071",
+    "category": "multi-hop",
+    "question": "王教授这一年和沈砚有哪些互动？",
+    "answer": "三月派了单细胞项目，后来建库延期、数据更晚；八月看图说方向对、边界再收一收；十月说这篇要写得像样，期望再加上十几条要改的意见。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_04",
+        "month": "M1",
+        "turn": 17,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_04",
+        "month": "M1",
+        "turn": 40,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_04",
+        "month": "M6",
+        "turn": 80,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M8_03",
+        "month": "M8",
+        "turn": 25,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q072",
+    "category": "multi-hop",
+    "question": "沈砚和陆衍在「买房」这件事上聊了什么？",
+    "answer": "回苏州时妈妈问起买房；回上海后和陆衍算过，上海贵，先租着。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_01",
+        "month": "M4",
+        "turn": 50,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_04",
+        "month": "M4",
+        "turn": 76,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q073",
+    "category": "multi-hop",
+    "question": "沈砚这一年对「去公司工作还是留下做学术」的想法是怎么一步步变化的？",
+    "answer": "三月纠结没想清楚；八月先做手头分块；十二月倾向先留下做学术；二月说出口先把博士后读完。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_05",
+        "month": "M1",
+        "turn": 68,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_05",
+        "month": "M6",
+        "turn": 81,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_05",
+        "month": "M10",
+        "turn": 84,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_05",
+        "month": "M10",
+        "turn": 85,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_01",
+        "month": "M12",
+        "turn": 46,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q074",
+    "category": "multi-hop",
+    "question": "这一年，沈砚在苏州和家人相处时发生了哪些事？",
+    "answer": "六月回苏州，妈妈问起买房、催婚，她烦；妈妈身体有小毛病；过年又问结婚，妈妈走路利落些；亲戚饭桌还问什么时候要孩子、爸妈以后谁养。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_01",
+        "month": "M4",
+        "turn": 50,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_02",
+        "month": "M4",
+        "turn": 53,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_05",
+        "month": "M4",
+        "turn": 59,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_01",
+        "month": "M11",
+        "turn": 45,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_03",
+        "month": "M11",
+        "turn": 40,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_04",
+        "month": "M11",
+        "turn": 54,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q075",
+    "category": "multi-hop",
+    "question": "沈砚这一年遇到了哪些技术/工具上的问题？是如何解决的？",
+    "answer": "Seurat 跑大矩阵内存爆了、脚本散在桌面没版本；后来用 Git 把分析脚本管起来，给自己留能退回去的版本。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_01",
+        "month": "M5",
+        "turn": 16,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M5_02",
+        "month": "M5",
+        "turn": 35,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q076",
+    "category": "multi-hop",
+    "question": "过年亲戚问生孩子和养老，沈砚怎么回的？她自己怎么想？",
+    "answer": "饭桌问什么时候要孩子、父母日后谁养老；她回目前还没有打算想孩子的事，养老等真到了那时候再说、先看他们自己过得好不好。她自己想的是：不是不打算生，只是不想被年龄催着仓促去生；愿意照顾父母，但不想从现在起就把自己捆绑在老家。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M11_04",
+        "month": "M11",
+        "turn": 54,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_04",
+        "month": "M11",
+        "turn": 56,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_04",
+        "month": "M11",
+        "turn": 58,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q077",
+    "category": "multi-hop",
+    "question": "陆衍这一年在工地上遇到过哪些事？",
+    "answer": "工地现场实际完工的成果常和他绘制的图纸对不上；衬衫被汗湿透贴在后背，说工地上的烈日远比图纸上的阴影难熬。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_05",
+        "month": "M4",
+        "turn": 6,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_05",
+        "month": "M6",
+        "turn": 4,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q078",
+    "category": "multi-hop",
+    "question": "顾小满这一年实验上经历了什么？",
+    "answer": "五月实验卡住，信号太弱；九月扩增条带清楚些；十一月出结果，对照齐了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_04",
+        "month": "M3",
+        "turn": 8,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M7_04",
+        "month": "M7",
+        "turn": 12,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_01",
+        "month": "M9",
+        "turn": 22,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q079",
+    "category": "multi-hop",
+    "question": "沈砚这一年工作上（科研）遇到了哪些压力？",
+    "answer": "复现论文图不像；导师要写得像样，审稿意见要改很多。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_02",
+        "month": "M3",
+        "turn": 7,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M8_03",
+        "month": "M8",
+        "turn": 25,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M8_02",
+        "month": "M8",
+        "turn": 10,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 60
+    }
+  },
+  {
+    "qa_id": "Q080",
+    "category": "multi-hop",
+    "question": "沈砚收到那封公司面试邀约之后，后来怎样了？",
+    "answer": "八月收到后暂时没想好要不要接，没准备好、怕答不上来，所以先放着，先把手头分块做成能看的图；十二月陈嘉树又把招聘链接递过来，她只看了标题，还是没接。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M6_01",
+        "month": "M6",
+        "turn": 17,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_05",
+        "month": "M6",
+        "turn": 81,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_01",
+        "month": "M10",
+        "turn": 84,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q081",
+    "category": "open-domain",
+    "question": "沈砚这一年做事方式和心态，发生了怎样的变化？",
+    "answer": "做事上，以前常先让自己看起来在忙，忙完才回头想这事有没有价值；现在会先把能走通的步骤写下来，再照着做，让工作跟着计划走，觉得有一点长进。心态上，以前会为填满时间学用不上的东西、把师妹的实验揽到自己桌上，这一年有些事停住了；她拿「少做蠢事」回头看，也说不清自己到底进步了多少。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M12_03",
+        "month": "M12",
+        "turn": 32,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_03",
+        "month": "M12",
+        "turn": 34,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q082",
+    "category": "open-domain",
+    "question": "沈砚住在哪里？房子是买的还是租的？",
+    "answer": "租住在浦东。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_08",
+        "month": "M1",
+        "turn": 2,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q083",
+    "category": "open-domain",
+    "question": "沈砚是个什么样性格的人？",
+    "answer": "较真，听不得把复现当成多此一举，也怕自己再变回敷衍将就；会跟表格条条框框较劲，宁可成果栏空着也不虚构一份充实的总结；以前急脾气，后来收回来了，看起来温和其实是收着。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_03",
+        "month": "M3",
+        "turn": 27,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_03",
+        "month": "M10",
+        "turn": 2,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_03",
+        "month": "M10",
+        "turn": 13,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_03",
+        "month": "M12",
+        "turn": 33,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q084",
+    "category": "open-domain",
+    "question": "沈砚对「稳定」是怎么看的？",
+    "answer": "真正不安的是悬而未定、没有着落。博士后像还没走完的过渡，算不上真正稳定，但有个能继续做研究的落脚点；去公司也不是她向往的那种安稳，只是每个月收入有保障，心里能踏实一点。实操手感丢掉，去公司也能慢慢找回来。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_05",
+        "month": "M1",
+        "turn": 69,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q085",
+    "category": "open-domain",
+    "question": "沈砚喜欢怎么冲咖啡？",
+    "answer": "喜欢冲浅烘。水太烫会喝到后面又闷又苦，水温低一点就顺口。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_09",
+        "month": "M1",
+        "turn": 3,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q086",
+    "category": "open-domain",
+    "question": "沈砚对用AI写论文的看法是什么？",
+    "answer": "组里有人说引言可以先用AI写一版、稍微改改就能上交；她听完心里不安，本来结果就很难复现，再拿AI写的文字交上去，别人更对不上。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M8_06",
+        "month": "M8",
+        "turn": 41,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q087",
+    "category": "open-domain",
+    "question": "沈砚这一年的主要社交关系有哪些人？",
+    "answer": "陆衍、父母、陈嘉树、苏晚、顾明澜、林知夏、顾小满、江澈、王教授。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_01",
+        "month": "M1",
+        "turn": 51,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_03",
+        "month": "M2",
+        "turn": 46,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_01",
+        "month": "M2",
+        "turn": 8,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_02",
+        "month": "M2",
+        "turn": 37,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_03",
+        "month": "M1",
+        "turn": 38,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M3_04",
+        "month": "M3",
+        "turn": 8,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M5_03",
+        "month": "M5",
+        "turn": 40,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_04",
+        "month": "M1",
+        "turn": 17,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q088",
+    "category": "open-domain",
+    "question": "沈砚最终为什么决定要留下来做学术？",
+    "answer": "想来想去还是放不下做学术研究，不希望将来留下遗憾；所以眼下先不去公司，先在研究所把博士后读完，不是一定要做一辈子学术。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M12_01",
+        "month": "M12",
+        "turn": 46,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q089",
+    "category": "open-domain",
+    "question": "沈砚除了科研以外还在为哪些事情担心？",
+    "answer": "年糕、妈妈身体、去公司还是留下做学术。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M10_02",
+        "month": "M10",
+        "turn": 44,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_05",
+        "month": "M4",
+        "turn": 59,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_05",
+        "month": "M1",
+        "turn": 68,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q090",
+    "category": "open-domain",
+    "question": "沈砚这一年日常作息和出门活动上有哪些习惯？",
+    "answer": "几乎每天遛狗。作息不太稳，夜里常熬、早上起不来；九月烧退后试过把闹钟提前、出去跑很短一段，想把作息拉回来。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_02",
+        "month": "M1",
+        "turn": 4,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M7_05",
+        "month": "M7",
+        "turn": 10,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q091",
+    "category": "open-domain",
+    "question": "沈砚这一年是怎么跟年糕相处的？",
+    "answer": "年糕肠胃不好，她喂粮会盯着；它吐了不吃，她请假带它去看病；经常给它拍照，不配合、拍糊了她也开心。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_02",
+        "month": "M1",
+        "turn": 4,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_02",
+        "month": "M10",
+        "turn": 44,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_05",
+        "month": "M1",
+        "turn": 19,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q092",
+    "category": "open-domain",
+    "question": "沈砚在科研上有怎样的原则？",
+    "answer": "别人照着方法复刻不了，研究就作废了；不认同只要自己能跑出结果就够了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_03",
+        "month": "M3",
+        "turn": 27,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q093",
+    "category": "open-domain",
+    "question": "沈砚和陆衍平时是怎样相处的？",
+    "answer": "两个人都忙，晚上回来就在茶几边上碰一下，周末有空就一起走一段。他赶图晚归的时候，她倒杯水放旁边，不多问。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_01",
+        "month": "M1",
+        "turn": 51,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_05",
+        "month": "M2",
+        "turn": 4,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q094",
+    "category": "open-domain",
+    "question": "苏晚以药企能够「下班就是下班」这一点劝说她去公司工作，她是怎么想的？最终的决定是什么？",
+    "answer": "科研几乎没有真正意义上的下班，这句话戳中了她，盯着屏幕愣了好久。最终眼下先不去公司工作，先在研究所把博士后读完。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_02",
+        "month": "M2",
+        "turn": 37,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_03",
+        "month": "M6",
+        "turn": 43,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_01",
+        "month": "M12",
+        "turn": 46,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q095",
+    "category": "open-domain",
+    "question": "沈砚这一年的「成长/收获」体现在哪些方面？",
+    "answer": "让工作跟着计划走，好像有一点长进了。定了一个看得见的目标：做成其他人照着步骤就能成功复现的版本。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M12_03",
+        "month": "M12",
+        "turn": 32,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_04",
+        "month": "M12",
+        "turn": 8,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q096",
+    "category": "open-domain",
+    "question": "沈砚和朋友（陈嘉树、苏晚、顾明澜等）有哪些往来？",
+    "answer": "十一月和陈嘉树、苏晚吃了顿家常饭；陈嘉树帮她把面试邀约的利弊摊开；顾明澜她们说起打算领养孩子时，她听着，一时没接上话。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M9_02",
+        "month": "M9",
+        "turn": 43,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_02",
+        "month": "M6",
+        "turn": 32,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M7_02",
+        "month": "M7",
+        "turn": 36,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q097",
+    "category": "open-domain",
+    "question": "十二月那张年终表，沈砚填表的时候遇到了什么卡点，具体是怎么填写的？",
+    "answer": "卡点在生活板块不知科研以外写什么、成果板块空着怕虚构一份充实的年度总结、临交又犹豫。生活栏写下晨跑、做饭、养狗，又觉得不像年终汇报该呈现的；成果栏单细胞还在推进、审稿意见还没改完，达不到上报程度；项目、进行中、计划里写了继续手头的分析，日常只留一句概况，后来提交了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M10_03",
+        "month": "M10",
+        "turn": 12,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_03",
+        "month": "M10",
+        "turn": 13,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_03",
+        "month": "M10",
+        "turn": 21,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_03",
+        "month": "M10",
+        "turn": 22,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q098",
+    "category": "open-domain",
+    "question": "沈砚看过什么科幻片？陆衍对科幻片是什么看法？",
+    "answer": "想找好看懂、别太烧脑的科幻当消遣，选了《降临》，外星人主题，剧情门槛不高；陆衍不看这类型，说看不懂，自己用电脑看球赛，没有跟她抢电视。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_06",
+        "month": "M1",
+        "turn": 35,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "《降临》",
+        "降临"
+      ],
+      [
+        "科幻"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q099",
+    "category": "open-domain",
+    "question": "沈砚的胶片机是什么？除了拍年糕她还拍过什么？",
+    "answer": "一台老海鸥，快门有些卡顿。除了拍年糕，还拍过窗外的晾衣杆和半扇窗户，洗出来灰蒙蒙的她也喜欢。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 33,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 86,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 104,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q100",
+    "category": "open-domain",
+    "question": "沈砚这一年主要的生活琐事有哪些？（含照顾年糕的日常）",
+    "answer": "遛狗、晨跑、给年糕换粮、带年糕看病，加上回苏州过年、和朋友聚会、用胶片拍照。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_02",
+        "month": "M1",
+        "turn": 4,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M7_05",
+        "month": "M7",
+        "turn": 10,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_03",
+        "month": "M4",
+        "turn": 14,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M10_02",
+        "month": "M10",
+        "turn": 44,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_01",
+        "month": "M11",
+        "turn": 45,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_02",
+        "month": "M9",
+        "turn": 43,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_05",
+        "month": "M9",
+        "turn": 15,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q101",
+    "category": "open-domain",
+    "question": "沈砚和顾小满关系怎么样？",
+    "answer": "组里的师妹，亲近、有分寸，不算疏远。日常会笑、会塞吃的、出结果一起庆祝；她找沈砚看数据，沈砚帮看但不把活揽过来。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_04",
+        "month": "M4",
+        "turn": 1,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M3_04",
+        "month": "M3",
+        "turn": 15,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M9_01",
+        "month": "M9",
+        "turn": 25,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q102",
+    "category": "open-domain",
+    "question": "沈砚的爸爸这一年除了催婚，还跟她聊过什么？",
+    "answer": "下棋赢了两局会跟她报一声，嘱咐她安心专注自己的工作；回苏州下棋时故意让两步，说妈妈性格比较急躁，让她不要起争执，也不必事事都顺着。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_06",
+        "month": "M2",
+        "turn": 77,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_06",
+        "month": "M4",
+        "turn": 56,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q103",
+    "category": "open-domain",
+    "question": "初一沈砚和陆衍视频拜年，聊了什么、没聊什么？",
+    "answer": "他已经在他爸妈家，两边家长探头说了两句恭喜就把屏幕还回来；剩下问睡得好不好、年糕吃了没。新年想把手头的活好好做、少熬，他想把项目收一段、都慢一点。没提订婚，也没提去留。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M11_02",
+        "month": "M11",
+        "turn": 67,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_02",
+        "month": "M11",
+        "turn": 68,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_02",
+        "month": "M11",
+        "turn": 69,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q104",
+    "category": "open-domain",
+    "question": "沈砚对结婚和生育的看法是什么？",
+    "answer": "结婚不急，订不订还没定；生育不是不生，是不想被岁数逼着生。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M7_01",
+        "month": "M7",
+        "turn": 47,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_02",
+        "month": "M12",
+        "turn": 40,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_04",
+        "month": "M11",
+        "turn": 58,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q105",
+    "category": "open-domain",
+    "question": "江澈原来是学什么的？后来问过沈砚什么工具上的选择？",
+    "answer": "江澈原本学生物，转行来生信；他问沈砚 Scanpy 和 Seurat 二选一。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M5_06",
+        "month": "M5",
+        "turn": 2,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M5_06",
+        "month": "M5",
+        "turn": 8,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    }
+  },
+  {
+    "qa_id": "Q106",
+    "category": "association",
+    "question": "下班沿着马路往住处走，听见身旁路过的人闲聊，感慨人在一个地方长久居住下来，内心才会生出安稳的感觉。",
+    "answer": "会想到自己租住在浦东；和陆衍算过，上海买房太贵，先长期租着。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_08",
+        "month": "M1",
+        "turn": 2,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_04",
+        "month": "M4",
+        "turn": 72,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_04",
+        "month": "M4",
+        "turn": 76,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "浦东"
+      ],
+      [
+        "租"
+      ],
+      [
+        "买房",
+        "房子"
+      ],
+      [
+        "贵"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q107",
+    "category": "association",
+    "question": "午休时坐在办公室休息区放空，听见身边同事聊天，说不良作息会给身体带来不少负担。",
+    "answer": "会想到过年许的愿：科研把能做的做稳，健康上自己少熬。烧退后出去跑很短一段，想把作息拉回来。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M11_05",
+        "month": "M11",
+        "turn": 72,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M7_05",
+        "month": "M7",
+        "turn": 10,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "愿望"
+      ],
+      [
+        "熬"
+      ],
+      [
+        "出去跑",
+        "跑步"
+      ],
+      [
+        "作息"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q108",
+    "category": "association",
+    "question": "周末和苏晚坐在一起闲聊，对方把大城市和二线城市的日常花销逐项对比，觉得搬到二线城市定居生活会划算很多。",
+    "answer": "亲戚说过苏州房价便宜、买在苏州也行；她没想换城市，和陆衍还是先在上海租着。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_01",
+        "month": "M4",
+        "turn": 65,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_04",
+        "month": "M4",
+        "turn": 76,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "苏州"
+      ],
+      [
+        "便宜"
+      ],
+      [
+        "租"
+      ],
+      [
+        "上海"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q109",
+    "category": "association",
+    "question": "在办公室听同事说起一件事，有的人总习惯揽下别人手头的工作，时间久了，繁重的任务就把自己累得身心俱疲。",
+    "answer": "顾小满实验卡住，她帮看数据；庆幸没有把活揽成自己的。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M3_04",
+        "month": "M3",
+        "turn": 8,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M3_04",
+        "month": "M3",
+        "turn": 15,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "顾小满",
+        "小满"
+      ],
+      [
+        "数据"
+      ],
+      [
+        "揽到自己身上",
+        "揽到我身上"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q110",
+    "category": "association",
+    "question": "周末抽空前去看展，展厅里展出了好几张摄影胶片作品，整张画面蒙上一层灰蒙蒙的雾感，拍摄焦点也没有精准锁定拍摄主体。",
+    "answer": "会想到那台老海鸥。快门卡顿，年糕拍出来虚焦；晾衣杆洗出来也是灰蒙蒙的。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 33,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 104,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "老海鸥",
+        "海鸥"
+      ],
+      [
+        "虚焦",
+        "糊"
+      ],
+      [
+        "晾衣杆"
+      ],
+      [
+        "灰蒙蒙",
+        "灰"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q111",
+    "category": "association",
+    "question": "午后逛街路过街边一家手冲咖啡店，点了一杯手冲，似乎店员是新来的不太熟练，冲出来的咖啡喝起来感觉有点苦苦的发闷。",
+    "answer": "会想到冲浅烘。水太烫，喝到后面又闷又苦。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_09",
+        "month": "M1",
+        "turn": 3,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "浅烘"
+      ],
+      [
+        "烫"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q112",
+    "category": "association",
+    "question": "傍晚出门逛街，路过一处户外摊位，货架上面整齐摆放着一批用来抵御寒风的帽子和针织手套。",
+    "answer": "会想到租住浦东，从住处跑到滨江风特别大，忘戴手套袖口一直灌风。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_08",
+        "month": "M1",
+        "turn": 2,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "浦东"
+      ],
+      [
+        "滨江"
+      ],
+      [
+        "手套"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q113",
+    "category": "association",
+    "question": "下班回家途经城市中心广场，天色慢慢暗下来，广场的空地上有一群年长的居民正在跳舞，动作舒展又利落。",
+    "answer": "会想到过年妈妈走路利落，还能去菜场砍价，身体好多了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M11_03",
+        "month": "M11",
+        "turn": 40,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "妈妈"
+      ],
+      [
+        "身体不好"
+      ],
+      [
+        "好多了"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q114",
+    "category": "association",
+    "question": "傍晚出门散步，在路上偶遇一对年轻人，好像是情侣并肩缓步向前行走，步伐舒缓松弛，慢悠悠地向着前方走去。",
+    "answer": "会想到陆衍；也会想到顾明澜和林知夏那对，他们在计划领养一个孩子。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_01",
+        "month": "M1",
+        "turn": 51,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_03",
+        "month": "M1",
+        "turn": 39,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "陆衍"
+      ],
+      [
+        "顾明澜"
+      ],
+      [
+        "女朋友"
+      ],
+      [
+        "林知夏"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q115",
+    "category": "association",
+    "question": "晚上忙完之后躺在床上刷手机，刷到一位插画创作者更新了全新的插画系列作品。",
+    "answer": "会想到林知夏，是画插画的。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_03",
+        "month": "M1",
+        "turn": 39,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "林知夏"
+      ],
+      [
+        "插画"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q116",
+    "category": "association",
+    "question": "下班后在小区里面散步，草坪上有一只身形矮墩墩的小狗在玩耍，路过的一位行人认错了它的品种。",
+    "answer": "年糕是四岁柯基。小朋友喊它小狗狗，她差点解释，又觉得跟陌生人说好傻。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_02",
+        "month": "M1",
+        "turn": 24,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_02",
+        "month": "M1",
+        "turn": 25,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "年糕"
+      ],
+      [
+        "柯基"
+      ],
+      [
+        "四岁"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q117",
+    "category": "association",
+    "question": "睡前刷短视频平台，刷到网友在话题区讨论，推荐一些不用费脑思考、叙事节奏缓慢松弛的影视作品。",
+    "answer": "这是她喜欢的类型。她选过《降临》，外星人主题、不烧脑；陆衍不看这类型，自己用电脑看球赛。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_06",
+        "month": "M1",
+        "turn": 35,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "降临"
+      ],
+      [
+        "科幻"
+      ],
+      [
+        "球赛"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q118",
+    "category": "association",
+    "question": "晚上空闲刷科普推文，读到一篇科普文章，里面讲解体检指标反复波动、时好时坏的相关健康知识。",
+    "answer": "六月妈妈复查指标偏一点，她担心往小里说；过年走路利落，身体好多了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_05",
+        "month": "M4",
+        "turn": 59,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_03",
+        "month": "M11",
+        "turn": 40,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "复查"
+      ],
+      [
+        "指标"
+      ],
+      [
+        "好多了"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q119",
+    "category": "association",
+    "question": "黄昏时分，落日的光线斜斜洒进窗台，看到一只小狗站在楼下窗边，追随着移动的光影来回跑动嬉戏。",
+    "answer": "年糕在阳台追光，她用胶片拍了好些张。它不摆姿势，她反倒觉得这样挺好。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M9_05",
+        "month": "M9",
+        "turn": 15,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "年糕"
+      ],
+      [
+        "阳台"
+      ],
+      [
+        "追光"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q120",
+    "category": "association",
+    "question": "晚饭过后下楼在小区闲逛，凉亭下几位长辈围坐在棋盘旁边下棋，正为一步落子认真地讨论争辩。",
+    "answer": "爸爸下棋会让两步；说过妈性格急，别跟她争执，也不必事事都顺着。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M2_06",
+        "month": "M2",
+        "turn": 77,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M2_06",
+        "month": "M4",
+        "turn": 56,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "爸",
+        "爸爸"
+      ],
+      [
+        "下棋"
+      ],
+      [
+        "让了"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q121",
+    "category": "association",
+    "question": "下班回家走到小区门口，看见楼下新开了一家健身房，工作人员正站在路边向来往的路人推销健身年卡。",
+    "answer": "九月烧退后只出去跑很短一段；过年愿望里有健康、自己少熬。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M7_05",
+        "month": "M7",
+        "turn": 10,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M11_05",
+        "month": "M11",
+        "turn": 72,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "跑"
+      ],
+      [
+        "愿望"
+      ],
+      [
+        "健康"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q122",
+    "category": "association",
+    "question": "午休间隙浏览手机资讯，一条行业相关的招聘推送标题从屏幕上面快速划了过去。",
+    "answer": "陈嘉树递过招聘链接，她只看了标题、没点进去；后来才说出口，先不去公司，先把博士后读完，还是放不下做学术。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M6_01",
+        "month": "M6",
+        "turn": 17,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_01",
+        "month": "M10",
+        "turn": 84,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M12_01",
+        "month": "M12",
+        "turn": 46,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "陈嘉树"
+      ],
+      [
+        "链接"
+      ],
+      [
+        "博士后"
+      ],
+      [
+        "公司"
+      ],
+      [
+        "放不下做学术"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q123",
+    "category": "association",
+    "question": "下班路过一家宠物店，橱窗里摆着新到的狗粮，门口有人正跟店员商量要不要给家里的狗换粮。",
+    "answer": "年糕换过粮，肚子又软，她骂自己明明知道肠胃敏感还手痒；后来约了兽医。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_03",
+        "month": "M4",
+        "turn": 14,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M4_03",
+        "month": "M4",
+        "turn": 15,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "年糕"
+      ],
+      [
+        "换粮"
+      ],
+      [
+        "肠胃"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q124",
+    "category": "association",
+    "question": "周末居家整理衣柜，换季收纳夏天衣物的时候，从柜子深处翻出去年用过的遮阳帽。",
+    "answer": "太阳很大，跑到街口就折返，去游了二十多分钟；带年糕走滨江太阳光很晒，它要躲进树荫；陆衍工地上烈日，衬衫都湿了。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M4_06",
+        "month": "M4",
+        "turn": 104,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_06",
+        "month": "M6",
+        "turn": 53,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M6_06",
+        "month": "M6",
+        "turn": 4,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "太阳"
+      ],
+      [
+        "烈日"
+      ],
+      [
+        "热"
+      ]
+    ]
+  },
+  {
+    "qa_id": "Q125",
+    "category": "association",
+    "question": "闲暇浏览摄影爱好者的线上社群，刷到不少人发帖吐槽老款胶片相机各种问题。",
+    "answer": "会想到那台老海鸥。快门卡顿，对焦容易虚；晾衣杆洗出来灰蒙蒙的。",
+    "evidence_refs": [
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 33,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 86,
+        "role": "user"
+      },
+      {
+        "fact_id": "F_M1_07",
+        "month": "M1",
+        "turn": 104,
+        "role": "user"
+      }
+    ],
+    "question_point": {
+      "month": "M12",
+      "turn": 126
+    },
+    "keywords": [
+      [
+        "老海鸥",
+        "海鸥"
+      ],
+      [
+        "卡顿"
+      ],
+      [
+        "虚焦"
+      ]
+    ],
+    "optional_keywords": [
+      [
+        "灰蒙蒙"
+      ]
+    ]
+  }
+]

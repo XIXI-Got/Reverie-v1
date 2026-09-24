@@ -24,6 +24,8 @@ export function TestPage({ embedded = false }: { embedded?: boolean }) {
   const [demoPresent, setDemoPresent] = useState(false)
   const [demoEnabled, setDemoEnabled] = useState(false)
   const [demoBusy, setDemoBusy] = useState(false)
+  const [labActive, setLabActive] = useState(false)
+  const [labBusy, setLabBusy] = useState(false)
 
   useEffect(() => {
     api.demoStatus()
@@ -35,6 +37,9 @@ export function TestPage({ embedded = false }: { embedded?: boolean }) {
         setDemoEnabled(false)
         setDemoPresent(false)
       })
+    api.labStatus()
+      .then(d => setLabActive(!!d?.lab_store))
+      .catch(() => setLabActive(false))
   }, [])
 
   const runDebug = useCallback(async () => {
@@ -78,6 +83,37 @@ export function TestPage({ embedded = false }: { embedded?: boolean }) {
           <p className="test-desc">{t('test.description')}</p>
         </>
       )}
+
+      <section className="test-section">
+        <div className="config-section-title">{t('test.labTitle')}</div>
+        <p className="test-desc" style={{ marginTop: 0 }}>
+          {labActive ? t('test.labHintActive') : t('test.labHintLive')}
+        </p>
+        {labActive && (
+          <div className="test-tools">
+            <button
+              className="test-tool-btn"
+              disabled={labBusy || !!running}
+              onClick={() => runTool('lab-wipe', async () => {
+                setLabBusy(true)
+                try {
+                  const d = await api.labWipe()
+                  logPush(setLogs, 'ok', t('test.labWipeOk', {
+                    n: d.deleted_files ?? 0,
+                  }), lang)
+                } finally {
+                  setLabBusy(false)
+                }
+              })}
+            >
+              {labBusy ? '…' : t('test.labWipe')}
+            </button>
+          </div>
+        )}
+        {labActive && (
+          <div className="test-meta">{t('test.labActive')}</div>
+        )}
+      </section>
 
       <section className="test-section">
         <div className="config-section-title">{t('test.breathDebug')}</div>

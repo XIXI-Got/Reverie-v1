@@ -17,6 +17,7 @@ import {
   useConversationsQuery,
   useDefaultLiveGroupQuery,
   useMemoryGroupsQuery,
+  useProjectsQuery,
   useSurfacingSettingsQuery,
 } from '../lib/queries'
 import { ClaudeMascot, useMascotState } from './ClaudeMascot'
@@ -29,6 +30,7 @@ import { toast } from 'sonner'
 import { IconPlus, IconChat, IconSearch, IconChevronDown, IconImport } from './chat/chatIcons'
 import { MemoryDrawer, type DrawerMode } from './chat/MemoryDrawer'
 import { MessageStream } from './chat/MessageStream'
+import { mergeConversationMessages } from '../lib/mergeChatMessages'
 
 export function ChatPage({
   onSelectMemory,
@@ -48,6 +50,7 @@ export function ChatPage({
   const { data: conversations = [], isLoading: loadingList } = useConversationsQuery(listSearch)
   const { data: liveGroup } = useDefaultLiveGroupQuery()
   const { data: memoryGroups = [] } = useMemoryGroupsQuery()
+  const { data: projects = [] } = useProjectsQuery()
   const { data: surfacingSettings } = useSurfacingSettingsQuery()
 
   function formatConvTime(iso?: string): string {
@@ -75,9 +78,11 @@ export function ChatPage({
   const [drawerMode, setDrawerMode] = useState<DrawerMode>('conversations')
   const [convMeta, setConvMeta] = useState<Pick<
     ConversationDetail,
-    'seeded_card_ids' | 'seeded_segment_groups' | 'seed_injected_index' | 'title' | 'memory_scope'
+    'seeded_card_ids' | 'seeded_segment_groups' | 'seed_injected_index' | 'title' | 'memory_scope' | 'mode' | 'project_id'
   > | null>(null)
   const [draftGroupId, setDraftGroupId] = useState<string | null>(null)
+  const [draftMode, setDraftMode] = useState<'chat' | 'project'>('chat')
+  const [draftProjectId, setDraftProjectId] = useState('')
   const [defaultLiveGroupId, setDefaultLiveGroupId] = useState<string | null>(DEFAULT_LIVE_GROUP_ID)
   const [groupLabels, setGroupLabels] = useState<Record<string, string>>({})
   const [memoryQuery, setMemoryQuery] = useState('')
@@ -103,26 +108,15 @@ export function ChatPage({
     await queryClient.invalidateQueries({ queryKey: queryKeys.conversations(search) })
   }, [queryClient, listSearch])
 
-  const loadConversation = useCallback(async (id: string) => {
+  const loadConversation = useCallback(async (id: string, opts?: { preserveOptimistic?: boolean }) => {
     try {
       const conv = await api.getConversation(id)
       setMessages(prev => {
         const server = conv.messages || []
+        if (opts?.preserveOptimistic) {
+          return mergeConversationMessages(server, prev)
+        }
         if (server.length === 0 && prev.length > 0) return prev
-        const serverIds = new Set(server.map(m => m.id))
-        const optimistic = prev.filter(m =>
-          (m.id.startsWith('local-') || m.id.startsWith('asst-'))
-          && !serverIds.has(m.id),
-        )
-        const serverHasAssistant = server.some(m => m.role === 'assistant')
-        const prevHasAssistant = prev.some(m => m.role === 'assistant')
-        if (serverHasAssistant || (!prevHasAssistant && optimistic.length === 0)) {
-          return server
-        }
-        if (optimistic.length > 0) {
-          return [...server, ...optimistic]
-        }
-        if (server.length < prev.length) return prev
         return server
       })
       setConvMeta({
@@ -131,6 +125,8 @@ export function ChatPage({
         seeded_segment_groups: conv.seeded_segment_groups,
         seed_injected_index: conv.seed_injected_index,
         memory_scope: conv.memory_scope,
+        mode: conv.mode === 'project' ? 'project' : 'chat',
+        project_id: conv.project_id || '',
       })
       if (conv.settings) {
         setSettings(prev => ({
@@ -224,8 +220,12 @@ export function ChatPage({
 
   const reloadConversationAfterStream = useCallback(async (id: string) => {
     suppressLoadForConvIdRef.current = null
-    await loadConversation(id)
+    await loadConversation(id, { preserveOptimistic: true })
   }, [loadConversation])
+
+  const settleStream = useCallback((_id: string) => {
+    suppressLoadForConvIdRef.current = null
+  }, [])
 
   const seedPhaseActive = isSeedPhaseActive(convMeta)
   const hasExplicitScope = convMeta?.memory_scope !== undefined
@@ -342,7 +342,9 @@ export function ChatPage({
       draftGroupId && draftGroupId !== defaultLiveGroupId ? draftGroupId : null
     const groupIds = draftGroupId === null ? [] : (explicitId ? [explicitId] : undefined)
     return api.createConversation(
-      groupIds !== undefined ? { memoryGroupIds: groupIds } : {},
+      groupIds !== undefined
+        ? { memoryGroupIds: groupIds, mode: draftMode, projectId: draftProjectId || undefined }
+        : { mode: draftMode, projectId: draftProjectId || undefined },
     )
   }
 
@@ -353,6 +355,8 @@ export function ChatPage({
     setConvMeta(null)
     setError('')
     setDraftGroupId(nextDraftGroupId ?? null)
+    setDraftMode('chat')
+    setDraftProjectId('')
     closeDrawer()
   }
 
@@ -391,6 +395,8 @@ export function ChatPage({
       seeded_segment_groups: conv.seeded_segment_groups,
       seed_injected_index: conv.seed_injected_index,
       memory_scope: conv.memory_scope,
+      mode: conv.mode === 'project' ? 'project' : 'chat',
+      project_id: conv.project_id || '',
     })
     return conv.id
   }
@@ -440,6 +446,56 @@ export function ChatPage({
       await api.patchConversation(activeId, next).catch(e => {
         toast.error(e instanceof Error ? e.message : t('common.saveFailed'))
       })
+    }
+  }
+
+  const chatMode: 'chat' | 'project' = activeId
+    ? (convMeta?.mode === 'project' ? 'project' : 'chat')
+    : draftMode
+  const projectId = activeId ? (convMeta?.project_id || '') : draftProjectId
+
+  async function handleChatModeChange(mode: 'chat' | 'project') {
+    if (!activeId) {
+      setDraftMode(mode)
+      return
+    }
+    try {
+      const conv = await api.patchConversation(activeId, { mode })
+      setConvMeta(prev => prev
+        ? { ...prev, mode: conv.mode === 'project' ? 'project' : 'chat', project_id: conv.project_id || prev.project_id || '' }
+        : prev)
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : t('common.saveFailed'))
+    }
+  }
+
+  async function handleProjectBind(nextId: string) {
+    if (!activeId) {
+      setDraftProjectId(nextId)
+      if (nextId) setDraftMode('project')
+      return
+    }
+    try {
+      const conv = await api.patchConversation(activeId, {
+        mode: 'project',
+        project_id: nextId,
+      })
+      setConvMeta(prev => prev
+        ? { ...prev, mode: 'project', project_id: conv.project_id || nextId }
+        : prev)
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : t('common.saveFailed'))
+    }
+  }
+
+  async function handleProjectCreate(path: string) {
+    try {
+      const created = await api.createProject({ path })
+      await queryClient.invalidateQueries({ queryKey: queryKeys.projects })
+      await handleProjectBind(created.id)
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : t('common.saveFailed'))
+      throw e
     }
   }
 
@@ -672,11 +728,18 @@ export function ChatPage({
         scopeLocked={scopeLocked}
         showExplicitImport={showExplicitImport}
         groupLabel={groupLabel}
+        chatMode={chatMode}
+        projectId={projectId}
+        projects={projects}
+        onChatModeChange={mode => { void handleChatModeChange(mode) }}
+        onProjectBind={id => { void handleProjectBind(id) }}
+        onProjectCreate={handleProjectCreate}
         error={error}
         setError={setError}
         ensureConversationId={ensureConversationId}
         loadList={() => loadList()}
         loadConversation={reloadConversationAfterStream}
+        onStreamSettled={settleStream}
         onSelectMemory={onSelectMemory}
         onCardDetail={setCardDetailId}
         onOpenImportDrawer={openImportDrawer}

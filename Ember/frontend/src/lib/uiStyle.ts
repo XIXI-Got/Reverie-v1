@@ -1,3 +1,5 @@
+import { applyHueTuneForStyle } from './hueTune'
+
 export type UiStyleId = string
 
 export const UI_STYLE_STORAGE_KEY = 'reverie-ui-style'
@@ -73,16 +75,12 @@ export function ensureDefaultUiStyle() {
   try {
     const rev = localStorage.getItem(UI_STYLE_DEFAULT_REV_KEY)
     if (rev !== UI_STYLE_DEFAULT_REV) {
-      localStorage.setItem(UI_STYLE_STORAGE_KEY, DEFAULT_UI_STYLE)
+      applyUiStyle(DEFAULT_UI_STYLE)
       localStorage.setItem(UI_STYLE_DEFAULT_REV_KEY, UI_STYLE_DEFAULT_REV)
-      document.documentElement.setAttribute('data-ui-style', DEFAULT_UI_STYLE)
       return
     }
     const saved = localStorage.getItem(UI_STYLE_STORAGE_KEY)
-    if (!isUiStyleId(saved)) {
-      localStorage.setItem(UI_STYLE_STORAGE_KEY, DEFAULT_UI_STYLE)
-      document.documentElement.setAttribute('data-ui-style', DEFAULT_UI_STYLE)
-    }
+    applyUiStyle(isUiStyleId(saved) ? saved : DEFAULT_UI_STYLE)
   } catch {
     /* ignore */
   }
@@ -99,4 +97,5 @@ export function applyUiStyle(id: UiStyleId) {
   if (!isUiStyleId(id)) return
   document.documentElement.setAttribute('data-ui-style', id)
   localStorage.setItem(UI_STYLE_STORAGE_KEY, id)
+  applyHueTuneForStyle(id)
 }

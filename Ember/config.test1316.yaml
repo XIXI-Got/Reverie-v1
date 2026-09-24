@@ -1,0 +1,405 @@
+chains:
+  enabled: true
+  extraction_sort: by_topic
+  surfacing:
+    topic_keywords: {}
+  topic_fallback_tail_nodes: 4
+  default_surface_mode: narrative
+  narrative_context_before: 1
+  narrative_context_after: 1
+  narrative_window_max: 2
+  narrative_window_ai_select: true
+  narrative_max_chars: 2400
+  timeline_max_nodes: 12
+  timeline_max_chars: 3200
+  surfacing_fuzzy_fallback: true
+  continuity_enabled: true
+  continuity_context_turns: 3
+  continuity_backfill_nodes: 1
+  continuity_forward_nodes: 2
+  continuity_ttl_messages: 4
+chunk:
+  adjacent_window: 1
+  embedding_chunk_tokens: 512
+  embedding_overlap: 64
+  enabled: true
+  max_chars: 1500
+  max_chunks_per_grow: 6
+  max_tokens_per_chunk: 800
+  min_tokens_for_digest: 30
+  overlap_tokens: 80
+  strategy: semantic_paragraph
+chunking:
+  contextual:
+    context_window_turns: 15
+    contextualizer_model: deepseek-chat
+    provider: litellm
+  late_window:
+    context_window_turns: 15
+  mode: baseline
+context_buffer:
+  trigger_every: 3
+  window_size: 5
+decay:
+  lambda: 0.05
+  threshold: 0.3
+  check_interval_hours: 24
+  emotion_weights:
+    base: 1.0
+    arousal_boost: 0.8
+  domain_overrides:
+    news:
+      lambda: 0.15
+  skip_startup_cycle: true
+  adaptive:
+    domain_multipliers:
+      news: 3.0
+      个人记忆: 1.0
+      技术记忆: 0.4
+      未分类: 1.0
+      工作记忆: 0.8
+    enabled: true
+    engagement_range:
+    - 0.3
+    - 1.5
+    engagement_window_days: 30
+    richness_long_multiplier: 0.6
+    richness_short_multiplier: 0.8
+    richness_threshold_long: 1500
+    richness_threshold_short: 500
+  auto_resolve_days: 30
+  auto_resolve_importance_max: 4
+  domain_mode:
+    enabled: true
+    news_decay: exponential
+    news_exp_base: 0.941
+    news_review_reclassify_threshold: 3
+    个人记忆_decay: time_weighted
+    技术知识_decay: power_law
+    技术知识_theta: 1.341
+    未分类_decay: blended
+    观点讨论_decay: time_weighted
+  max_archive_per_cycle: 50
+  multi_exposure:
+    enabled: true
+    max_interval_days: 60
+    stability_gain: 0.15
+  power_law:
+    alpha: 0.6
+    enabled: true
+    theta: 0.65
+  three_state:
+    enabled: true
+    fuzzy_multiplier: 1.0
+    interval_threshold_strong: 7
+    review_threshold_strong: 4
+    strong_multiplier: 0.4
+    weak_multiplier: 2.5
+dedup:
+  run_on_startup: false
+dehydration:
+  model: deepseek-v4-pro
+  base_url: https://api.deepseek.com/v1
+  max_tokens: 1024
+  temperature: 0.1
+dehydrator:
+  base_url: https://generativelanguage.googleapis.com/v1beta/openai
+  enabled: false
+embedding:
+  enabled: false
+  model: text-embedding-v4
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  auto_start_ollama: false
+  pull_on_startup: false
+  warmup_on_startup: false
+  startup_wait_seconds: 90
+import:
+  keep_recent_turns: 2
+  slice_if_turns_gt: 2
+log_level: INFO
+matching:
+  fuzzy_threshold: 50
+  max_results: 5
+memory:
+  merge_at_write: true
+memory_match:
+  min_score: 0.0
+  content_anchor_enabled: false
+  min_keyword_ratio: 0.3
+  proximity_bonus: 0.1
+  proximity_window: 200
+  stopwords: []
+  temporal_now: ''
+  profile_name: 晓雨
+merge_threshold: 75
+network:
+  include_sleep_relations: true
+  max_neighbors_per_node: 5
+  min_similarity_floor: 0.55
+  relation_boost: 0.08
+  similarity_threshold_offset: -0.05
+  use_embedding_layout: true
+persona:
+  derive_from_import: true
+retrieval:
+  bm25_weight: 0.3
+  context_weight: 0.3
+  query_expansion:
+    base_url: ''
+    enabled: false
+    max_expansions: 3
+    model: ''
+    temperature: 0.3
+  llm_rerank:
+    base_url: ''
+    enabled: false
+    max_items: 15
+    min_confidence: 0.6
+    model: ''
+    temperature: 0.1
+  recency_gamma: 0.1
+  use_context_by_default: true
+  vector_only: false
+scoring_weights:
+  emotion_resonance: 2.0
+  importance: 1.0
+  time_proximity: 1.5
+  topic_relevance: 4.0
+sleep:
+  cluster_threshold: 0.75
+  cross_cluster_threshold: 0.7
+  max_connections_per_run: 20
+  min_cluster_size: 2
+snapshot:
+  debounce_seconds: 30
+  enabled: true
+version_log:
+  enabled: true
+  summary: auto
+  window_before: 3
+  window_after: 3
+spreading_activation:
+  activation_weight: 0.3
+  adaptive_decay: true
+  decay_factor: 0.6
+  edge_weights:
+    chain_next: 0.6
+    segment: 0.8
+    similarity: 0.7
+    source_shared: 0.6
+  enabled: true
+  max_hops: 3
+  min_activation: 0.05
+  seed_count: 5
+surfacing:
+  auto_surface_on_message: false
+  context_max_chars: 2000
+  context_turns: 3
+  distant_header: 【相关记忆】
+  distant_min_score: 0.45
+  distant_mode_enabled: true
+  keyword_surface_enabled: true
+  keyword_find_enabled: true
+  keyword_find_max: 12
+  live_slice_enabled: true
+  live_slice_max_chars: 3000
+  live_slice_keep_recent: 2
+  live_slice_topic_overlap: 3
+  live_slice_min_shift_chars: 2000
+  live_llm_annotate: true
+  live_llm_annotate_model: ''
+  live_llm_max_attempts: 3
+  live_llm_backfill_limit: 8
+  live_llm_backfill_interval_min: 5
+  match_mode: exact
+  max_distant_cards: 3
+  max_per_message: 2
+  min_query_chars: 6
+  min_retrieval_score: 0.65
+  min_card_retrieval_score: 0.5
+  emb_cal_low: 0.15
+  emb_cal_high: 0.65
+  score_importance_weight: 0.0
+  score_recency_weight: 0.0
+  score_recency_half_life_days: 14
+  query_patterns:
+    continuation:
+    - 嗯
+    - 好的
+    - 好
+    - ok
+    - 继续
+    - 然后呢
+    - 对了
+    - 还有
+    - 后来
+    - 接下来
+    - 是的
+    - 行
+    - 可以
+    - 明白
+    - 懂了
+    detail:
+    - 怎么
+    - 如何
+    - 哪一
+    - 哪句
+    - 具体
+    - 细节
+    - 原文
+    - 什么意思
+    - 解释一下
+    - 步骤
+    emotion_intent:
+    - i\s*love\s*u
+    - 表白
+    - 喜欢你
+    - 爱你
+    - 想念
+    - 好可爱
+    - 生气
+    - 难过
+    - 开心
+    - 感动
+    generic_greeting:
+    - 你好
+    - 嗨
+    - 哈喽
+    - hello
+    - hi
+    - 早上好
+    - 晚上好
+    - 在吗
+    retrospective:
+    - 之前
+    - 还记得
+    - 有没有
+    - 提到过
+    - 聊过
+    - 回忆
+    - 追溯
+    - 那次
+    - 当时
+    - 回溯
+    - 有没有说过
+    - 你还记得
+    retrospective_followup:
+    - 之前
+    - 上次
+    - 那时
+    retrospective_verbs:
+    - 聊
+    - 说
+    - 提到
+  skip_if_in_context_turns: 3
+  surface_frequency: 3
+topic_slicing:
+  auto_split_oversized: true
+  base_url: https://api.deepseek.com/v1
+  max_nodes_per_card: 5
+  max_chars_per_card: 3100
+  model: deepseek-chat
+  node_content_max_chars: 2500
+  slice_window_nodes: 8
+  thinking_enabled: false
+  timeout_seconds: 300
+transport: stdio
+wander:
+  min_cosine: 0.55
+  min_idle_days: 3
+  min_interest: 0.3
+  noise_sigma: 0.01
+  sample_size: 5
+context_budget:
+  model_profiles:
+    deepseek-chat:
+      context_limit: 65536
+      context_window: 1000000
+      budget_ratio: 0.6
+    deepseek-reasoner:
+      context_limit: 65536
+      context_window: 1000000
+      budget_ratio: 0.6
+    deepseek-v4-flash:
+      context_limit: 65536
+      context_window: 1000000
+      budget_ratio: 0.6
+    deepseek-v4-pro:
+      context_limit: 65536
+      context_window: 1000000
+      budget_ratio: 0.6
+    default:
+      context_limit: 32768
+      budget_ratio: 0.6
+  total_budget: 0
+  memory_share: 0.3
+  per_item_max_tokens: 400
+  surface_max_items: 6
+  surface_tier: 0.5
+  compress_strength: 0.5
+  presets:
+    default:
+      memory_share: 0.4
+      surface_max_items: 6
+    companion:
+      memory_share: 0.4
+      surface_max_items: 8
+      decay:
+        domain_multipliers:
+          个人记忆: 1.0
+          工作记忆: 0.4
+    coding:
+      memory_share: 0.3
+      surface_max_items: 4
+      decay:
+        domain_multipliers:
+          个人记忆: 0.3
+          工作记忆: 1.0
+          技术记忆: 1.0
+    content:
+      memory_share: 0.4
+      surface_max_items: 7
+      decay:
+        domain_multipliers:
+          技术记忆: 1.0
+          个人记忆: 0.5
+          工作记忆: 0.7
+weight_formula:
+  activation_power: 0.3
+  custom_tag_base: 0.0
+  custom_tag_weights:
+    certainty: 1.0
+    inspiration: 2.5
+    interest: 3.0
+    novelty: 1.5
+    openness: 2.0
+  decay_lambda: 0.05
+  digested_penalty: 0.02
+  domain_tag_bonus: 0.8
+  feel_score: 50.0
+  freshness_half_life_hours: 36.0
+  long_term_emotion_ratio: 0.7
+  permanent_score: 999.0
+  pinned_score: 999.0
+  resolved_penalty: 0.05
+  short_term_cutoff_days: 3.0
+  short_term_time_ratio: 0.7
+  source_type_weights:
+    human: 1.2
+    imported: 0.8
+    legacy: 1.0
+    llm: 1.0
+    llm-reflect: 0.9
+    system: 0.7
+  urgency_arousal_threshold: 0.7
+  urgency_multiplier: 1.5
+  version: ebinghaus-v2-x1
+wikilink:
+  auto_top_k: 4
+  enabled: true
+  exclude_keywords: []
+  min_keyword_len: 3
+  use_auto_keywords: true
+  use_domain: true
+  use_tags: false
+buckets_dir: test_buckets/run2

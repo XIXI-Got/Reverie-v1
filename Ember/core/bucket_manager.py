@@ -48,7 +48,6 @@ from utils import (
     clamp_score,
     MemoryImmutableError,
     normalize_project_id,
-    validate_x_meta,
     split_content_by_semantic_boundaries,
     cross_process_file_lock,
     # Phase 7 retrieval
@@ -209,7 +208,6 @@ class BucketManager:
         ref: str = None,
         embedding_text: str = None,
         project_id: str = "",
-        x_meta: dict | None = None,
     ) -> str:
         """
         Create a new memory bucket, return bucket ID.
@@ -224,21 +222,6 @@ class BucketManager:
 
         custom_scores: 维度评分 dict（interest/inspiration/openness/certainty/novelty）。
         See SCHEMA.md §2.7 for fields and defaults.
-
-        Decision memories (type=decision) store structured fields in x_meta only
-        (no new frontmatter keys). Convention::
-
-            type: decision
-            project_id: <agent project>
-            resolved: false          # false = still_valid; true = superseded
-            x_meta:
-              why: "<rationale>"
-              alternatives: ["<option B>", ...]
-              outcome: ""             # fill later via trace / update
-              session_id: "<session>"
-
-        ``still_valid`` is not a separate field: ``resolved=false`` means the
-        decision is still in effect; flip with trace(resolved=1) when obsolete.
         """
         bucket_type = str(bucket_type or "dynamic").strip().lower()
         if bucket_type not in self.VALID_BUCKET_TYPES:
@@ -328,9 +311,6 @@ class BucketManager:
         norm_project_id = normalize_project_id(project_id)
         if norm_project_id:
             metadata["project_id"] = norm_project_id
-        validated_x_meta = validate_x_meta(x_meta)
-        if validated_x_meta:
-            metadata["x_meta"] = validated_x_meta
 
         # --- Assemble Markdown file (frontmatter + body) ---
         # --- 组装 Markdown 文件 ---
@@ -586,12 +566,6 @@ class BucketManager:
                         post["project_id"] = norm_pid
                     elif "project_id" in post:
                         del post["project_id"]
-                if "x_meta" in kwargs:
-                    validated = validate_x_meta(kwargs["x_meta"])
-                    if validated:
-                        post["x_meta"] = validated
-                    elif "x_meta" in post:
-                        del post["x_meta"]
 
                 # --- Auto-refresh activation time / 自动刷新激活时间 ---
                 post["last_active"] = now_iso()

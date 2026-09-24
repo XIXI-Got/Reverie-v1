@@ -465,6 +465,14 @@ export interface RuntimeConfig {
     api_key_masked?: string
     api_key_configured?: boolean
   }
+  decay?: {
+    lambda?: number
+    threshold?: number
+    check_interval_hours?: number
+    archive_threshold?: number
+  }
+  llm_providers?: Record<string, { label?: string; base_url?: string; models?: string[] }>
+  llm_roles?: { chat?: { provider?: string; model?: string } }
 }
 
 export interface ConfigUpdatePayload {
@@ -481,11 +489,13 @@ export interface ConfigUpdatePayload {
     base_url?: string
     api_key?: string
   }
+  decay?: Record<string, unknown>
 }
 
 export interface ConfigUpdateResponse {
   updated?: string[]
   error?: string
+  decay?: { from?: unknown; to?: unknown }
 }
 
 export interface ContextBudgetSettings {
@@ -497,6 +507,7 @@ export interface ContextBudgetSettings {
   total_budget: number
   total_budget_resolved: number
   memory_budget_resolved: number
+  memory_budget_soft_cap?: number
   min_retrieval_score: number
   max_per_message: number
   presets: string[]
@@ -725,9 +736,12 @@ export const api = {
       body: JSON.stringify({ force }),
     }),
   demoClear: () =>
-    apiFetch<DemoClearResult>('/api/demo/clear', {
+    apiFetch<DemoClearResult>('/api/demo/clear', { method: 'POST' }),
+  labStatus: () => apiFetch<LabStatus>('/api/lab/status'),
+  labWipe: () =>
+    apiFetch<LabWipeResult>('/api/lab/wipe', {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify({ confirm: 'wipe' }),
     }),
 
   // ===== Test Console (new Phase X tools) =====
@@ -812,7 +826,12 @@ export const api = {
       `/api/conversations/search?q=${encodeURIComponent(q)}`
     ),
 
-  createConversation: (opts?: { title?: string; memoryGroupIds?: string[] }) =>
+  createConversation: (opts?: {
+    title?: string
+    memoryGroupIds?: string[]
+    mode?: 'chat' | 'project'
+    projectId?: string
+  }) =>
     apiFetch<ConversationDetail>('/api/conversations', {
       method: 'POST',
       body: JSON.stringify({
@@ -820,6 +839,8 @@ export const api = {
         ...(opts?.memoryGroupIds?.length
           ? { memory_group_ids: opts.memoryGroupIds }
           : {}),
+        ...(opts?.mode ? { mode: opts.mode } : {}),
+        ...(opts?.projectId ? { project_id: opts.projectId } : {}),
       }),
     }),
 
@@ -1028,11 +1049,46 @@ export const api = {
 
   patchConversation: (
     id: string,
-    payload: Partial<ChatSettings> & { title?: string },
+    payload: Partial<ChatSettings> & {
+      title?: string
+      mode?: 'chat' | 'project'
+      project_id?: string
+    },
   ) =>
     apiFetch<ConversationDetail>(`/api/conversations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+
+  listProjects: () =>
+    apiFetch<{ projects: ProjectSummary[] }>('/api/projects'),
+
+  getProjectChangelog: (
+    projectId: string,
+    opts?: { path?: string; limit?: number },
+  ) => {
+    const q = new URLSearchParams()
+    if (opts?.path) q.set('path', opts.path)
+    if (opts?.limit != null) q.set('limit', String(opts.limit))
+    const qs = q.toString()
+    return apiFetch<{
+      project_id: string
+      path: string | null
+      entries: VersionLogEntry[]
+      total: number
+    }>(
+      `/api/projects/${encodeURIComponent(projectId)}/changelog${qs ? `?${qs}` : ''}`,
+    )
+  },
+
+  createProject: (opts: { path: string; name?: string; id?: string }) =>
+    apiFetch<ProjectSummary>('/api/projects', {
+      method: 'POST',
+      body: JSON.stringify({
+        path: opts.path,
+        ...(opts.name ? { name: opts.name } : {}),
+        ...(opts.id ? { id: opts.id } : {}),
+      }),
     }),
 
   clearConversation: (id: string) =>
@@ -1132,6 +1188,28 @@ export const api = {
       }
     }
   },
+
+  confirmToolMarkup: (
+    conversationId: string,
+    opts: { confirm_id: string; accept: boolean },
+  ) =>
+    apiFetch<{
+      accepted: boolean
+      message_id?: string
+      content?: string
+      tool_actions?: ChatToolAction[]
+      trace?: ChatTracePart[]
+      message?: ChatMessage
+    }>(
+      `/api/conversations/${encodeURIComponent(conversationId)}/tool-markup-confirm`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          confirm_id: opts.confirm_id,
+          accept: opts.accept,
+        }),
+      },
+    ),
 }
 
 export interface NetworkNode {
@@ -1259,6 +1337,7 @@ export interface SystemStatus {
   decay_mode?: string
   embedding_enabled?: boolean
   buckets_dir?: string
+  lab_store?: boolean
   using_env_password?: boolean
   subjective_time?: SessionState
   config_summary?: ConfigSummary
@@ -1297,6 +1376,22 @@ export interface DemoClearResult {
   deleted_buckets?: number
 }
 
+export interface LabStatus {
+  lab_store: boolean
+  buckets_dir: string
+  marker?: boolean
+  card_count?: number
+  chain_count?: number
+  bucket_md_count?: number
+}
+
+export interface LabWipeResult {
+  status: string
+  buckets_dir?: string
+  deleted_files?: number
+  deleted_dirs?: number
+}
+
 export interface PendingIngestItem {
   id: string
   name: string
@@ -1329,12 +1424,8 @@ export function resolveMaxOutputTokens(settings?: Partial<ChatSettings> | null):
       Math.min(CHAT_MAX_OUTPUT_TOKENS_MAX, Math.round(raw)),
     )
   }
-  switch (settings?.depth) {
-    case 'fast': return 768
-    case 'deep': return 4096
-    case 'standard': return 2048
-    default: return CHAT_MAX_OUTPUT_TOKENS_DEFAULT
-  }
+  // 未显式设置 max_output_tokens 时一律不限制（depth 仅控制温度/思考，不再封顶输出 token）
+  return CHAT_MAX_OUTPUT_TOKENS_DEFAULT
 }
 
 export interface ConversationSummary {
@@ -1349,6 +1440,8 @@ export interface ConversationSummary {
   seed_phase_active?: boolean
   memory_group_id?: string | null
   memory_group_label?: string | null
+  mode?: 'chat' | 'project'
+  project_id?: string
 }
 
 export interface ChatAttachment {
@@ -1365,6 +1458,11 @@ export interface ChatToolAction {
   status?: 'running' | 'done'
 }
 
+/** Chronological thinking / tool steps before the final answer. */
+export type ChatTracePart =
+  | { type: 'thinking'; content: string }
+  | { type: 'tool'; name: string; result?: string; status?: 'running' | 'done' }
+
 export interface ChatTurnTiming {
   memory_ms?: number
   tools_ms?: number
@@ -1373,6 +1471,11 @@ export interface ChatTurnTiming {
   live_ms?: number
   persist_ms?: number
   total_ms?: number
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
+  context_tokens?: number
+  context_limit?: number
 }
 
 export interface SurfacedTimelineNode {
@@ -1403,6 +1506,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system'
   content: string
   thinking?: string
+  /** Ordered thinking/tool steps; when present, render instead of dumping tools at the bottom. */
+  trace?: ChatTracePart[]
   memory_refs?: MemoryRef[]
   tool_actions?: ChatToolAction[]
   attachments?: ChatAttachment[]
@@ -1424,6 +1529,30 @@ export interface ConversationDetail {
   seed_injected_index?: number
   memory_scope?: { group_ids?: string[] }
   memory_group_ids?: string[]
+  mode?: 'chat' | 'project'
+  project_id?: string
+}
+
+export interface ProjectSummary {
+  id: string
+  name: string
+  root?: string
+  created_at?: string
+  updated_at?: string
+}
+
+export interface VersionLogEntry {
+  ts?: string
+  created_at?: string
+  op?: string
+  path?: string
+  project_id?: string
+  snapshot?: string | null
+  pre_snapshot?: string | null
+  file_created_at?: string | null
+  file_modified_at?: string | null
+  summary?: string
+  bytes?: number
 }
 
 export interface StyleCalibrationSample {
@@ -1793,7 +1922,7 @@ export type ChatTokenUsage = {
 }
 
 export type ChatStreamEvent = {
-  type: 'token' | 'reasoning' | 'memory' | 'persona' | 'tool' | 'conflict' | 'done' | 'error' | 'warn' | 'status'
+  type: 'token' | 'reasoning' | 'memory' | 'persona' | 'tool' | 'conflict' | 'done' | 'error' | 'warn' | 'status' | 'context' | 'tool_markup_confirm'
   message?: string
   content?: string
   items?: MemoryRef[]
@@ -1806,10 +1935,20 @@ export type ChatStreamEvent = {
   message_id?: string
   thinking?: string | null
   tool_actions?: ChatToolAction[]
+  trace?: ChatTracePart[]
   error?: string
   model?: string
   usage?: ChatTokenUsage | null
   timing?: ChatTurnTiming
+  used?: number
+  limit?: number
+  pct?: number
+  context?: { used: number; limit: number; pct?: number }
+  confirm_id?: string
+  tools?: Array<{ name?: string; arguments?: Record<string, unknown>; summary?: string }>
+  body_text?: string
+  leftover?: string
+  tool_markup_confirm_id?: string | null
 }
 
 export interface BreathHit {

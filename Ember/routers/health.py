@@ -42,6 +42,7 @@ async def status():
             "decay_mode": "natural",
             "embedding_enabled": bool(getattr(embedding_engine, "enabled", False)),
             "buckets_dir": config.get("buckets_dir"),
+            "lab_store": bool(config.get("lab_store")),
             "subjective_time": subjective_time.get_state(),
             "using_env_password": bool(get_env("REVERIE_DASHBOARD_PASSWORD")),
             "config_summary": _config_summary(),

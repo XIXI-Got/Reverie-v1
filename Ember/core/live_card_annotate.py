@@ -1,5 +1,7 @@
 # ============================================================
 # Live card LLM annotation (after slice boundary closes a card)
+# 用途：实时切片标注 —— LiveCardBridge（core/live_card_bridge.py）落卡后，异步 LLM 填 title/summary/labels。
+# 独立于批量切片 TopicSlicer（stores/topic_slicer.py + docs/topic_slicing_rules.md），各用各的 prompt。
 #
 # P0-2 异步标注状态机（2026-08-14 实现）：
 #   pending (live_card_bridge 落卡) → annotating (开始标注前持久化) → done | failed | skip
@@ -41,9 +43,9 @@ _ANNOTATE_SYSTEM = """你是记忆卡片标注器。根据给定对话片段，�
 - importance 为 1～10 的整数：长期关键个人事实（名字、生日、住址、关系、决定、承诺、偏好、健康禁忌）给 8～10；中等信息给 5～7；寒暄/过程性闲聊给 1～4
 - 仅当确实无法归类时用「未分类」
 - 不要输出正文原文堆砌
-- 【专有值保留·硬性规则】摘要必须保留正文中的全部专有值：日期（如9月20）、地点（如河坊街/西溪）、人名、数字与比率（如18%）、专有名词（如《银盐与日常》/OnboardLens/A-B测试）。禁止用「最近/某天/那家店/那次」等指代替换专有值。
-- 【数字复制·硬性规则】数字、日期、距离、时间成绩（如「18公里」「1:52」）必须逐字从正文原文复制，禁止换算、改写、近似（禁止把 18 公里写成 15 公里）。
-- 标题优先含实体词+事件（如「9月20日河坊街订婚」），不用「生活近况/日常温馨」类泛化标题。
+- 【专有值保留·硬性规则】摘要必须保留正文中的全部专有值：日期、地点、人名、数字与比率、专有名词。禁止用「最近/某天/那家店/那次」等指代替换专有值。
+- 【数字复制·硬性规则】数字、日期、距离、时间成绩必须逐字从正文原文复制，禁止换算、改写、近似。
+- 标题优先含实体词+事件（如「某日某地某事件」），不用「生活近况/日常温馨」类泛化标题。
 """
 
 # 状态常量
@@ -107,15 +109,20 @@ def placeholder_title(si: int, se: int) -> str:
     return f"对话片段 · 节点{si}–{se}"
 
 
+def _is_placeholder_title(text: str) -> bool:
+    t = (text or "").strip()
+    return (not t) or t.startswith("对话片段") or t.startswith("chat segment")
+
+
 def _fill_local_fallback(card: dict, body: str) -> None:
     """用本地启发式补齐 title/summary/labels/category（不落盘，由调用方统一保存）。"""
     si = int(card.get("node_start") or 0)
     se = int(card.get("node_end") or 0)
     loc_title, loc_sum = title_and_summary_from_text(body, fallback=placeholder_title(si, se))
     loc_labels = labels_from_text(body)
-    if not str(card.get("title") or "").strip():
+    if _is_placeholder_title(str(card.get("title") or "")):
         card["title"] = loc_title
-    if not str(card.get("summary") or "").strip():
+    if _is_placeholder_title(str(card.get("summary") or "")) or str(card.get("summary") or "") == str(card.get("title") or ""):
         card["summary"] = loc_sum
     if not (card.get("topic_labels") or []):
         card["topic_labels"] = loc_labels

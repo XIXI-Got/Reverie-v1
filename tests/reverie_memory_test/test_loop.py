@@ -150,27 +150,40 @@ def breath(query: str) -> dict:
 def reset_memories() -> int:
     """清空所有记忆+链存储，返回删除数量。"""
     try:
-        r = _api("/api/memories", params={"limit": 200})
-        r.raise_for_status()
-        body = r.json()
-        items = body.get("data", {}).get("items", []) if body.get("success") else []
-
         deleted = 0
-        for item in items:
-            try:
-                dr = _api(f"/api/memories/{item['id']}", method="DELETE", timeout=5)
-                if dr.status_code < 400:
-                    deleted += 1
-            except Exception:
-                pass
+        page = 0
+        cursor = None
+        while True:
+            params = {"limit": 200}
+            if cursor:
+                params["cursor"] = cursor
+            r = _api("/api/memories", params=params)
+            r.raise_for_status()
+            body = r.json()
+            items = body.get("data", {}).get("items", []) if body.get("success") else []
+            has_more = body.get("data", {}).get("has_more", False)
+            next_cursor = body.get("data", {}).get("next_cursor")
+            page += 1
 
-        # Also clean chain store — prevents stale chain nodes from polluting retrieval
+            for item in items:
+                try:
+                    dr = _api(f"/api/memories/{item['id']}", method="DELETE", timeout=5)
+                    if dr.status_code < 400:
+                        deleted += 1
+                except Exception:
+                    pass
+
+            if not has_more or not next_cursor:
+                break
+            cursor = next_cursor
+
+        # Also clean chain store
         try:
             _api("/api/maintenance/reset-chains", method="POST", timeout=10)
         except Exception:
             pass
 
-        print(f"[重置] 已删除 {deleted} 条旧记忆" if deleted else "[重置] 记忆库已为空")
+        print(f"[重置] 已删除 {deleted} 条旧记忆 ({page} 页)" if deleted else "[重置] 记忆库已为空")
         return deleted
     except Exception as e:
         print(f"[重置警告] {e}")
@@ -185,8 +198,17 @@ def score(result: dict, keywords: list[str]) -> tuple[float, list[str]]:
 
     data = result.get("data", {})
     hits_list = data.get("hits", []) if isinstance(data, dict) else []
-    content = json.dumps(hits_list, ensure_ascii=False).lower()
-    hits = [kw for kw in keywords if kw.lower() in content]
+
+    # 拼接所有可检索字段：name + embedding_text + content + summary
+    searchable_parts = []
+    for h in hits_list:
+        for field in ("name", "embedding_text", "content_preview", "content", "summary"):
+            v = h.get(field)
+            if isinstance(v, str) and v.strip():
+                searchable_parts.append(v)
+    searchable_text = "\n".join(searchable_parts).lower()
+
+    hits = [kw for kw in keywords if kw.lower() in searchable_text]
     return (len(hits) / len(keywords)) if keywords else 0.0, hits
 
 
@@ -339,6 +361,23 @@ def run(data_path: str, output_path: str, checkpoints: list[int],
 
     if do_reset:
         reset_memories()
+        # Post-reset verification: confirm index is fully clean
+        r = _api("/api/memories", params={"limit": 1})
+        if r.status_code == 200:
+            body = r.json()
+            remaining = body.get("data", {}).get("total", body.get("data", {}).get("items", []))
+            remaining_count = len(remaining) if isinstance(remaining, list) else int(remaining or 0)
+            if remaining_count > 0:
+                print(f"[警告] 重置后仍有 {remaining_count} 条残留！索引可能膨胀。")
+                # Force rebuild via purge if available
+                try:
+                    pr = _api("/api/memories/purge", method="POST", timeout=10)
+                    if pr.status_code == 200:
+                        print("[清理] purge 端点已执行，强制清理完成。")
+                except Exception:
+                    pass
+            else:
+                print("[重置] 验证通过：索引已完全清空")
 
     with open(data_path, "r", encoding="utf-8") as f:
         data = json.load(f)
@@ -419,8 +458,6 @@ def run(data_path: str, output_path: str, checkpoints: list[int],
                     if blurb:
                         embedding_text = f"{blurb}\n{turn_text}"
             elif chunk_mode == "late_window":
-                # Store each turn independently — no long concatenation,
-                # avoids jieba token noise that buries keywords like "新家" or "SQL".
                 embedding_text = turn_text
 
             if not inject_turn(row["turn"], row["role"], row["text"], embedding_text=embedding_text):

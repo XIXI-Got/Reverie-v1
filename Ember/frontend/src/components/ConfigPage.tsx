@@ -22,6 +22,7 @@ const LLM_PRESET_MODELS = [
   'deepseek-reasoner',
   'deepseek-v4-flash',
   'deepseek-v4-pro',
+  'qwen38-local',
 ]
 
 export function ConfigPage() {
@@ -229,7 +230,13 @@ export function ConfigPage() {
                       key={m}
                       type="button"
                       className={`filter-btn${llmModel === m ? ' active' : ''}`}
-                      onClick={() => setLlmModel(m)}
+                      onClick={() => {
+                        setLlmModel(m)
+                        const url = Object.values(runtimeConfig?.llm_providers || {}).find(p =>
+                          (p.models || []).some(name => name.toLowerCase() === m.toLowerCase()),
+                        )?.base_url
+                        if (url) setLlmBaseUrl(url)
+                      }}
                     >
                       {m.toUpperCase()}
                     </button>
@@ -435,6 +442,7 @@ export function ConfigPage() {
             {status?.buckets_dir && (
               <div className="config-hint" style={{ marginTop: '0.75rem' }}>
                 {t('config.storageDir')}: <code>{status.buckets_dir}</code>
+                {status.lab_store ? ` · ${t('test.labActive')}` : ''}
               </div>
             )}
             <TestPage embedded />

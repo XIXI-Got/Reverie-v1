@@ -198,7 +198,11 @@ def flatten_keywords(fact: dict) -> list:
 
 
 def fact_layers(fact, cards):
-    """四层归因：L1 切片覆盖 / L2 摘要可检索 / L3 检索命中（在 run_eval 里填）"""
+    """四层归因：L1 切片覆盖 / L2 摘要可检索 / L3 检索命中（在 run_eval 里填）
+
+    L1 卡定位：先精确命中（任一注入轮原文在正文），找不到再弱匹配兜底
+    （半数关键词组在正文）。避免弱匹配抢在精确命中之前选错卡。
+    """
     groups = keyword_groups(fact)
     inj_turns = fact.get("injected_at_turns") or []
     if isinstance(inj_turns, (int, float)):
@@ -209,30 +213,35 @@ def fact_layers(fact, cards):
         for row in CONV:
             if row["turn"] == int(tn) and row.get("role") == "user":
                 texts.append(str(row.get("text") or ""))
-    source = " ".join(texts)
-    l1 = False
     l1_card = None
     l2 = False
     l2_card = None
+
+    def mark(c):
+        nonlocal l2, l2_card
+        st = (str(c.get("title") or "") + " " + str(c.get("summary") or "")).lower()
+        l2 = group_hit(groups, st) > 0
+        l2_card = c.get("id")
+
+    # 第一遍：exact 命中（任一注入轮原文在正文）
     for c in cards:
         blob = (str(c.get("content") or "") + " " + str(c.get("excerpt") or "")).lower()
-        if source and source.lower() in blob:
-            l1 = True
+        if any(st and st.lower() in blob for st in texts):
             l1_card = c.get("id")
-            st = (str(c.get("title") or "") + " " + str(c.get("summary") or "")).lower()
-            l2 = group_hit(groups, st) > 0
-            l2_card = c.get("id")
+            mark(c)
             break
-        # 弱匹配：半数关键词组在正文
-        hit = group_hit(groups, blob)
-        if not l1 and groups and hit >= max(1, len(groups) // 2):
-            l1 = True
-            l1_card = c.get("id")
-            st = (str(c.get("title") or "") + " " + str(c.get("summary") or "")).lower()
-            l2 = group_hit(groups, st) > 0
-            l2_card = c.get("id")
-            break
-    return {"l1_coverage": bool(l1), "l1_card": l1_card, "l2_summary": bool(l2), "l2_card": l2_card, "keywords": groups}
+
+    # 第二遍：弱匹配兜底（半数关键词组在正文）
+    if not l1_card:
+        for c in cards:
+            blob = (str(c.get("content") or "") + " " + str(c.get("excerpt") or "")).lower()
+            hit = group_hit(groups, blob)
+            if groups and hit >= max(1, len(groups) // 2):
+                l1_card = c.get("id")
+                mark(c)
+                break
+
+    return {"l1_coverage": bool(l1_card), "l1_card": l1_card, "l2_summary": bool(l2), "l2_card": l2_card, "keywords": groups}
 
 
 def main():

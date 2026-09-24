@@ -124,8 +124,14 @@ class ChainStore:
         chain_id: str,
         nodes: list[dict],
         *,
-        max_chars: int = 2400,
+        max_chars: int | None = 2400,
+        max_node_chars: int | None = 600,
     ) -> str:
+        """Format chain nodes for display or persistence.
+
+        ``max_chars`` / ``max_node_chars`` cap context injection. Pass
+        ``None`` (or 0) to keep the full text — live slice cards must.
+        """
         chain = self.get(chain_id)
         if not chain or not nodes:
             return ""
@@ -139,6 +145,8 @@ class ChainStore:
         parts.append(header)
 
         used = len(header)
+        unlimited = max_chars is None or int(max_chars) <= 0
+        node_cap = None if max_node_chars is None or int(max_node_chars) <= 0 else int(max_node_chars)
         for n in nodes:
             idx = n.get("index", "?")
             topics = ",".join(n.get("topics") or [])
@@ -146,10 +154,10 @@ class ChainStore:
             if topics:
                 line += f"({topics})"
             body = str(n.get("content") or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-            if len(body) > 600:
-                body = body[:600] + "…"
+            if node_cap is not None and len(body) > node_cap:
+                body = body[:node_cap] + "…"
             chunk = f"{line}\n{body}" if body else line
-            if used + len(chunk) > max_chars:
+            if not unlimited and used + len(chunk) > int(max_chars):
                 parts.append(f"…(节点{idx}起省略)")
                 break
             parts.append(chunk)

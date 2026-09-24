@@ -1,0 +1,408 @@
+{
+  "runs": {
+    "fix_zero_hit_run1": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.6974058577405858,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 10.667
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 17.000999999999998
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 25.002000000000002
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 31.836000000000006
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 36.67000000000001
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 45.50400000000001
+        }
+      }
+    },
+    "run_001": {
+      "test_total": 239,
+      "test_passed": 170,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.6307824267782427,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 13,
+          "total_score": 10.584
+        },
+        "170": {
+          "total": 25,
+          "passed": 20,
+          "total_score": 18.25
+        },
+        "255": {
+          "total": 35,
+          "passed": 27,
+          "total_score": 24.750999999999998
+        },
+        "340": {
+          "total": 45,
+          "passed": 29,
+          "total_score": 26.751
+        },
+        "425": {
+          "total": 54,
+          "passed": 36,
+          "total_score": 31.418000000000003
+        },
+        "510": {
+          "total": 65,
+          "passed": 45,
+          "total_score": 39.003000000000014
+        }
+      }
+    },
+    "run_bailian_fuzzy": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 0,
+      "avg_score": 0.6784518828451883,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 8.334
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 16.000999999999998
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 24.918
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 31.781000000000002
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 36.74
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 44.376000000000005
+        }
+      }
+    },
+    "run_contextual_api": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.8257698744769875,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 12.904
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 21.320999999999998
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 29.211000000000002
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 37.05
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 43.968
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 52.90500000000001
+        }
+      }
+    },
+    "run_ctx_llm_assist": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.9371129707112971,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 14.714
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 24.714
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 32.534000000000006
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 42.457
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 49.56900000000001
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 59.98200000000001
+        }
+      }
+    },
+    "run_ember_full": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.668489539748954,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 11.165000000000001
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 17.582
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 23.943
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 29.753000000000004
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 34.94800000000001
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 42.378000000000014
+        }
+      }
+    },
+    "run_ember_idf": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.6556066945606694,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 10.643
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 16.727
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 23.116000000000003
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 29.13500000000001
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 34.45500000000001
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 42.61400000000002
+        }
+      }
+    },
+    "run_ember_quick": {
+      "test_total": 15,
+      "test_passed": 15,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.8444,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 12.666
+        }
+      }
+    },
+    "run_fuzzy_0.3.baseline": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.6864937238493724,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 11.0
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 17.583
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 24.75
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 31.042
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 36.23700000000001
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 43.460000000000015
+        }
+      }
+    },
+    "run_fuzzy_0.3": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.8158953974895398,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 12.916
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 20.749000000000002
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 29.139000000000006
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 36.58500000000001
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 43.503000000000014
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 52.10700000000002
+        }
+      }
+    },
+    "run_late_window": {
+      "test_total": 239,
+      "test_passed": 239,
+      "trap_total": 5,
+      "trap_triggered": 5,
+      "avg_score": 0.6819874476987448,
+      "checkpoints": {
+        "85": {
+          "total": 15,
+          "passed": 15,
+          "total_score": 10.834
+        },
+        "170": {
+          "total": 25,
+          "passed": 25,
+          "total_score": 17.250999999999998
+        },
+        "255": {
+          "total": 35,
+          "passed": 35,
+          "total_score": 24.418
+        },
+        "340": {
+          "total": 45,
+          "passed": 45,
+          "total_score": 31.043
+        },
+        "425": {
+          "total": 54,
+          "passed": 54,
+          "total_score": 36.113
+        },
+        "510": {
+          "total": 65,
+          "passed": 65,
+          "total_score": 43.336
+        }
+      }
+    }
+  }
+}

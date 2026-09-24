@@ -8,7 +8,7 @@ from memory_group_store import normalize_group_id
 from memory_scope import card_group_id
 from chain_store import ChainStore
 from dashboard_auth import verify_any_password
-from utils import MemoryImmutableError, parse_x_meta_input, normalize_project_id
+from utils import MemoryImmutableError, normalize_project_id
 from routers.deps import (
     config,
     logger,
@@ -28,10 +28,9 @@ router = APIRouter()
 
 
 def _project_meta_fields(meta: dict) -> dict:
-    """Expose project_id and x_meta on API read responses."""
+    """Expose project_id on API read responses."""
     return {
         "project_id": meta.get("project_id") or "",
-        "x_meta": meta.get("x_meta") if isinstance(meta.get("x_meta"), dict) else {},
     }
 
 
@@ -230,6 +229,7 @@ async def purge_memories():
             bucket_mgr.knowledge_dir,
             bucket_mgr.permanent_dir,
             bucket_mgr.feel_dir,
+            bucket_mgr.archive_dir,
         ]
         for d in rm_dirs:
             if not d or not os.path.isdir(d):
@@ -263,10 +263,16 @@ async def purge_memories():
                         pass
 
         logger.info(f"Purge complete: {deleted} deleted, {broken} failed")
+        from lab_store import is_lab_store, wipe_lab_store
+
+        extra = {}
+        if is_lab_store(config):
+            extra = wipe_lab_store(str(config.get("buckets_dir") or ""))
         return _ok({
             "status": "purged",
             "deleted": deleted,
             "broken": broken,
+            **extra,
         })
     except Exception as e:
         logger.exception("purge_memories failed")
@@ -343,7 +349,7 @@ async def set_memory_immutable(bucket_id: str, payload: dict = Body(...)):
 async def create_memory(payload: dict = Body(...)):
     """Create a new memory (equivalent to hold semantics, reuses dehydrator + BM.create).
 
-    Optional: project_id (normalized lowercase), x_meta (JSON object, max 8KB, pass-through only).
+    Optional: project_id (normalized lowercase).
     """
     try:
         content = (payload.get("content") or "").strip()
@@ -372,10 +378,6 @@ async def create_memory(payload: dict = Body(...)):
         )
         created_tick = subjective_time.current_tick_for_memory()
 
-        try:
-            x_meta = parse_x_meta_input(payload.get("x_meta"))
-        except ValueError as e:
-            return _err(str(e), 400)
         norm_project_id = normalize_project_id(payload.get("project_id"))
 
         # Fill missing emotion via dehydrator (zero cost if disabled in config)
@@ -414,7 +416,6 @@ async def create_memory(payload: dict = Body(...)):
             created_tick=created_tick,
             embedding_text=embedding_text,
             project_id=norm_project_id,
-            x_meta=x_meta,
         )
 
         subjective_time.advance(1)

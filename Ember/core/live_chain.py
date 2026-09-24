@@ -10,7 +10,7 @@ import re
 import uuid
 from typing import Any
 
-from chain_store import ChainStore
+from chain_store import ChainStore, chain_memory_group_id
 from utils import load_config, now_iso
 
 logger = logging.getLogger("reverie.live_chain")
@@ -48,10 +48,20 @@ class LiveChainStore:
         *,
         title: str = "",
         memory_group_id: str | None = None,
+        project_id: str = "",
     ) -> str:
         cid = chain_id_for_conv(conv_id)
         chain = self.store.get(cid)
+        from utils import normalize_project_id
+
+        norm_pid = normalize_project_id(project_id)
         if chain:
+            if norm_pid and not (chain.get("project_id") or "").strip():
+                chain["project_id"] = norm_pid
+                try:
+                    self.store.save(chain)
+                except Exception:
+                    logger.debug("live_chain project_id stamp failed %s", cid)
             return cid
         chain = {
             "id": cid,
@@ -61,6 +71,7 @@ class LiveChainStore:
             "created": now_iso(),
             "summary": "",
             "nodes": [],
+            "project_id": norm_pid,
         }
         from memory_group_store import (
             DEFAULT_LIVE_GROUP_ID,
@@ -146,7 +157,7 @@ class LiveChainStore:
         packed = 0
 
         while True:
-            singles = [n for n in nodes if n.get("source") == "live_chat"]
+            singles = [n for n in nodes if n.get("source") == "live_chat" and not n.get("frozen")]
             if len(singles) <= keep_recent:
                 break
             packable = singles[: len(singles) - keep_recent]
@@ -245,6 +256,8 @@ class LiveChainStore:
             "extraction_sort": "narrative",
             "layer": 2 if narrative_resume else 1,
             "live_chain": True,
+            "project_id": (chain.get("project_id") or ""),
+            "memory_group_id": chain_memory_group_id(chain) if chain else "",
         }
 
     def delete_chain(self, conv_id: str) -> bool:

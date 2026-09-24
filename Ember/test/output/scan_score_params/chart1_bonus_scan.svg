@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="520" viewBox="0 0 900 520">
+<rect width="900" height="520" fill="white"/>
+<text x="450.0" y="24" font-size="16" text-anchor="middle" font-family="sans-serif">① 正文整体子串加分扫描（cap=30, 命中率=top(n+1)/n）</text>
+<text x="62" y="496" font-size="12" text-anchor="end" font-family="sans-serif">正文整体子串加分</text>
+<text x="14" y="260.0" font-size="12" text-anchor="middle" font-family="sans-serif" transform="rotate(-90 14 260.0)">命中率</text>
+<line x1="70" y1="460.0" x2="640" y2="460.0" stroke="#e0e0e0" stroke-width="1"/>
+<text x="64" y="464.0" font-size="11" text-anchor="end" font-family="sans-serif">0.0</text>
+<line x1="70" y1="376.0" x2="640" y2="376.0" stroke="#e0e0e0" stroke-width="1"/>
+<text x="64" y="380.0" font-size="11" text-anchor="end" font-family="sans-serif">0.2</text>
+<line x1="70" y1="292.0" x2="640" y2="292.0" stroke="#e0e0e0" stroke-width="1"/>
+<text x="64" y="296.0" font-size="11" text-anchor="end" font-family="sans-serif">0.4</text>
+<line x1="70" y1="208.0" x2="640" y2="208.0" stroke="#e0e0e0" stroke-width="1"/>
+<text x="64" y="212.0" font-size="11" text-anchor="end" font-family="sans-serif">0.6</text>
+<line x1="70" y1="124.0" x2="640" y2="124.0" stroke="#e0e0e0" stroke-width="1"/>
+<text x="64" y="128.0" font-size="11" text-anchor="end" font-family="sans-serif">0.8</text>
+<line x1="70" y1="40.0" x2="640" y2="40.0" stroke="#e0e0e0" stroke-width="1"/>
+<text x="64" y="44.0" font-size="11" text-anchor="end" font-family="sans-serif">1.0</text>
+<text x="70.0" y="476" font-size="10" text-anchor="middle" font-family="sans-serif">0</text>
+<text x="184.0" y="476" font-size="10" text-anchor="middle" font-family="sans-serif">10</text>
+<text x="298.0" y="476" font-size="10" text-anchor="middle" font-family="sans-serif">20</text>
+<text x="412.0" y="476" font-size="10" text-anchor="middle" font-family="sans-serif">30</text>
+<text x="526.0" y="476" font-size="10" text-anchor="middle" font-family="sans-serif">40</text>
+<text x="640.0" y="476" font-size="10" text-anchor="middle" font-family="sans-serif">50</text>
+<polyline points="70.0,376.0 184.0,376.0 298.0,292.0 412.0,292.0 526.0,292.0 640.0,292.0" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<circle cx="70.0" cy="376.0" r="2.6" fill="#1f77b4"/>
+<circle cx="184.0" cy="376.0" r="2.6" fill="#1f77b4"/>
+<circle cx="298.0" cy="292.0" r="2.6" fill="#1f77b4"/>
+<circle cx="412.0" cy="292.0" r="2.6" fill="#1f77b4"/>
+<circle cx="526.0" cy="292.0" r="2.6" fill="#1f77b4"/>
+<circle cx="640.0" cy="292.0" r="2.6" fill="#1f77b4"/>
+<polyline points="70.0,40.0 184.0,40.0 298.0,40.0 412.0,40.0 526.0,40.0 640.0,250.0" fill="none" stroke="#ff7f0e" stroke-width="2"/>
+<circle cx="70.0" cy="40.0" r="2.6" fill="#ff7f0e"/>
+<circle cx="184.0" cy="40.0" r="2.6" fill="#ff7f0e"/>
+<circle cx="298.0" cy="40.0" r="2.6" fill="#ff7f0e"/>
+<circle cx="412.0" cy="40.0" r="2.6" fill="#ff7f0e"/>
+<circle cx="526.0" cy="40.0" r="2.6" fill="#ff7f0e"/>
+<circle cx="640.0" cy="250.0" r="2.6" fill="#ff7f0e"/>
+<polyline points="70.0,40.0 184.0,40.0 298.0,40.0 412.0,180.0 526.0,180.0 640.0,180.0" fill="none" stroke="#2ca02c" stroke-width="2"/>
+<circle cx="70.0" cy="40.0" r="2.6" fill="#2ca02c"/>
+<circle cx="184.0" cy="40.0" r="2.6" fill="#2ca02c"/>
+<circle cx="298.0" cy="40.0" r="2.6" fill="#2ca02c"/>
+<circle cx="412.0" cy="180.0" r="2.6" fill="#2ca02c"/>
+<circle cx="526.0" cy="180.0" r="2.6" fill="#2ca02c"/>
+<circle cx="640.0" cy="180.0" r="2.6" fill="#2ca02c"/>
+<polyline points="70.0,40.0 184.0,40.0 298.0,40.0 412.0,460.0 526.0,460.0 640.0,460.0" fill="none" stroke="#d62728" stroke-width="2"/>
+<circle cx="70.0" cy="40.0" r="2.6" fill="#d62728"/>
+<circle cx="184.0" cy="40.0" r="2.6" fill="#d62728"/>
+<circle cx="298.0" cy="40.0" r="2.6" fill="#d62728"/>
+<circle cx="412.0" cy="460.0" r="2.6" fill="#d62728"/>
+<circle cx="526.0" cy="460.0" r="2.6" fill="#d62728"/>
+<circle cx="640.0" cy="460.0" r="2.6" fill="#d62728"/>
+<polyline points="70.0,40.0 184.0,40.0 298.0,40.0 412.0,40.0 526.0,40.0 640.0,40.0" fill="none" stroke="#9467bd" stroke-width="2"/>
+<circle cx="70.0" cy="40.0" r="2.6" fill="#9467bd"/>
+<circle cx="184.0" cy="40.0" r="2.6" fill="#9467bd"/>
+<circle cx="298.0" cy="40.0" r="2.6" fill="#9467bd"/>
+<circle cx="412.0" cy="40.0" r="2.6" fill="#9467bd"/>
+<circle cx="526.0" cy="40.0" r="2.6" fill="#9467bd"/>
+<circle cx="640.0" cy="40.0" r="2.6" fill="#9467bd"/>
+<polyline points="70.0,180.0 184.0,180.0 298.0,180.0 412.0,180.0 526.0,180.0 640.0,180.0" fill="none" stroke="#8c564b" stroke-width="2"/>
+<circle cx="70.0" cy="180.0" r="2.6" fill="#8c564b"/>
+<circle cx="184.0" cy="180.0" r="2.6" fill="#8c564b"/>
+<circle cx="298.0" cy="180.0" r="2.6" fill="#8c564b"/>
+<circle cx="412.0" cy="180.0" r="2.6" fill="#8c564b"/>
+<circle cx="526.0" cy="180.0" r="2.6" fill="#8c564b"/>
+<circle cx="640.0" cy="180.0" r="2.6" fill="#8c564b"/>
+<polyline points="70.0,40.0 184.0,40.0 298.0,40.0 412.0,180.0 526.0,180.0 640.0,180.0" fill="none" stroke="#e377c2" stroke-width="2"/>
+<circle cx="70.0" cy="40.0" r="2.6" fill="#e377c2"/>
+<circle cx="184.0" cy="40.0" r="2.6" fill="#e377c2"/>
+<circle cx="298.0" cy="40.0" r="2.6" fill="#e377c2"/>
+<circle cx="412.0" cy="180.0" r="2.6" fill="#e377c2"/>
+<circle cx="526.0" cy="180.0" r="2.6" fill="#e377c2"/>
+<circle cx="640.0" cy="180.0" r="2.6" fill="#e377c2"/>
+<polyline points="70.0,180.0 184.0,320.0 298.0,320.0 412.0,180.0 526.0,180.0 640.0,180.0" fill="none" stroke="#7f7f7f" stroke-width="2"/>
+<circle cx="70.0" cy="180.0" r="2.6" fill="#7f7f7f"/>
+<circle cx="184.0" cy="320.0" r="2.6" fill="#7f7f7f"/>
+<circle cx="298.0" cy="320.0" r="2.6" fill="#7f7f7f"/>
+<circle cx="412.0" cy="180.0" r="2.6" fill="#7f7f7f"/>
+<circle cx="526.0" cy="180.0" r="2.6" fill="#7f7f7f"/>
+<circle cx="640.0" cy="180.0" r="2.6" fill="#7f7f7f"/>
+<polyline points="70.0,40.0 184.0,40.0 298.0,40.0 412.0,40.0 526.0,40.0 640.0,40.0" fill="none" stroke="#bcbd22" stroke-width="2"/>
+<circle cx="70.0" cy="40.0" r="2.6" fill="#bcbd22"/>
+<circle cx="184.0" cy="40.0" r="2.6" fill="#bcbd22"/>
+<circle cx="298.0" cy="40.0" r="2.6" fill="#bcbd22"/>
+<circle cx="412.0" cy="40.0" r="2.6" fill="#bcbd22"/>
+<circle cx="526.0" cy="40.0" r="2.6" fill="#bcbd22"/>
+<circle cx="640.0" cy="40.0" r="2.6" fill="#bcbd22"/>
+<polyline points="70.0,460.0 184.0,250.0 298.0,250.0 412.0,250.0 526.0,250.0 640.0,250.0" fill="none" stroke="#17becf" stroke-width="2"/>
+<circle cx="70.0" cy="460.0" r="2.6" fill="#17becf"/>
+<circle cx="184.0" cy="250.0" r="2.6" fill="#17becf"/>
+<circle cx="298.0" cy="250.0" r="2.6" fill="#17becf"/>
+<circle cx="412.0" cy="250.0" r="2.6" fill="#17becf"/>
+<circle cx="526.0" cy="250.0" r="2.6" fill="#17becf"/>
+<circle cx="640.0" cy="250.0" r="2.6" fill="#17becf"/>
+<line x1="654" y1="60" x2="684" y2="60" stroke="#1f77b4" stroke-width="2"/>
+<text x="690" y="64" font-size="11" font-family="sans-serif">客户追加需求</text>
+<line x1="654" y1="78" x2="684" y2="78" stroke="#ff7f0e" stroke-width="2"/>
+<text x="690" y="82" font-size="11" font-family="sans-serif">接口联调风险</text>
+<line x1="654" y1="96" x2="684" y2="96" stroke="#2ca02c" stroke-width="2"/>
+<text x="690" y="100" font-size="11" font-family="sans-serif">跑步减脂</text>
+<line x1="654" y1="114" x2="684" y2="114" stroke="#d62728" stroke-width="2"/>
+<text x="690" y="118" font-size="11" font-family="sans-serif">缓存层重构</text>
+<line x1="654" y1="132" x2="684" y2="132" stroke="#9467bd" stroke-width="2"/>
+<text x="690" y="136" font-size="11" font-family="sans-serif">客户汇报会</text>
+<line x1="654" y1="150" x2="684" y2="150" stroke="#8c564b" stroke-width="2"/>
+<text x="690" y="154" font-size="11" font-family="sans-serif">睡眠调整</text>
+<line x1="654" y1="168" x2="684" y2="168" stroke="#e377c2" stroke-width="2"/>
+<text x="690" y="172" font-size="11" font-family="sans-serif">日志改造</text>
+<line x1="654" y1="186" x2="684" y2="186" stroke="#7f7f7f" stroke-width="2"/>
+<text x="690" y="190" font-size="11" font-family="sans-serif">任务队列</text>
+<line x1="654" y1="204" x2="684" y2="204" stroke="#bcbd22" stroke-width="2"/>
+<text x="690" y="208" font-size="11" font-family="sans-serif">甘特图关键路径</text>
+<line x1="654" y1="222" x2="684" y2="222" stroke="#17becf" stroke-width="2"/>
+<text x="690" y="226" font-size="11" font-family="sans-serif">周一计划</text>
+</svg>
