@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from card_surfacing import CardSurfacing
 from chain_store import ChainStore
@@ -29,9 +29,6 @@ from memory_match import (
     resolve_surfacing_match_mode,
     text_matches_query,
 )
-
-if TYPE_CHECKING:
-    from bucket_manager import BucketManager
 
 logger = logging.getLogger("reverie.chain_surfacing")
 
@@ -1154,12 +1151,11 @@ class ChainSurfacing:
 
     async def surfacing_search(
         self,
-        bucket_mgr: "BucketManager",
         query: str,
         limit: int,
         config: dict,
     ) -> list[dict]:
-        """Chain-first surfacing; fuzzy text scan; vector last."""
+        """Chain-first card surfacing (no legacy bucket / vector fallback)."""
         self.config = config
         chain_hits = self.surface_from_topics(query, limit=limit)
         if chain_hits:
@@ -1171,47 +1167,4 @@ class ChainSurfacing:
                     return chain_hits[:2]
                 return chain_hits[:1]
             return chain_hits[:limit]
-
-        chains_cfg = config.get("chains", {}) or {}
-        if bool(chains_cfg.get("surfacing_fuzzy_fallback", True)) and not (
-            is_generic_greeting(query) and not get_surfacing_session(self.config).get("continuity")
-        ):
-            try:
-                from memory_query import active_memory_query
-
-                max_nodes = int(chains_cfg.get("timeline_max_nodes", 12))
-                raw = await active_memory_query(
-                    query,
-                    config,
-                    bucket_mgr,
-                    None,
-                    limit=max_nodes,
-                    match_mode="fuzzy",
-                )
-                entries = self._entries_from_query_hits(raw)
-                if entries:
-                    pack_mode = extraction_sort_mode(config)
-                    if pack_mode == "timeline":
-                        hit = self._pack_timeline_hit(entries, query)
-                    else:
-                        anchor = self._pick_anchor_index(entries, query)
-                        cid = str(entries[0].get("chain_id") or "")
-                        topic_ref = entries[0].get("topic_ref")
-                        topic_name = entries[0].get("topic_name")
-                        window_entries = self._entries_for_anchor_window(
-                            cid, anchor, topic_ref=topic_ref, topic_name=topic_name,
-                        ) or entries[:3]
-                        hit = self._pack_narrative_hit(window_entries, anchor, query)
-                    if hit:
-                        score = float(
-                            (config.get("surfacing", {}) or {}).get("chain_text_match_score", 0.92)
-                        )
-                        hit[0]["retrieval_score"] = score
-                        hit[0]["surface_mode"] = "fuzzy_scan"
-                        return hit[:1]
-            except Exception as e:
-                logger.warning(f"surfacing fuzzy fallback failed: {e}")
-
-        from ref_resolver import surfacing_search_with_refs
-
-        return await surfacing_search_with_refs(bucket_mgr, query, limit, config)
+        return []

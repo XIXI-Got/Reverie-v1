@@ -987,10 +987,12 @@ class ChatEngine:
         impression_store=None,       # v3: for emotional tracking
         cognitive_store=None,        # v3: for saving perception events
         ember_embedding=None,        # v3: card vector store
+        surfacing_hub=None,
     ):
         self.config = config
         self.store = store
         self.bucket_mgr = bucket_mgr
+        self.surfacing_hub = surfacing_hub
         self.decay_engine = decay_engine
         self.dehydrator = dehydrator
         self.memory_service = memory_service
@@ -1333,7 +1335,7 @@ class ChatEngine:
 
             matches: list[dict] = []
             if not skip_cards:
-                matches = await self.bucket_mgr.search_for_surfacing(
+                matches = await self.surfacing_hub.search(
                     q,
                     limit=max(top_k, 8),
                     config=surf_config,
@@ -1408,20 +1410,6 @@ class ChatEngine:
                     emotion_bits.append(el)
                 if meta["show_popup"]:
                     refs.append(_build_surfacing_ref(m))
-                try:
-                    touch_id = m.get("id")
-                    nodes = m.get("timeline_nodes") or []
-                    anchor = m.get("anchor_node")
-                    if nodes and anchor is not None:
-                        for tn in nodes:
-                            if tn.get("node_index") == anchor:
-                                touch_id = tn.get("bucket_id") or touch_id
-                                break
-                    elif nodes:
-                        touch_id = nodes[-1].get("bucket_id") or touch_id
-                    await self.bucket_mgr.touch(touch_id)
-                except Exception:
-                    pass
                 if m.get("surface_mode") in (
                     "narrative_resume", "live_tail", "live_resume", "timeline_tail",
                 ):

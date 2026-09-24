@@ -1100,7 +1100,7 @@ class BucketManager:
         if chains_cfg.get("enabled", True):
             from chain_surfacing import ChainSurfacing
             cs = ChainSurfacing(cfg)
-            hits = await cs.surfacing_search(self, query, limit=max(limit, 8), config=cfg)
+            hits = await cs.surfacing_search(query, limit=max(limit, 8), config=cfg)
             if hits:
                 return hits
 

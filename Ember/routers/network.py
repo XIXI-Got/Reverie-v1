@@ -1,18 +1,12 @@
 from fastapi import APIRouter, Body
 
 import spreading_activation as sa
-from network_graph import (
-    build_network_graph, build_cognitive_network_graph,
-    load_chain_network_sources,
-)
+from network_graph import build_cognitive_network_graph
 from routers.deps import (
     config,
     logger,
-    bucket_mgr,
     card_store,
     ember_embedding,
-    decay_engine,
-    embedding_engine,
     topic_mixer,
     _ok,
     _err,
@@ -28,31 +22,8 @@ async def network():
     v3: prefers CardStore backend when available, falls back to legacy.
     """
     try:
-        # Prefer CardStore graph whenever cards exist (embedding optional).
-        # Legacy bucket graph is only used when there are no cards.
-        has_cards = False
-        try:
-            has_cards = bool(card_store and card_store.list_all())
-        except Exception:
-            has_cards = False
-        if has_cards or (ember_embedding and ember_embedding.enabled):
-            graph = await build_cognitive_network_graph(
-                card_store, ember_embedding, config,
-            )
-            return _ok(graph)
-
-        # Legacy fallback
-        await decay_engine.ensure_started()
-        all_buckets = await bucket_mgr.list_all(include_archive=False)
-        chain_buckets, seq_edges = load_chain_network_sources(config)
-        seen = {b["id"] for b in all_buckets}
-        for cb in chain_buckets:
-            if cb["id"] not in seen:
-                all_buckets.append(cb)
-                seen.add(cb["id"])
-        graph = await build_network_graph(
-            all_buckets, embedding_engine, decay_engine, config,
-            extra_sequence_edges=seq_edges,
+        graph = await build_cognitive_network_graph(
+            card_store, ember_embedding, config,
         )
         return _ok(graph)
     except Exception as e:
@@ -68,10 +39,7 @@ async def wander(payload: dict = Body(default={})):
     v3 params: strategy, context_query, multi_hop.
     """
     try:
-        if not (
-            (ember_embedding and ember_embedding.enabled)
-            or (embedding_engine and getattr(embedding_engine, "enabled", False))
-        ):
+        if not (ember_embedding and ember_embedding.enabled):
             return _ok({
                 "seedIds": [], "seeds": [], "hits": [],
                 "strategy": "random", "multiHop": False,
@@ -118,7 +86,7 @@ async def spread(payload: dict = Body(default={})):
         seed_ids = [str(s).strip() for s in seed_ids if s][:20]
 
         res = await sa.activate(
-            seed_ids, config, bucket_mgr, embedding_engine,
+            seed_ids, config, None, None,
             card_store=card_store,
             ember_embedding=ember_embedding,
         )
@@ -150,7 +118,7 @@ async def wander_spread(payload: dict = Body(default={})):
         # Step 2: use wander hits as seeds for spreading activation
         seed_ids = [h.item_id for h in wander_res.hits[:10]]
         act_res = await sa.activate(
-            seed_ids, config, bucket_mgr, embedding_engine,
+            seed_ids, config, None, None,
             card_store=card_store,
             ember_embedding=ember_embedding,
         )
@@ -213,7 +181,7 @@ async def spread_wander(payload: dict = Body(default={})):
 
         # Step 1: spreading activation
         act_res = await sa.activate(
-            seed_ids, config, bucket_mgr, embedding_engine,
+            seed_ids, config, None, None,
             card_store=card_store,
             ember_embedding=ember_embedding,
         )

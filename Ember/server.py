@@ -8,8 +8,8 @@
 #
 # Core responsibilities:
 # 核心职责：
-#   - Initialize config, bucket manager, dehydrator, decay engine
-#     初始化配置、记忆桶管理器、脱水器、衰减引擎
+#   - Initialize config, card store, memory service, card decay
+#     初始化配置、卡片库、记忆服务、卡片衰减
 #   - Expose MCP tools:
 #     暴露 MCP 工具：
 #       emerge — 浮现 / 检索记忆卡片（breath 为兼容别名）
@@ -19,8 +19,8 @@
 #       pulse  — 系统状态
 #       recall — 读最近卡片供自省
 #       tick   — 推进主观时间
-#   - Expose additional HTTP endpoints (auth, health, breath-hook, dream-hook, dashboard, /ingest):
-#     额外 HTTP 端点（/ingest 为 Phase 6 外部新闻/知识摄取通道，仅在 streamable-http 模式可用）
+#   - Expose additional HTTP endpoints (auth, health, breath-hook, dream-hook):
+#     额外 HTTP 端点（streamable-http 模式）
 #
 # Startup:
 # 启动方式：
@@ -31,7 +31,6 @@
 
 import os
 import sys
-import random
 import logging
 import asyncio
 import hashlib
@@ -52,21 +51,13 @@ sys.path.insert(0, os.path.join(_root, "wander"))
 sys.path.insert(0, os.path.join(_root, "routers"))
 
 # --- Load .env early (REVERIE_*) ---
-from utils import (
-    ensure_dotenv,
-    strip_wikilinks,
-    count_tokens_approx,
-    is_news_domain,
-    augment_query_with_context,
-    within_max_idle_days,
-)
+from utils import ensure_dotenv
 from tool_formatters import (
     format_breath_text,
     format_hold_text,
     format_pulse_text,
     format_recall_text,
     format_tick_text,
-    format_trace_text,
 )
 
 ensure_dotenv()
@@ -77,14 +68,10 @@ from mcp.server.fastmcp import FastMCP
 from routers import deps as _deps
 
 config = _deps.config
-bucket_mgr = _deps.bucket_mgr
-dehydrator = _deps.dehydrator
-embedding_engine = _deps.embedding_engine
-decay_engine = _deps.decay_engine
-dedup_engine = _deps.dedup_engine
+card_store = _deps.card_store
+card_decay = _deps.card_decay
 subjective_time = _deps.subjective_time
 memory_service = _deps.memory_service
-ingest_engine = _deps.ingest_engine
 
 logger = logging.getLogger("vestige")
 # --- Runtime env vars (port + webhook) / REVERIE_* ---
@@ -281,10 +268,14 @@ async def root_status(request):
 async def health_check(request):
     from starlette.responses import JSONResponse
     try:
-        stats = await bucket_mgr.get_stats()
+        card_count = len([
+            cid for cid in card_store.list_ids()
+            if cid and not str(cid).startswith("_")
+        ])
         return JSONResponse({
             "status": "ok",
-            "buckets": stats["permanent_count"] + stats["dynamic_count"],
+            "buckets": card_count,
+            "cards": card_count,
             "decay_mode": "natural",
         })
     except Exception as e:
@@ -306,46 +297,17 @@ async def breath_hook(request):
         if not bool(surf_cfg.get("session_hook_enabled", True)):
             return PlainTextResponse("")
 
-        max_idle = float(surf_cfg.get("max_idle_days", 14))
-        all_buckets = await bucket_mgr.list_all(include_archive=False)
-        # pinned
-        pinned = [b for b in all_buckets if b["metadata"].get("pinned") or b["metadata"].get("protected")]
-        # top 2 unresolved by score
-        unresolved = [b for b in all_buckets
-                      if not b["metadata"].get("resolved", False)
-                      and b["metadata"].get("type") not in ("permanent", "feel")
-                      and not b["metadata"].get("pinned")
-                      and not b["metadata"].get("protected")
-                      and not is_news_domain(b["metadata"])  # Phase 6: exclude news from hook surfacing
-                      and within_max_idle_days(b["metadata"], max_idle)]
-        scored = sorted(unresolved, key=lambda b: decay_engine.calculate_score(b["metadata"]), reverse=True)
-
-        parts = []
-        token_budget = 10000
-        for b in pinned:
-            summary = await dehydrator.dehydrate(strip_wikilinks(b["content"]), {k: v for k, v in b["metadata"].items() if k != "tags"})
-            parts.append(f"📌 [核心准则] {summary}")
-            token_budget -= count_tokens_approx(summary)
-
-        # Diversity: top-1 fixed + shuffle rest from top-20
-        candidates = list(scored)
-        if len(candidates) > 1:
-            top1 = [candidates[0]]
-            pool = candidates[1:min(20, len(candidates))]
-            random.shuffle(pool)
-            candidates = top1 + pool + candidates[min(20, len(candidates)):]
-        # Hard cap: max 20 surfacing buckets in hook
-        candidates = candidates[:20]
-
-        for b in candidates:
-            if token_budget <= 0:
-                break
-            summary = await dehydrator.dehydrate(strip_wikilinks(b["content"]), {k: v for k, v in b["metadata"].items() if k != "tags"})
-            summary_tokens = count_tokens_approx(summary)
-            if summary_tokens > token_budget:
-                break
-            parts.append(summary)
-            token_budget -= summary_tokens
+        if card_decay:
+            await card_decay.ensure_started()
+        data = await memory_service.breath_data(
+            "",
+            max_tokens=10000,
+            max_results=20,
+            for_chat=False,
+        )
+        parts = list(data.get("pinned_lines") or []) + list(data.get("dynamic_lines") or [])
+        if not parts and data.get("lines"):
+            parts = list(data.get("lines") or [])
 
         if not parts:
             await _fire_webhook("breath_hook", {"surfaced": 0})
@@ -369,29 +331,19 @@ async def dream_hook(request):
     if auth_err:
         return auth_err
     try:
-        all_buckets = await bucket_mgr.list_all(include_archive=False)
-        candidates = [
-            b for b in all_buckets
-            if b["metadata"].get("type") not in ("permanent", "feel")
-            and not b["metadata"].get("pinned", False)
-            and not b["metadata"].get("protected", False)
-            and not is_news_domain(b["metadata"])  # Phase 6: news not part of dream/recall flow
-        ]
-        candidates.sort(key=lambda b: b["metadata"].get("created", ""), reverse=True)
-        recent = candidates[:10]
-
-        if not recent:
+        data = await memory_service.recall_data()
+        if data.get("mode") in ("empty", "error"):
             return PlainTextResponse("")
 
         parts = []
-        for b in recent:
-            meta = b["metadata"]
-            resolved_tag = "[已解决]" if meta.get("resolved", False) else "[未解决]"
-            parts.append(
-                f"{meta.get('name', b['id'])} {resolved_tag} "
-                f"V{meta.get('valence', 0.5):.1f}/A{meta.get('arousal', 0.3):.1f}\n"
-                f"{strip_wikilinks(b['content'][:200])}"
-            )
+        for p in data.get("parts") or []:
+            title = p.get("title") or p.get("name") or p.get("card_id") or ""
+            preview = (p.get("content_preview") or "")[:200]
+            cat = p.get("category") or "未分类"
+            parts.append(f"{title} [{cat}]\n{preview}")
+
+        if not parts:
+            return PlainTextResponse("")
 
         body_text = "[Reverie - Dreaming]\n" + "\n---\n".join(parts)
         await _fire_webhook("dream_hook", {"surfaced": len(parts), "chars": len(body_text)})
@@ -399,48 +351,6 @@ async def dream_hook(request):
     except Exception as e:
         logger.warning(f"Dream hook failed: {e}")
         return PlainTextResponse("")
-
-
-# =============================================================
-# /ingest endpoint (Phase 6): External news / knowledge ingestion
-# 外部新闻与知识摄取端点（供 RSS、脚本、自动化工具调用）
-#
-# POST JSON: { "content": "...", "source_url": "https://...", "domain": "news", "custom_scores": {...} }
-# - 自动复用 Phase 2 chunk 分层存储（长内容拆分）
-# - 自动补全 custom_scores 默认值（见 SCHEMA §2.7）
-# - 写 source 字段，便于追溯
-# - 生成 embedding（若启用）
-# - news domain 自动被排除出 recall/sleep/自动浮现（仅显式 breath(domain="news") 或关键词命中时可见）
-# 返回: { "bucket_id": "...", "chunk_count": N, "status": "ok", ... }
-# 仅在 HTTP 模式 (REVERIE_TRANSPORT=streamable-http) 下可用，默认端口 8000。
-# =============================================================
-@mcp.custom_route("/ingest", methods=["POST"])
-async def ingest_endpoint(request):
-    from starlette.responses import JSONResponse
-    auth_err = _require_auth(request)
-    if auth_err:
-        return auth_err
-    try:
-        data = await request.json()
-    except Exception:
-        return JSONResponse({"status": "error", "error": "Invalid JSON body"}, status_code=400)
-
-    content = data.get("content", "")
-    if not content or not str(content).strip():
-        return JSONResponse({"status": "error", "error": "content is required"}, status_code=400)
-
-    try:
-        result = await ingest_engine.ingest(
-            content=str(content),
-            source_url=data.get("source_url"),
-            domain=data.get("domain", "news"),
-            custom_scores=data.get("custom_scores"),
-        )
-        status_code = 200 if result.get("status") == "ok" else 400
-        return JSONResponse(result, status_code=status_code)
-    except Exception as e:
-        logger.warning(f"/ingest handler unexpected error: {e}")
-        return JSONResponse({"status": "error", "error": "internal error"}, status_code=500)
 
 
 # =============================================================
@@ -456,7 +366,8 @@ async def emerge(
     project_id: str = "",
 ) -> str:
     """检索/浮现记忆卡片。query 空=按衰减分（score）浮现；有 query=按标题/摘要/正文/标签检索。返回 [权重:] [card_id:] [分类] 标题：摘要。project_id 做项目过滤；importance_min 为 1–10 的卡片重要度下限；max_results/max_tokens 控制条数与长度。不要用它改写或删除卡片。"""
-    await decay_engine.ensure_started()
+    if card_decay:
+        await card_decay.ensure_started()
 
     data = await memory_service.breath_data(
         query,
@@ -510,7 +421,8 @@ async def hold(
     project_id: str = "",
 ) -> str:
     """把一条信息写成记忆卡片。tags 逗号分隔主题标签；importance 1–10，写入后映射为卡片 0–1，影响衰减强度（越大越不容易淡）；pinned=True 钉住，衰减时保持高分并优先浮现。超过约 1500 字会自动拆成多张卡片。project_id 绑定项目。"""
-    await decay_engine.ensure_started()
+    if card_decay:
+        await card_decay.ensure_started()
     if not content or not content.strip():
         return "内容为空，无法存储。"
     data = await memory_service.hold_data(
@@ -571,8 +483,9 @@ async def trace(
 @mcp.tool()
 async def pulse(include_archive: bool = False) -> str:
     """系统状态+记忆桶列表。include_archive=True含归档。"""
+    decay_running = bool(getattr(card_decay, "_running", False)) if card_decay else False
     data = await memory_service.pulse_data(
-        include_archive, decay_running=decay_engine.is_running,
+        include_archive, decay_running=decay_running,
     )
     return format_pulse_text(data)
 

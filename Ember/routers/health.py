@@ -4,9 +4,9 @@ from env_config import get_env
 from routers.deps import (
     config,
     logger,
-    bucket_mgr,
-    decay_engine,
-    embedding_engine,
+    card_store,
+    card_decay,
+    ember_embedding,
     subjective_time,
     _ok,
     _err,
@@ -14,33 +14,37 @@ from routers.deps import (
 )
 
 router = APIRouter()
+
+
 @router.get("/api/health")
 async def health():
     """Basic liveness probe."""
     return _ok({"status": "ok"})
 
+
 @router.get("/api/status")
 async def status():
     """System stats + decay state (equivalent to pulse)."""
     try:
-        await decay_engine.ensure_started()
-        stats = await bucket_mgr.get_stats()
-        permanent = stats.get("permanent_count", 0)
-        dynamic = stats.get("dynamic_count", 0)
-        archive = stats.get("archive_count", 0)
-        feel = stats.get("feel_count", 0)
+        if card_decay:
+            await card_decay.ensure_started()
+        card_ids = [
+            cid for cid in card_store.list_ids()
+            if cid and not str(cid).startswith("_")
+        ]
+        dynamic = len(card_ids)
         data = {
             "version": "1.0.0",
             "buckets": {
-                "permanent": permanent,
+                "permanent": 0,
                 "dynamic": dynamic,
-                "archive": archive,
-                "feel": feel,
-                "total": permanent + dynamic + feel,
-                "total_size_kb": round(stats.get("total_size_kb", 0), 1),
+                "archive": 0,
+                "feel": 0,
+                "total": dynamic,
+                "total_size_kb": 0.0,
             },
             "decay_mode": "natural",
-            "embedding_enabled": bool(getattr(embedding_engine, "enabled", False)),
+            "embedding_enabled": bool(getattr(ember_embedding, "enabled", False)),
             "buckets_dir": config.get("buckets_dir"),
             "lab_store": bool(config.get("lab_store")),
             "subjective_time": subjective_time.get_state(),

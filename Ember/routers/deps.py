@@ -19,6 +19,7 @@ from memory_group_store import MemoryGroupStore
 from dedup_engine import DedupEngine
 from embedding_engine import EmbeddingEngine
 from memory_service import MemoryService
+from surfacing_hub import SurfacingHub
 from ingest_engine import IngestEngine
 from topic_mixer import TopicMixer
 from sleep import SleepEngine, SleepScheduler
@@ -249,6 +250,12 @@ decay_engine = DecayEngine(
     config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
 )
 card_store = CardStore(config)
+surfacing_hub = SurfacingHub(
+    config,
+    card_store=card_store,
+    chain_store=None,
+    topic_index=None,
+)
 memory_group_store = MemoryGroupStore(config)
 init_integrity(config)
 bind_integrity_stores(
@@ -293,13 +300,17 @@ query_expander = QueryExpander(config)
 llm_reranker = LLMReranker(config)
 conversation_store = ConversationStore(config.get("buckets_dir", "buckets"))
 memory_service = MemoryService(
-    config, bucket_mgr, dehydrator, embedding_engine, decay_engine, subjective_time, dedup_engine,
+    config,
+    dehydrator,
+    subjective_time,
     query_expander=query_expander,
     llm_reranker=llm_reranker,
     topic_mixer=topic_mixer,
     card_store=card_store,
     ember_embedding=ember_embedding,
     sleep_engine=sleep_engine,
+    surfacing_hub=surfacing_hub,
+    card_decay=card_decay,
 )
 
 
@@ -311,6 +322,7 @@ def build_chat_engine(cfg):
         impression_store=ember_store.impressions,
         cognitive_store=ember_store,
         ember_embedding=ember_embedding,
+        surfacing_hub=surfacing_hub,
     )
 
 

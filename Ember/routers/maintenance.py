@@ -6,7 +6,6 @@ from topic_index import TopicIndexStore
 from routers.deps import (
     config,
     logger,
-    dedup_engine,
     sleep_engine,
     card_store,
     ember_embedding,
@@ -28,21 +27,6 @@ async def integrity_status():
         logger.exception("integrity verify failed")
         return _err(f"integrity error: {e}", 500)
 
-
-@router.post("/api/dedup")
-async def dedup(payload: dict = Body(default={})):
-    """Run near-duplicate memory cleanup (cosine threshold from config.dedup)."""
-    try:
-        dry_run = bool(payload.get("dry_run", False))
-        bucket_id = (payload.get("bucket_id") or "").strip()
-        if bucket_id:
-            result = await dedup_engine.run_local_cycle(bucket_id, dry_run=dry_run)
-        else:
-            result = await dedup_engine.run_full_cycle(dry_run=dry_run)
-        return _ok(result)
-    except Exception as e:
-        logger.exception("dedup failed")
-        return _err(f"dedup error: {e}", 500)
 
 @router.post("/api/maintenance/reset-chains")
 async def reset_chains():

@@ -220,13 +220,14 @@ def format_trace_chat_text(data: dict) -> str:
         return data.get("message", "修改失败。")
     if mode == "noop":
         return data.get("message", "没有需要修改的字段。")
+    cid = str(data.get("card_id") or data.get("bucket_id") or "")
     if mode == "not_found":
-        return f"未找到 {data.get('bucket_id', '')}"
+        return f"未找到 {cid}"
     if mode == "deleted":
-        return f"已删除 {data.get('bucket_id', '')}"
+        return f"已删除 {cid}"
     if mode == "updated":
         fields = data.get("fields") or []
-        return f"已更新 {data.get('bucket_id', '')}: {', '.join(fields)}"
+        return f"已更新 {cid}: {', '.join(fields)}"
     return format_trace_text(data)
 
 
