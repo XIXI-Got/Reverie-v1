@@ -86,7 +86,7 @@ async def spread(payload: dict = Body(default={})):
         seed_ids = [str(s).strip() for s in seed_ids if s][:20]
 
         res = await sa.activate(
-            seed_ids, config, None, None,
+            seed_ids, config,
             card_store=card_store,
             ember_embedding=ember_embedding,
         )
@@ -118,7 +118,7 @@ async def wander_spread(payload: dict = Body(default={})):
         # Step 2: use wander hits as seeds for spreading activation
         seed_ids = [h.item_id for h in wander_res.hits[:10]]
         act_res = await sa.activate(
-            seed_ids, config, None, None,
+            seed_ids, config,
             card_store=card_store,
             ember_embedding=ember_embedding,
         )
@@ -181,7 +181,7 @@ async def spread_wander(payload: dict = Body(default={})):
 
         # Step 1: spreading activation
         act_res = await sa.activate(
-            seed_ids, config, None, None,
+            seed_ids, config,
             card_store=card_store,
             ember_embedding=ember_embedding,
         )

@@ -32,7 +32,7 @@
 cd F:\AI_Sandbox\Reverie-v1\Ember
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8   # 中文文件名/输出
 
-# 护栏 1：黄金回归（13 例，隔离数据目录 test/data-golden-buckets）
+# 护栏 1：黄金回归（13 例，隔离数据目录 test/data-golden-cards；A5 起全部卡片轨）
 python test/golden_regression.py
 
 # 护栏 2：召回评测（隔离 store，不碰 core/buckets）
@@ -457,7 +457,7 @@ test/
 
 | 触点 | 处置 |
 |------|------|
-| `golden_regression.py` 里 `GOLDEN_PATH = ".../Reverie-v1/tests/golden_retrieval.json"` | 复制到 `test/data/golden_retrieval.json`，路径改相对 |
+| `golden_regression.py` 里 `GOLDEN_PATH` | **A5 已做**：现读 Ember 内 `test/golden_retrieval.json`（v2 卡片版）。若 E1 要迁到 `test/data/`，注意父 `.gitignore` 第 10 行 `data/` 会整目录忽略 → 需在 `Ember/.gitignore` 加 `!test/data/` 反忽略 |
 | `rg -n "Reverie-v1|\.\./tests|\.\./docs|parent\.parent" --glob '*.py' --glob '*.md' --glob '*.yaml'` 出来的其余触点 | 逐个改为 Ember 内路径；文档里引用父目录 `docs/surfacing_pipeline.md` 的地方改为「见父仓 docs」备注即可 |
 | Ember 无自己的 `.gitignore`（现依赖父目录） | 新建 `Ember/.gitignore`，从父 `.gitignore` 抄 Ember 相关行并去掉 `Ember/` 前缀 |
 
@@ -467,11 +467,11 @@ test/
 
 | 脚本 | 改什么 |
 |------|--------|
-| `golden_regression.py` | 去掉 `bucket_search` / `active_query` 两个 method 与 `bm.create(...)` 桶种子；13 例只以 `card_match` 跑，种子改 `CardStore.save`；隔离目录改名 `test/data-golden-cards/` |
+| `golden_regression.py` | **A5 已做**（护栏必须先跑通）：桶种子转卡片、`card_match` 11 + 卡片版 `active_query` 2、种子 `CardStore.save`、隔离目录 `test/data-golden-cards/`；见 `test/output/cleanup_baseline/COMPLETION_CHECKLIST_A5.md` §3 |
 | `run_ember_recall_eval.py` `memory_lab.py` `run_corpus_qa_eval.py` | `rg -n "bucket_mgr|BucketManager|embedding_engine|decay_engine"` 出来的引用改卡片等价物；`--inject` 路径确认写的是卡 |
 | `test/data-*-buckets/` `test_buckets/` | 删目录（`.gitignore` 已忽略；重新 `--inject` 可再生） |
 
-**验收**：`golden` `card_match` 13/13；`recall eval` = 基线；`rg -n "bucket_mgr|BucketManager" test/eval test/tools` → 0。
+**验收**：`golden` 13/13（全卡片轨）；`recall eval` = 基线；`rg -n "bucket_mgr|BucketManager" test/eval test/tools` → 0（A5 后 `test/` 下已为 0，仅剩数据目录待删）。
 
 ---
 

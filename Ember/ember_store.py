@@ -326,21 +326,15 @@ class EmberStore:
 
         # Create a lightweight TopicMixer wired to this ember_store
 
-        mixer = TopicMixer.__new__(TopicMixer)
-
         cfg = self.config or {}
 
-        mixer.config = cfg
-
-        mixer.bucket_mgr = None
-
-        mixer.embedding_engine = None
+        mixer = TopicMixer(
+            cfg,
+            card_store=None,
+            ember_embedding=getattr(self, 'embedding_engine', None),
+        )
 
         mixer.ember_store = self
-
-        mixer.ember_embedding = getattr(self, 'embedding_engine', None)
-
-        mixer.w_cfg = cfg.get("wander", {}) or {}
 
 
 
@@ -373,13 +367,9 @@ class EmberStore:
                 seed_ids = [h.item_id for h in res.hits[:10]]
 
                 act_res = await sa.activate(
-
-                    seed_ids, cfg, None, None,
-
-                    ember_store=self,
-
+                    seed_ids, cfg,
+                    card_store=None,
                     ember_embedding=self.embedding_engine,
-
                 )
 
                 output["activation"] = act_res.to_dict()

@@ -1,13 +1,12 @@
 # ============================================================
 # Module: Cognitive Embedding Store (ember_embedding.py)
 #
-# Independent vector store for the cognitive pipeline.
-# Old embeddings.db stays read-only.
-# New DB uses (item_id, item_type) composite key for card + EventLogEntry vectors.
+# The single vector store for Ember (cards + EventLogEntry vectors).
+# DB: buckets/ember_embeddings.db, (item_id, item_type) composite key.
 #
 # Design constraints:
-#   - EmbeddingEngine is NOT constructed at module top level (lazy init)
-#   - Cosine similarity is a pure static function, copied from EmbeddingEngine
+#   - No API client is constructed at module top level (lazy init)
+#   - Cosine similarity is a pure static function (zero deps)
 #   - API calls (OpenAI / Ollama) go through a lazily-created client
 # ============================================================
 
@@ -41,10 +40,10 @@ class _EmbedWriteJob:
 
 class EmberEmbeddingStore:
     """
-    Cognitive pipeline dedicated embedding store.
+    Card / cognitive pipeline embedding store.
 
-    Reuses EmbeddingEngine's API call logic but with independent SQLite DB
-    and (item_id, item_type) composite primary key.
+    OpenAI-compatible (or Ollama direct HTTP) embedding calls over a SQLite DB
+    keyed by (item_id, item_type).
 
     Usage:
         store = EmberEmbeddingStore(config)
@@ -53,33 +52,7 @@ class EmberEmbeddingStore:
     """
 
     def __init__(self, config: dict):
-        embed_cfg = config.get("embedding", {})
-        dehy_cfg = config.get("dehydration", {})
-
-        # --- API config (same resolution as EmbeddingEngine) ---
-        self.api_key = (
-            (embed_cfg.get("api_key") or "").strip()
-            or os.getenv("REVERIE_EMBEDDING_API_KEY", "").strip()
-            or resolve_api_key(config)
-        )
-        self.base_url = (
-            (embed_cfg.get("base_url") or "").strip()
-            or (dehy_cfg.get("base_url") or "").strip()
-            or "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        )
-        self.model = embed_cfg.get("model", "text-embedding-v4")
-        self.enabled = bool(self.api_key) and embed_cfg.get("enabled", True)
-
-        chunk_cfg = config.get("chunk", {})
-        self.embedding_truncate_chars = int(chunk_cfg.get("embedding_chunk_tokens", 512))
-
-        # 摘要分句子向量（整卡 + 分句取 max 融合）：开关在 surfacing 段
-        surf_cfg = config.get("surfacing", {}) or {}
-        self.summary_split_enabled = bool(surf_cfg.get("emb_summary_split", False))
-
-        # --- Ollama detection ---
-        self._embeddings_url = self._resolve_embeddings_url(self.base_url)
-        self.use_direct_http = self._is_ollama_backend()
+        self._apply_api_config(config)
 
         # --- SQLite: independent of old embeddings.db ---
         buckets_dir = config.get("buckets_dir", "buckets")
@@ -107,8 +80,47 @@ class EmberEmbeddingStore:
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
         self._init_db()
 
+    def _apply_api_config(self, config: dict) -> None:
+        """Read API / model / enable flags from config (used by __init__ and reload_config)."""
+        embed_cfg = config.get("embedding", {}) or {}
+        dehy_cfg = config.get("dehydration", {}) or {}
+
+        self.api_key = (
+            (embed_cfg.get("api_key") or "").strip()
+            or os.getenv("REVERIE_EMBEDDING_API_KEY", "").strip()
+            or resolve_api_key(config)
+        )
+        self.base_url = (
+            (embed_cfg.get("base_url") or "").strip()
+            or (dehy_cfg.get("base_url") or "").strip()
+            or "https://dashscope.aliyuncs.com/compatible-mode/v1"
+        )
+        self.model = embed_cfg.get("model", "text-embedding-v4")
+        self.enabled = bool(self.api_key) and embed_cfg.get("enabled", True)
+
+        chunk_cfg = config.get("chunk", {}) or {}
+        self.embedding_truncate_chars = int(chunk_cfg.get("embedding_chunk_tokens", 512))
+
+        # 摘要分句子向量（整卡 + 分句取 max 融合）：开关在 surfacing 段
+        surf_cfg = config.get("surfacing", {}) or {}
+        self.summary_split_enabled = bool(surf_cfg.get("emb_summary_split", False))
+
+        # --- Ollama detection ---
+        self._embeddings_url = self._resolve_embeddings_url(self.base_url)
+        self.use_direct_http = self._is_ollama_backend()
+
+    def reload_config(self, config: dict) -> None:
+        """Hot-reload API key / base_url / model / enabled in place.
+
+        Consumers keep the same instance; the lazy API client is rebuilt on
+        next use. DB path is intentionally not changed.
+        """
+        self._apply_api_config(config)
+        self._api_client = None
+        self._api_client_ready = False
+
     # ---------------------------------------------------------
-    # Pure static methods (zero deps, copied from EmbeddingEngine)
+    # Pure static methods (zero deps)
     # ---------------------------------------------------------
 
     @staticmethod

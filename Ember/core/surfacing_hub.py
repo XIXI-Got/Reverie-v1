@@ -1,6 +1,6 @@
 # ============================================================
 # Module: Surfacing hub (surfacing_hub.py)
-# Unified card/chain surfacing entry (replaces BucketManager.search_for_surfacing).
+# Unified card/chain surfacing entry (system-wide hub; legacy bucket hub retired).
 # ============================================================
 
 from __future__ import annotations

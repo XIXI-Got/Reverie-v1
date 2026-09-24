@@ -1,4 +1,4 @@
-# Hot-reload decay curve params without restarting background archive loops.
+# Hot-reload card decay curve params without restarting the background loop.
 from __future__ import annotations
 
 import copy
@@ -27,14 +27,10 @@ def deep_merge(base: dict, patch: dict) -> dict:
 
 
 def snapshot_decay_params(engine: Any) -> dict:
-    """Small param snapshot for logs / tests (live engine fields)."""
+    """Small param snapshot for logs / tests (live DecayManager fields)."""
     if engine is None:
         return {}
     snap: dict[str, Any] = {}
-    if hasattr(engine, "decay_lambda"):
-        snap["lambda"] = getattr(engine, "decay_lambda", None)
-        snap["threshold"] = getattr(engine, "threshold", None)
-        snap["check_interval_hours"] = getattr(engine, "check_interval", None)
     if hasattr(engine, "personal_params"):
         p = dict(getattr(engine, "personal_params") or {})
         snap["personal_lambda"] = p.get("lambda")
@@ -59,31 +55,25 @@ def apply_decay_hot_reload(
     config: dict,
     decay_updates: dict,
     *,
-    decay_engine: Any = None,
     card_decay: Any = None,
     buckets_dir: str | None = None,
 ) -> dict:
-    """Merge decay YAML, reload live engines in place, append change_log.
+    """Merge decay YAML, reload the live DecayManager in place, append change_log.
 
-    Background 24h loops stay on the same instances (their ``self``), so chat
-    and archive are not interrupted. Curve fields are replaced on those
-    instances before the next calculate_score / run_cycle.
+    The background 24h loop stays on the same instance (its ``self``), so chat
+    is not interrupted. Curve fields are replaced before the next run_cycle.
     """
     if not isinstance(decay_updates, dict) or not decay_updates:
         return {"updated": []}
     old_cfg = copy.deepcopy(config.get("decay") or {})
-    bucket_from = snapshot_decay_params(decay_engine)
     card_from = snapshot_decay_params(card_decay)
     merged = deep_merge(old_cfg, decay_updates)
     config["decay"] = merged
-    if decay_engine is not None and hasattr(decay_engine, "reload_params"):
-        decay_engine.reload_params(config)
     if card_decay is not None and hasattr(card_decay, "reload_params"):
         card_decay.reload_params(config)
-    to_bucket = snapshot_decay_params(decay_engine)
     to_card = snapshot_decay_params(card_decay)
-    log_from = {"config": old_cfg, "bucket_engine": bucket_from, "card_engine": card_from}
-    log_to = {"config": merged, "bucket_engine": to_bucket, "card_engine": to_card}
+    log_from = {"config": old_cfg, "card_engine": card_from}
+    log_to = {"config": merged, "card_engine": to_card}
     try:
         append_change_log(
             buckets_dir or config.get("buckets_dir", "buckets"),

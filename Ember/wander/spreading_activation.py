@@ -10,7 +10,6 @@
 #   segment       (0.8) -- same segment_group
 #   source_shared (0.6) -- shared source_event_ids
 #   similarity    (0.7) -- embedding cosine top-k
-#   relation      (1.0) -- legacy sleep relations (old path only)
 #
 # v3 Features:
 #   - Adaptive decay factor per graph density (Phase 2.1)
@@ -22,14 +21,12 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from network_graph import _canonical_pair, resolve_network_thresholds
+from network_graph import resolve_network_thresholds
 from wander_types import EdgeTypeWeights, ActivationNode, ActivationResult
 
 if TYPE_CHECKING:
-    from bucket_manager import BucketManager
-    from embedding_engine import EmbeddingEngine
     from card_store import CardStore
     from ember_embedding import EmberEmbeddingStore
 
@@ -43,29 +40,6 @@ def _sa_cfg(config: dict) -> dict:
 # ---------------------------------------------------------------
 # Edge graph builders
 # ---------------------------------------------------------------
-
-def _edge_graph_by_id(buckets: list[dict]) -> dict[str, set[str]]:
-    """LEGACY: Build adjacency from sleep relations (old BucketManager path)."""
-    adj: dict[str, set[str]] = {}
-    node_ids: set[str] = {
-        b.get("id", b.get("bucket_id", ""))
-        for b in buckets
-        if b.get("id") or b.get("bucket_id")
-    }
-    node_ids.discard("")
-    for b in buckets:
-        bid = b.get("id") or b.get("bucket_id", "")
-        if not bid or bid not in node_ids:
-            continue
-        adj.setdefault(bid, set())
-        meta = b.get("metadata") or {}
-        for rid in meta.get("relations") or []:
-            rid = str(rid).strip()
-            if rid and rid in node_ids and rid != bid:
-                adj[bid].add(rid)
-                adj.setdefault(rid, set()).add(bid)
-    return adj
-
 
 async def _build_multi_edge_graph(
     card_store: "CardStore",
@@ -290,16 +264,14 @@ def propagate(
 async def activate(
     seed_ids: list[str],
     config: dict,
-    bucket_mgr: "BucketManager",
-    embedding_engine: "EmbeddingEngine | None" = None,
     *,
     card_store: "CardStore | None" = None,
     ember_embedding: "EmberEmbeddingStore | None" = None,
 ) -> ActivationResult:
-    """Build edge graph then propagate activation from seed nodes.
+    """Build the card edge graph then propagate activation from seed nodes.
 
-    v3 dual-path: CardStore (new primary) or BucketManager (old fallback).
-    Returns ActivationResult dataclass.
+    Similarity edges require an enabled ember_embedding; chain/segment/source
+    edges work without vectors. Returns ActivationResult dataclass.
     """
     sa = _sa_cfg(config)
     max_hops = int(sa.get("max_hops", 3))
@@ -318,130 +290,56 @@ async def activate(
         logger.debug("No seed ids provided, skipping propagation")
         return result
 
-    use_new = bool(card_store and ember_embedding and ember_embedding.enabled)
+    if card_store is None:
+        logger.debug("No card_store provided, skipping propagation")
+        return result
 
-    if use_new:
+    emb = ember_embedding if (ember_embedding and getattr(ember_embedding, "enabled", False)) else None
+    try:
+        multi_adj = await _build_multi_edge_graph(card_store, emb, config)
+    except Exception as e:
+        logger.warning("Failed to build multi-edge graph: %s", e)
+        return result
+
+    effective_decay = _adaptive_decay(multi_adj, decay_factor) if adaptive_enabled else decay_factor
+    result.adaptive_decay = adaptive_enabled
+    result.effective_decay = effective_decay
+
+    edge_counts: dict[str, int] = {}
+    for kind, kind_adj in multi_adj.items():
+        edge_counts[kind] = sum(len(v) for v in kind_adj.values()) // 2
+    result.edge_counts = edge_counts
+
+    prop_result = propagate(
+        seed_ids, multi_adj=multi_adj,
+        max_hops=max_hops, decay_factor=effective_decay,
+        activation_weight=activation_weight, min_activation=min_activation,
+    )
+
+    result.total_nodes = len(prop_result)
+    node_titles: dict[str, str] = {}
+    for nid in prop_result.keys():
         try:
-            multi_adj = await _build_multi_edge_graph(
-                card_store, ember_embedding, config)
-        except Exception as e:
-            logger.warning("Failed to build multi-edge graph: %s", e)
-            return result
+            card = card_store.get(nid)
+            if card:
+                node_titles[nid] = card.get("title") or nid
+        except Exception:
+            pass
 
-        effective_decay = _adaptive_decay(multi_adj, decay_factor) if adaptive_enabled else decay_factor
-        result.adaptive_decay = adaptive_enabled
-        result.effective_decay = effective_decay
-
-        edge_counts: dict[str, int] = {}
-        for kind, kind_adj in multi_adj.items():
-            edge_counts[kind] = sum(len(v) for v in kind_adj.values()) // 2
-        result.edge_counts = edge_counts
-
-        prop_result = propagate(
-            seed_ids, multi_adj=multi_adj,
-            max_hops=max_hops, decay_factor=effective_decay,
-            activation_weight=activation_weight, min_activation=min_activation,
-        )
-
-        result.total_nodes = len(prop_result)
-        node_titles: dict[str, str] = {}
-        active_ids = list(prop_result.keys())
-        if active_ids and card_store:
-            for nid in active_ids:
-                try:
-                    card = card_store.get(nid)
-                    if card:
-                        node_titles[nid] = card.get("title") or nid
-                except Exception:
-                    pass
-
-        result.activated = [
-            ActivationNode(
-                item_id=nid, item_type="card",
-                title=node_titles.get(nid, nid),
-                activation=data["activation"], hops=data.get("hops", 0),
-                source_paths=data.get("source_paths", []),
-                is_seed=data.get("is_seed", False),
-            ) for nid, data in prop_result.items()
-        ]
-        result.activated.sort(key=lambda x: x.activation, reverse=True)
-
-    else:
-        try:
-            buckets = await bucket_mgr.list_all(include_archive=False)
-        except Exception as e:
-            logger.warning("Failed to list buckets for activation graph: %s", e)
-            return result
-        if not buckets:
-            return result
-
-        relations_adj = _edge_graph_by_id(buckets)
-        similarity_adj = None
-        if embedding_engine and getattr(embedding_engine, "enabled", False):
-            sim_adj = await _build_similarity_adj(buckets, embedding_engine, config)
-            if sim_adj:
-                similarity_adj = sim_adj
-
-        result.effective_decay = decay_factor
-        prop_result = propagate(
-            seed_ids,
-            relations_adj=relations_adj, similarity_adj=similarity_adj,
-            max_hops=max_hops, decay_factor=decay_factor,
-            activation_weight=activation_weight, min_activation=min_activation,
-        )
-
-        result.total_nodes = len(prop_result)
-        result.activated = [
-            ActivationNode(
-                item_id=nid, item_type="bucket", title=nid,
-                activation=data["activation"], hops=data.get("hops", 0),
-                source_paths=data.get("source_paths", []),
-                is_seed=data.get("is_seed", False),
-            ) for nid, data in prop_result.items()
-        ]
+    result.activated = [
+        ActivationNode(
+            item_id=nid, item_type="card",
+            title=node_titles.get(nid, nid),
+            activation=data["activation"], hops=data.get("hops", 0),
+            source_paths=data.get("source_paths", []),
+            is_seed=data.get("is_seed", False),
+        ) for nid, data in prop_result.items()
+    ]
+    result.activated.sort(key=lambda x: x.activation, reverse=True)
 
     logger.info(
         "Spreading activation: %d seeds -> %d activated (hops=%d, decay=%.2f)",
         len(seed_ids), result.total_nodes, max_hops, result.effective_decay)
-    return result
-
-
-async def _build_similarity_adj(
-    buckets: list[dict],
-    embedding_engine: "EmbeddingEngine",
-    config: dict,
-) -> dict[str, list[tuple[str, float]]]:
-    """LEGACY: per-node sorted neighbor list from embedding cosine."""
-    thresholds = resolve_network_thresholds(config)
-    sim_th = thresholds["similarity_threshold"]
-    max_neighbors = int(config.get("network", {}).get("max_neighbors_per_node", 5))
-
-    embeddings: dict[str, list[float]] = {}
-    node_ids: list[str] = []
-    for b in buckets:
-        bid = b.get("id") or b.get("bucket_id", "")
-        if not bid:
-            continue
-        emb = await embedding_engine.get_embedding(bid)
-        if emb is not None:
-            embeddings[bid] = emb
-            node_ids.append(bid)
-
-    if len(node_ids) < 2:
-        return {}
-
-    adj: dict[str, list[tuple[float, str]]] = {nid: [] for nid in node_ids}
-    for i, id_a in enumerate(node_ids):
-        for id_b in node_ids[i + 1:]:
-            sim = embedding_engine._cosine_similarity(embeddings[id_a], embeddings[id_b])
-            if sim >= sim_th:
-                adj[id_a].append((sim, id_b))
-                adj[id_b].append((sim, id_a))
-
-    result: dict[str, list[tuple[str, float]]] = {}
-    for nid, neighbors in adj.items():
-        neighbors.sort(key=lambda x: x[0], reverse=True)
-        result[nid] = [(nb, sim) for sim, nb in neighbors[:max_neighbors]]
     return result
 
 

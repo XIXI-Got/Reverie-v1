@@ -980,8 +980,6 @@ class MemoryService:
         result = await sa_activate(
             ids,
             self.config,
-            None,
-            None,
             card_store=self.card_store,
             ember_embedding=self.ember_embedding,
         )

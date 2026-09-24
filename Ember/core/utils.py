@@ -2,11 +2,11 @@
 # Module: Common Utilities (utils.py)
 # 模块：通用工具函数
 #
-# Provides config loading, logging init, path safety, ID generation, etc.
-# 提供配置加载、日志初始化、路径安全校验、ID 生成等基础能力
+# Provides config loading, logging init, atomic writes, project-id normalization, etc.
+# 提供配置加载、日志初始化、原子写入、项目 ID 归一化等基础能力
 #
-# Depended on by: server.py, bucket_manager.py, dehydrator.py, decay_engine.py
-# 被谁依赖：server.py, bucket_manager.py, dehydrator.py, decay_engine.py
+# Depended on by: api.py, server.py, routers/*, core/*, stores/*
+# 被谁依赖：api.py, server.py, routers/*, core/*, stores/*
 # ============================================================
 
 from __future__ import annotations
@@ -15,15 +15,12 @@ import json
 import os
 import re
 import sys
-import math
 import time
-import uuid
 import yaml
 import logging
 import contextlib
 import tempfile
 import threading
-from pathlib import Path
 from datetime import datetime
 
 
@@ -331,10 +328,9 @@ def load_config(path: str = None) -> dict:
             "noise_sigma": 0.01,     # stddev of gaussian noise added to softmax weights (for variety)
             "min_cosine": 0.55,      # similarity threshold for synthetic-vector search results
         },
-        # --- Phase 5: Sleep mode (background memory consolidation) ---
-        # Pure vector clustering on embeddings.db (no LLM calls ever).
-        # Finds intra-cluster groups + surprising cross-cluster high-similarity pairs,
-        # then appends them (idempotently) to bucket frontmatter.relations via BucketManager.
+        # --- Sleep mode (time-aware semantic bridge discovery over cards) ---
+        # Read-only: walks prev/next card links on ember_embeddings.db and reports
+        # semantically similar but temporally distant pairs (no LLM, no writes).
         # Intended to be called during idle time or on explicit user request.
         "sleep": {
             "cluster_threshold": 0.75,           # min cosine for two memories to be in same cluster (threshold NN)
@@ -536,7 +532,7 @@ def load_config(path: str = None) -> dict:
 
     # Separate embedding API key (e.g. Alibaba Bailian/DashScope) when the
     # embedding provider differs from the LLM provider. Falls back to
-    # REVERIE_API_KEY inside EmbeddingEngine when left unset.
+    # REVERIE_API_KEY inside EmberEmbeddingStore when left unset.
     env_embed_api_key = get_env("REVERIE_EMBEDDING_API_KEY")
     if env_embed_api_key:
         config.setdefault("embedding", {})["api_key"] = env_embed_api_key
@@ -548,12 +544,6 @@ def load_config(path: str = None) -> dict:
 
     from llm_providers import apply_active_chat_role
     apply_active_chat_role(config)
-
-    # --- Ensure bucket storage directories exist ---
-    # --- 确保记忆桶存储目录存在 ---
-    buckets_dir = config["buckets_dir"]
-    for subdir in ["permanent", "dynamic", "archive"]:
-        os.makedirs(os.path.join(buckets_dir, subdir), exist_ok=True)
 
     return config
 
@@ -599,51 +589,6 @@ def setup_logging(level: str = "INFO") -> None:
     )
 
 
-def generate_bucket_id() -> str:
-    """
-    Generate a unique bucket ID (12-char short UUID for readability).
-    生成唯一的记忆桶 ID（12 位短 UUID，方便人类阅读）。
-    """
-    return uuid.uuid4().hex[:12]
-
-
-def strip_wikilinks(text: str) -> str:
-    """
-    Remove Obsidian wikilink brackets: [[word]] → word
-    去除 Obsidian 双链括号
-    """
-    return re.sub(r"\[\[([^\]]+)\]\]", r"\1", text) if text else text
-
-
-def sanitize_name(name: str) -> str:
-    """
-    Sanitize bucket name, keeping only safe characters.
-    Prevents path traversal attacks (e.g. ../../etc/passwd).
-    清洗桶名称，只保留安全字符。防止路径遍历攻击。
-    """
-    if not isinstance(name, str):
-        return "unnamed"
-    cleaned = re.sub(r"[^\w\s\u4e00-\u9fff-]", "", name, flags=re.UNICODE)
-    cleaned = cleaned.strip()[:80]
-    return cleaned if cleaned else "unnamed"
-
-
-def safe_path(base_dir: str, filename: str) -> Path:
-    """
-    Construct a safe file path, ensuring it stays within base_dir.
-    Prevents directory traversal.
-    构造安全的文件路径，确保最终路径始终在 base_dir 内部。
-    """
-    base = Path(base_dir).resolve()
-    target = (base / filename).resolve()
-    if not str(target).startswith(str(base)):
-        raise ValueError(
-            f"Path safety check failed / 路径安全检查失败: "
-            f"{target} is not inside / 不在 {base} 内"
-        )
-    return target
-
-
 def count_tokens_approx(text: str) -> int:
     """
     Rough token count estimate.
@@ -660,16 +605,6 @@ def count_tokens_approx(text: str) -> int:
     english_words = len(re.findall(r"[a-zA-Z]+", text))
     return int(chinese_chars * 1.5 + english_words * 1.3 + len(text) * 0.05)
 
-
-def clamp_score(value, low: float = 0.0, high: float = 1.0) -> float:
-    """Saturate a numeric score to [low, high] (default [0, 1])."""
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        return float(low)
-    if math.isnan(v):
-        return float(low)
-    return max(float(low), min(float(high), v))
 
 
 def now_iso() -> str:
@@ -702,101 +637,15 @@ class MemoryImmutableError(Exception):
         super().__init__(msg)
 
 
-def split_content_by_semantic_boundaries(content: str, max_chars: int) -> list[str]:
-    """
-    Phase 2: Split long content into chunks at semantic paragraph/sentence boundaries.
-    按语义段落边界切分（优先 \n\n，其次句号/换行/标点），每个 chunk <= max_chars。
-    All string ops are UTF-8 safe (len() on unicode chars, re on str).
-    用于 hold/grow 长记忆分层存储。
-    """
-    if not content or not content.strip():
-        return []
-    text = content.strip()
-    if len(text) <= max_chars:
-        return [text]
-
-    chunks: list[str] = []
-    # 1. 优先按段落（\n\n 或连续空白行）切
-    paragraphs = re.split(r'\n\s*\n+', text)
-    current = ""
-
-    def flush():
-        nonlocal current
-        if current.strip():
-            chunks.append(current.strip())
-        current = ""
-
-    for para in paragraphs:
-        para = para.strip()
-        if not para:
-            continue
-        if len(current) + (2 if current else 0) + len(para) <= max_chars:
-            current = (current + "\n\n" + para) if current else para
-        elif len(para) <= max_chars:
-            flush()
-            current = para
-        else:
-            # 单段超长：按句子/标点切
-            flush()
-            # 保留分隔符的句子切分（中文。！？ + 英文 . ! ?）
-            sentences = re.findall(r'[^。！？.!?]+[。！？.!?]?', para)
-            if not sentences:
-                sentences = [para]
-            for sent in sentences:
-                sent = sent.strip()
-                if not sent:
-                    continue
-                if len(current) + len(sent) + 1 <= max_chars:
-                    current = (current + " " + sent) if current else sent
-                else:
-                    flush()
-                    current = sent
-                    # 单个句子仍超长 → 硬切（保安全）
-                    while len(current) > max_chars:
-                        chunks.append(current[:max_chars])
-                        current = current[max_chars:]
-    flush()
-
-    # 最终安全兜底：任何残留超长片段强制等长切（极少发生）
-    final: list[str] = []
-    for ch in chunks:
-        if len(ch) <= max_chars:
-            final.append(ch)
-        else:
-            for i in range(0, len(ch), max_chars):
-                final.append(ch[i:i+max_chars])
-    return final
-
-
-def is_news_domain(meta: dict) -> bool:
-    """
-    Phase 6 helper: return True if the bucket's domain list contains "news"
-    (case-insensitive, handles str or list, used to exclude external knowledge
-    from personal recall/sleep/breath-surfacing flows).
-    """
-    if not isinstance(meta, dict):
-        return False
-    d = meta.get("domain") or []
-    if isinstance(d, str):
-        d = [d]
-    lowered = [str(x).strip().lower() for x in d if x]
-    return "news" in lowered
-
-
 # ============================================================
-# Phase 7: Retrieval helpers (BM25 + fusion + recency + context augment)
-# 检索优化辅助：纯函数，便于测试与复用。无副作用。
+# Retrieval helpers (language detect + context augment)
+# 检索辅助：纯函数，无副作用。
 # ============================================================
 
-import math
-import re
-from collections import Counter
-from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 _LATIN_CHAR_RE = re.compile(r"[a-zA-Z]")
-_EN_WORD_RE = re.compile(r"[a-zA-Z0-9']+")
 
 
 def detect_text_language(
@@ -827,68 +676,6 @@ def detect_text_language(
     return default
 
 
-def tokenize_text(text: str, lang: Literal["zh", "en"] | None = None) -> list[str]:
-    """Language-aware tokenization: jieba for zh, whitespace/word regex for en."""
-    s = str(text or "").lower()
-    if not s.strip():
-        return []
-    lang = lang or detect_text_language(s)
-    if lang == "en":
-        return [
-            w for w in _EN_WORD_RE.findall(s)
-            if len(w) >= 1 and (len(w) > 1 or w.isalnum())
-        ]
-    try:
-        import jieba  # lazy; already in requirements
-
-        return [
-            w for w in jieba.lcut(s)
-            if len(w) >= 1 and (len(w) > 1 or w.isalnum())
-        ]
-    except Exception:
-        return re.findall(r"[\w\u4e00-\u9fff]+", s)
-
-
-def bucket_days_since(meta: dict) -> float:
-    """Return days since last_active (or created), fallback 30d."""
-    return _safe_days_since(meta)
-
-
-def within_max_idle_days(meta: dict, max_days: float | None) -> bool:
-    """True if memory is within max_idle_days (or limit disabled)."""
-    if max_days is None or max_days <= 0:
-        return True
-    if not isinstance(meta, dict):
-        return False
-    return _safe_days_since(meta) <= float(max_days)
-
-
-def _safe_days_since(meta: dict) -> float:
-    """Return days since last_active (or created), fallback 30d."""
-    if not isinstance(meta, dict):
-        return 30.0
-    ts = meta.get("last_active") or meta.get("created", "")
-    try:
-        dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-        return max(0.0, (datetime.now(dt.tzinfo) - dt).total_seconds() / 86400.0)
-    except Exception:
-        return 30.0
-
-
-def recency_multiplier(days: float, gamma: float = 0.1) -> float:
-    """1 + exp(-gamma * days) — recent memories get bonus >1.0."""
-    if gamma <= 0:
-        return 1.0
-    bonus = math.exp(-gamma * max(0.0, days))
-    return 1.0 + bonus
-
-
-def fuse_scores(bm25_score: float, cosine_score: float, alpha: float = 0.3) -> float:
-    """Weighted fusion per Phase 7 spec."""
-    a = max(0.0, min(1.0, float(alpha)))
-    b = max(0.0, float(bm25_score or 0.0))
-    c = max(0.0, float(cosine_score or 0.0))
-    return a * b + (1.0 - a) * c
 
 
 def get_recent_context_turns(buffer: list[str] | None, n: int = 3) -> str:
@@ -922,171 +709,3 @@ def augment_query_with_context(
     return f"{q} {ctx_short}".strip()
 
 
-class SimpleBM25:
-    """
-    Lightweight BM25 (simplified, Chinese-friendly via jieba, no rank_bm25 dep).
-    Corpus built on-the-fly from small bucket list (N typically < few thousand).
-    Scores normalized to [0,1] by max in get_scores().
-    """
-
-    def __init__(self, docs: list[tuple[str, str]], k1: float = 1.5, b: float = 0.75):
-        self.k1 = k1
-        self.b = b
-        self.docs: list[tuple[str, str]] = docs or []
-        self.doc_ids: list[str] = [d[0] for d in self.docs]
-        self._tok = self._make_tokenizer()
-        self._build_index()
-
-    def _make_tokenizer(self):
-        def tok(text: str) -> list[str]:
-            return tokenize_text(text)
-        return tok
-
-    def _build_index(self):
-        self.tf: dict[str, Counter] = {}
-        self.doc_len: dict[str, int] = {}
-        self.df: dict[str, int] = {}
-        N = len(self.docs)
-        for did, text in self.docs:
-            toks = self._tok(text)
-            self.tf[did] = Counter(toks)
-            self.doc_len[did] = len(toks)
-            for t in set(toks):
-                self.df[t] = self.df.get(t, 0) + 1
-        self.avg_len = (sum(self.doc_len.values()) / N) if N > 0 else 0.0
-        self.idf: dict[str, float] = {}
-        for t, df_val in self.df.items():
-            # smoothed IDF
-            self.idf[t] = math.log((N - df_val + 0.5) / (df_val + 0.5) + 1.0)
-
-    def score(self, query: str, doc_id: str) -> float:
-        if doc_id not in self.doc_len or not query:
-            return 0.0
-        q_toks = self._tok(query)
-        if not q_toks:
-            return 0.0
-        dl = self.doc_len[doc_id]
-        s = 0.0
-        for qt in q_toks:
-            if qt not in self.idf:
-                continue
-            tf_qt = self.tf[doc_id].get(qt, 0)
-            idf_qt = self.idf[qt]
-            denom = tf_qt + self.k1 * (self.b * (dl / (self.avg_len or 1.0)) + (1 - self.b))
-            s += idf_qt * (tf_qt * (self.k1 + 1.0)) / (denom or 1.0)
-        return s
-
-    def get_scores(self, query: str) -> dict[str, float]:
-        """Return {doc_id: score_in_[0,1]} normalized by max."""
-        raw: dict[str, float] = {}
-        mx = 0.0
-        for did in self.doc_ids:
-            val = self.score(query, did)
-            raw[did] = val
-            if val > mx:
-                mx = val
-        if mx <= 0:
-            return {did: 0.0 for did in self.doc_ids}
-        return {did: (raw[did] / mx) for did in self.doc_ids}
-
-
-def compute_bm25_scores(query: str, buckets: list[dict]) -> dict[str, float]:
-    """Build corpus from buckets (name+domain+tags+content head) and return normalized BM25."""
-    if not buckets:
-        return {}
-    docs: list[tuple[str, str]] = []
-    for b in buckets:
-        meta = b.get("metadata", {}) or {}
-        text_parts = [
-            str(meta.get("name", "")),
-            " ".join(meta.get("domain", []) or []),
-            " ".join(meta.get("tags", []) or []),
-            str(b.get("content", ""))[:1500],
-        ]
-        full = " ".join(p for p in text_parts if p)
-        docs.append((b.get("id", ""), full))
-    bm = SimpleBM25(docs)
-    return bm.get_scores(query or "")
-
-
-def compute_bm25_scores_v2(
-    query: str,
-    cards: list[dict],
-) -> dict[str, float]:
-    """v3: Build corpus from CardStore card dicts.
-
-    Fields used: title, category, keywords[], summary + excerpt.
-    Maps: title->name, category->domain (single), keywords->tags, summary+excerpt->content.
-    """
-    if not cards:
-        return {}
-    docs: list[tuple[str, str]] = []
-    for c in cards:
-        text_parts = [
-            str(c.get("title", "")),
-            str(c.get("category", "")),
-            " ".join(c.get("keywords", []) or []),
-            str(c.get("summary", "") or "") + " " + str(c.get("excerpt", "") or ""),
-        ]
-        full = " ".join(p[:1500] for p in text_parts if p)
-        docs.append((str(c.get("id", c.get("summary_id", ""))), full))
-    bm = SimpleBM25(docs)
-    return bm.get_scores(query or "")
-
-
-def compute_retrieval_scores(
-    query: str,
-    buckets: list[dict],
-    cosine_map: dict[str, float] | None = None,
-    alpha: float = 0.3,
-    gamma: float = 0.1,
-) -> dict[str, float]:
-    """Phase 7 core: for each bucket compute fused(bm25, cosine) * recency_multiplier.
-    Returns {bucket_id: retrieval_score}."""
-    bm25_map = compute_bm25_scores(query, buckets)
-    cos_map = cosine_map or {}
-    out: dict[str, float] = {}
-    for b in buckets:
-        bid = b.get("id", "")
-        bm = bm25_map.get(bid, 0.0)
-        co = float(cos_map.get(bid, 0.0))
-        fused = fuse_scores(bm, co, alpha)
-        days = _safe_days_since(b.get("metadata", {}))
-        rec = recency_multiplier(days, gamma)
-        out[bid] = fused * rec
-    return out
-
-
-def compute_retrieval_scores_v2(
-    query: str,
-    cards: list[dict],
-    cosine_map: dict[str, float] | None = None,
-    alpha: float = 0.3,
-    gamma: float = 0.1,
-) -> dict[str, float]:
-    """v3: Retrieval scoring for CardStore card dicts.
-    Uses title+category+keywords+summary+excerpt for BM25.
-    Uses card.timestamp for recency (not last_active)."""
-    from datetime import datetime
-    bm25_map = compute_bm25_scores_v2(query, cards)
-    cos_map = cosine_map or {}
-    out: dict[str, float] = {}
-    for c in cards:
-        cid = str(c.get("id", c.get("summary_id", "")))
-        bm = bm25_map.get(cid, 0.0)
-        co = float(cos_map.get(cid, 0.0))
-        fused = fuse_scores(bm, co, alpha)
-        ts = c.get("timestamp")
-        days = 30.0
-        if ts:
-            try:
-                if isinstance(ts, str):
-                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                else:
-                    dt = ts
-                days = max(0.0, (datetime.now() - dt.replace(tzinfo=None)).total_seconds() / 86400.0)
-            except Exception:
-                pass
-        rec = recency_multiplier(days, gamma)
-        out[cid] = fused * rec
-    return out

@@ -16,7 +16,7 @@
 | A2 | `memory_service` 卡片化 | ✅ | hold/breath/recall/pulse/wander/spread/trace 数据层走 CardStore |
 | A3 | REST routers 改读卡片 | ✅ | `memories` / `breath` / `network` / `health` / `maintenance`；删 `ingest` / `demo` 路由 |
 | A4 | MCP `server.py` 旧 hooks | ✅ | breath/dream hook、/health、工具层去桶引擎；删 `/ingest` |
-| A5 | 删桶引擎文件 + deps | ⏳ 未做 | `routers/deps.py` 仍构造旧桶引擎（供 A5 删除） |
+| A5 | 删桶引擎文件 + deps | ✅ | 见 `COMPLETION_CHECKLIST_A5.md`；commit `cleanup(A5)`，tag `cleanup-A5-done` |
 | A6 | DecayManager domain_multipliers | ⏳ 未做 | |
 | B–G | 前端/配置/测试/命名 | ⏳ 未做 | |
 

@@ -28,7 +28,7 @@ async def get_runtime_config():
 @router.post("/api/config")
 async def update_runtime_config(payload: dict = Body(...)):
     """Update dehydration/embedding/decay config and persist.
-    Decay changes hot-reload DecayEngine/DecayManager in place (no chat interrupt).
+    Decay changes hot-reload DecayManager in place (no chat interrupt).
     """
     try:
         if not isinstance(payload, dict):

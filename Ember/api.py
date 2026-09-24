@@ -6,7 +6,7 @@
 # FastAPI wrapper exposing core Reverie functionality as
 # standard JSON REST endpoints for frontend / external callers.
 # Uses the exact same engine components as the MCP server.
-# 独立于 server.py；复用 BucketManager / IngestEngine 等组件。
+# 独立于 server.py；复用 CardStore / MemoryService / DecayManager 等组件（routers/deps.py）。
 #
 # Startup (daily):
 #   python api.py                 # default API port 1315
@@ -30,7 +30,6 @@ for i, arg in enumerate(sys.argv):
         os.environ["API_PORT"] = sys.argv[i + 1]
 
 import logging
-import asyncio
 from contextlib import asynccontextmanager
 
 # Ensure local modules are importable when run as `python api.py`
@@ -69,23 +68,20 @@ from routers import (
 from routers.deps import (
     config,
     logger,
-    embedding_engine,
-    bucket_mgr,
+    ember_embedding,
+    card_store,
     dehydrator,
-    decay_engine,
     card_decay,
-    dedup_engine,
     topic_mixer,
     sleep_engine,
     sleep_scheduler,
-    ingest_engine,
     conversation_store,
     memory_service,
     chat_engine,
     subjective_time,
 )
 
-# Re-export deps for tests and callers that import api.embedding_engine etc.
+# Re-export deps for tests and callers that import api.card_store etc.
 
 
 @asynccontextmanager
@@ -127,27 +123,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Ollama bootstrap skipped: {e}")
 
-    # Start decay background loop if configured
-    try:
-        await decay_engine.ensure_started()
-    except Exception:
-        pass
+    # Start card decay background loop if configured
     try:
         await card_decay.ensure_started()
     except Exception:
         pass
-    # One-shot exact/cosine dedup on startup (cleans legacy duplicates without embeddings)
-    from bg_tasks import track_background_task
-
-    track_background_task(asyncio.create_task(dedup_engine.run_on_startup_if_configured()))
     try:
         await sleep_scheduler.ensure_started()
     except Exception:
         pass
-    try:
-        await embedding_engine.ensure_write_worker_started()
-    except Exception as e:
-        logger.warning(f"Embedding write worker start skipped: {e}")
     # P0-2: periodic backfill scan for pending/failed live-card annotations
     try:
         from live_card_annotate import backfill_scheduler
@@ -159,7 +143,6 @@ async def lifespan(app: FastAPI):
     from bg_tasks import cancel_background_tasks
 
     for name, coro in (
-        ("decay_engine", decay_engine.stop()),
         ("card_decay", card_decay.stop()),
         ("sleep_scheduler", sleep_scheduler.stop()),
     ):
@@ -178,9 +161,9 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("background task shutdown error: %s", e)
     try:
-        await embedding_engine.stop_write_workers()
+        await ember_embedding.stop_write_worker()
     except Exception as e:
-        logger.warning(f"Embedding write worker shutdown error: {e}")
+        logger.warning(f"Card embedding write worker shutdown error: {e}")
 
 
 app = FastAPI(

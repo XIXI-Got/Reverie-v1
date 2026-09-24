@@ -979,11 +979,8 @@ class ChatEngine:
         self,
         config: dict,
         store: ConversationStore,
-        bucket_mgr,
-        decay_engine,
-        dehydrator,
         memory_service: "MemoryService | None" = None,
-        embedding_engine=None,
+        *,
         impression_store=None,       # v3: for emotional tracking
         cognitive_store=None,        # v3: for saving perception events
         ember_embedding=None,        # v3: card vector store
@@ -991,12 +988,8 @@ class ChatEngine:
     ):
         self.config = config
         self.store = store
-        self.bucket_mgr = bucket_mgr
         self.surfacing_hub = surfacing_hub
-        self.decay_engine = decay_engine
-        self.dehydrator = dehydrator
         self.memory_service = memory_service
-        self.embedding_engine = embedding_engine
         self.impression_store = impression_store
         self.cognitive_store = cognitive_store
         self.ember_embedding = ember_embedding
@@ -1771,8 +1764,6 @@ class ChatEngine:
                     tool_args,
                     card_store=getattr(ms, "card_store", None),
                     ember_embedding=self.ember_embedding,
-                    bucket_mgr=self.bucket_mgr,
-                    embedding_engine=self.embedding_engine,
                 )
             if name in EXPERIMENT_TOOL_NAMES:
                 ws = FileWorkspace(pid, self.config)
@@ -2001,8 +1992,7 @@ class ChatEngine:
                 results = await active_memory_query(
                     active_kw,
                     self.config,
-                    self.bucket_mgr,
-                    self.embedding_engine,
+                    ember_embedding=self.ember_embedding,
                     limit=30,
                 )
                 reply = format_query_results(active_kw, results)
@@ -2158,8 +2148,6 @@ class ChatEngine:
                         tool_args,
                         card_store=getattr(ms, "card_store", None),
                         ember_embedding=self.ember_embedding,
-                        bucket_mgr=self.bucket_mgr,
-                        embedding_engine=self.embedding_engine,
                     )
                 if name in EXPERIMENT_TOOL_NAMES:
                     ws = FileWorkspace(pid, self.config)
@@ -2677,8 +2665,6 @@ class ChatEngine:
                     tool_args,
                     card_store=getattr(ms, "card_store", None),
                     ember_embedding=self.ember_embedding,
-                    bucket_mgr=self.bucket_mgr,
-                    embedding_engine=self.embedding_engine,
                 )
             if name in EXPERIMENT_TOOL_NAMES:
                 ws = FileWorkspace(pid, self.config)

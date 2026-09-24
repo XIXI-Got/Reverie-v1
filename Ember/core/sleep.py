@@ -2,14 +2,10 @@
 # Module: Sleep Engine (sleep.py) -- Phase 4 v3
 #
 # v3: Time-aware semantic bridge discovery (read-only).
-#     Old clustering + cross-cluster writing is deprecated.
 #
-# New model: walks time chains (prev/next card links), discovers
-# semantically similar but temporally distant pairs ("bridges"),
-# and reports them without writing to any storage.
-#
-# Old SleepEngine class preserved for backward compatibility
-# with existing API routes and MCP tools.
+# Walks time chains (prev/next card links), discovers semantically similar
+# but temporally distant pairs ("bridges"), and reports them without writing
+# to any storage. (Legacy bucket clustering removed in cleanup A5.)
 # ============================================================
 
 from __future__ import annotations
@@ -18,12 +14,7 @@ import asyncio
 import logging
 from datetime import datetime
 from typing import Any
-from collections import defaultdict
 
-import numpy as np
-import sqlite3
-
-from utils import is_news_domain
 from wander_types import SleepBridge, SleepBridgeResult
 
 logger = logging.getLogger("ember.sleep")
@@ -218,201 +209,36 @@ async def discover_sleep_bridges(
 
 
 # ============================================================
-# Legacy SleepEngine (preserved for backward compat)
+# SleepEngine wrapper (API route / MCP tool entry)
 # ============================================================
 
 class SleepEngine:
     """
-    Phase 5: Background memory consolidation via vector clustering.
-    (Legacy / deprecated in v3 -- kept for backward API compatibility.)
-
-    v3 note: The old clustering + cross-cluster write approach is superseded
-    by discover_sleep_bridges() which is time-aware and read-only.
-    This class forwards to the new engine when ember_store is available.
+    Thin wrapper over discover_sleep_bridges() for the /api/sleep route
+    and the MCP sleep tool. Read-only: never writes to any store.
     """
 
-    def __init__(self, config: dict, bucket_mgr=None, embedding_engine=None,
-                 *, card_store=None, ember_embedding=None):
+    def __init__(self, config: dict, *, card_store=None, ember_embedding=None):
         self.config = config or {}
-        self.bucket_mgr = bucket_mgr
-        self.embedding_engine = embedding_engine
         self.card_store = card_store
         self.ember_embedding = ember_embedding
         self.s_cfg: dict[str, Any] = self.config.get("sleep", {}) or {}
 
-    # --- Legacy cosine helpers (keep for backward compat) ---
-    @staticmethod
-    def _cosine(a: np.ndarray, b: np.ndarray) -> float:
-        na, nb = float(np.linalg.norm(a)), float(np.linalg.norm(b))
-        if na < 1e-12 or nb < 1e-12:
-            return 0.0
-        return float(np.dot(a, b) / (na * nb))
-
-    @staticmethod
-    def _pairwise_cosine_sim(vecs_list: list[np.ndarray]) -> np.ndarray:
-        if not vecs_list:
-            return np.zeros((0, 0))
-        mat = np.stack(vecs_list, axis=0)
-        norms = np.linalg.norm(mat, axis=1, keepdims=True)
-        norms = np.maximum(norms, 1e-12)
-        mat_norm = mat / norms
-        return mat_norm @ mat_norm.T
-
-    # --- Legacy cluster_memories ---
-    async def cluster_memories(self) -> list[list[str]]:
-        if not self.embedding_engine or not self.embedding_engine.enabled:
-            return []
-        cluster_threshold = float(self.s_cfg.get("cluster_threshold", 0.75))
-        min_cluster_size = int(self.s_cfg.get("min_cluster_size", 2))
-        try:
-            conn = sqlite3.connect(self.embedding_engine.db_path)
-            emb_rows = conn.execute("SELECT bucket_id, embedding FROM embeddings").fetchall()
-            conn.close()
-        except Exception as e:
-            logger.warning("Failed to read embeddings.db for sleep clustering: %s", e)
-            return []
-        if not emb_rows:
-            return []
-        try:
-            all_buckets = await self.bucket_mgr.list_all(include_archive=False)
-        except Exception as e:
-            logger.warning("list_all failed in cluster_memories: %s", e)
-            return []
-        meta_map = {b["id"]: b.get("metadata", {}) or {} for b in all_buckets}
-        valid_ids: list[str] = []
-        vecs: dict[str, np.ndarray] = {}
-        import json
-        for bid, emb_json in emb_rows:
-            m = meta_map.get(bid, {})
-            if m.get("resolved", False):
-                continue
-            btype = m.get("type", "")
-            if btype == "feel":
-                continue
-            if btype == "chunk" and int(m.get("chunk_index", 0)) != 0:
-                continue
-            if is_news_domain(m):
-                continue
-            try:
-                v = np.asarray(json.loads(emb_json), dtype=float)
-                if len(v) > 0:
-                    vecs[bid] = v
-                    valid_ids.append(bid)
-            except Exception:
-                continue
-        n = len(valid_ids)
-        if n < 2:
-            return []
-        parent = {bid: bid for bid in valid_ids}
-        def find(x):
-            while parent[x] != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
-        def union(x, y):
-            px, py = find(x), find(y)
-            if px != py:
-                parent[px] = py
-        sim = self._pairwise_cosine_sim([vecs[bid] for bid in valid_ids])
-        i_idx, j_idx = np.where(np.triu(sim, k=1) >= cluster_threshold)
-        for i, j in zip(i_idx, j_idx):
-            union(valid_ids[i], valid_ids[j])
-        groups: dict[str, list[str]] = defaultdict(list)
-        for bid in valid_ids:
-            groups[find(bid)].append(bid)
-        clusters = [g for g in groups.values() if len(g) >= min_cluster_size]
-        clusters.sort(key=len, reverse=True)
-        return clusters
-
-    async def find_new_connections(self, clusters: list[list[str]]) -> list[tuple[str, str]]:
-        if not clusters or len(clusters) < 2:
-            return []
-        cross_threshold = float(self.s_cfg.get("cross_cluster_threshold", 0.70))
-        id_to_cluster: dict[str, int] = {}
-        for ci, cl in enumerate(clusters):
-            for bid in cl:
-                id_to_cluster[bid] = ci
-        all_ids = [bid for cl in clusters for bid in cl]
-        vecs: dict[str, np.ndarray] = {}
-        for bid in all_ids:
-            try:
-                v = await self.embedding_engine.get_embedding(bid)
-                if v:
-                    vecs[bid] = np.asarray(v, dtype=float)
-            except Exception:
-                continue
-        ids_with_vecs = [bid for bid in all_ids if bid in vecs]
-        if len(ids_with_vecs) < 2:
-            return []
-        sim = self._pairwise_cosine_sim([vecs[bid] for bid in ids_with_vecs])
-        cluster_arr = np.array([id_to_cluster[bid] for bid in ids_with_vecs])
-        cross_mask = cluster_arr[:, np.newaxis] != cluster_arr[np.newaxis, :]
-        triu_mask = np.triu(np.ones(sim.shape, dtype=bool), k=1)
-        hit_i, hit_j = np.where(triu_mask & cross_mask & (sim >= cross_threshold))
-        pairs: list[tuple[str, str]] = []
-        for i, j in zip(hit_i, hit_j):
-            a, b = ids_with_vecs[i], ids_with_vecs[j]
-            pairs.append((min(a, b), max(a, b)))
-        return list(dict.fromkeys(pairs))
-
-    async def write_connections(self, pairs: list[tuple[str, str]], dry_run: bool = False) -> int:
-        if not pairs:
-            return 0
-        max_conn = int(self.s_cfg.get("max_connections_per_run", 20))
-        limited = pairs[:max_conn]
-        if dry_run:
-            return min(len(limited) * 2, max_conn * 2)
-        written = 0
-        for a, b in limited:
-            ok1 = await self.bucket_mgr.append_relations(a, [b])
-            ok2 = await self.bucket_mgr.append_relations(b, [a])
-            if ok1:
-                written += 1
-            if ok2:
-                written += 1
-        return written
-
-    # --- run_sleep: v3 routes to new engine if available ---
-
     async def run_sleep(self, dry_run: bool = False) -> str:
-        """
-        v3: Prefers time-aware semantic bridge discovery when
-        ember_store + ember_embedding are available.
-        Falls back to legacy clustering + cross-cluster for old storage.
-        """
-        # v3 new path
-        if self.card_store and self.ember_embedding and self.ember_embedding.enabled:
-            try:
-                result = await discover_sleep_bridges(
-                    self.card_store, self.ember_embedding, self.config,
-                )
-                return result.message
-            except Exception as e:
-                logger.warning("discover_sleep_bridges failed, falling back to legacy: %s", e)
-
-        # Legacy path
+        """Time-aware semantic bridge discovery over cards (dry_run is a no-op: zero writes)."""
+        del dry_run
+        if not self.card_store:
+            return "Sleep: card store unavailable."
+        if not (self.ember_embedding and getattr(self.ember_embedding, "enabled", False)):
+            return "Sleep: card embeddings disabled (embedding.enabled=false); nothing to bridge."
         try:
-            clusters = await self.cluster_memories()
-            if not clusters:
-                return "Sleep: not enough clusterable memories (need >= 2 valid embeddings meeting filters)."
-            cross_pairs = await self.find_new_connections(clusters)
-            newly_written = await self.write_connections(cross_pairs, dry_run=dry_run)
-            cluster_sizes = [len(c) for c in clusters]
-            summary = [
-                "=== Sleep Mode (Phase 5 memory consolidation) ===",
-                f"Found {len(clusters)} clusters (sizes: {cluster_sizes})",
-                f"Cross-cluster candidates: {len(cross_pairs)}",
-            ]
-            if dry_run:
-                summary.append(f"[dry_run] Would write {newly_written} new relations")
-            else:
-                summary.append(f"Wrote {newly_written} new relations (idempotent)")
-            summary.append("Tip: these are 'surprising but related' connections, surfaced in next breath/dream.")
-            return "\n".join(summary)
+            result = await discover_sleep_bridges(
+                self.card_store, self.ember_embedding, self.config,
+            )
+            return result.message
         except Exception as e:
-            logger.warning("run_sleep encountered unexpected error: %s", e)
-            return ""
-
+            logger.warning("discover_sleep_bridges failed: %s", e)
+            return f"Sleep: bridge discovery failed ({e})"
 
 # ---------------------------------------------------------
 # Background scheduler (api.py lifespan)

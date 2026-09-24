@@ -7,13 +7,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from typing import TYPE_CHECKING
 
-from integrity import record_bucket_id, record_card, record_chain, record_group, record_write
+from integrity import record_card, record_chain, record_group, record_write
 from snapshot import commit_async
-
-if TYPE_CHECKING:
-    from bucket_manager import BucketManager
 
 logger = logging.getLogger("ember.audit")
 
@@ -27,28 +23,6 @@ def _schedule_commit(reason: str) -> None:
         loop.create_task(_run())
     except RuntimeError:
         threading.Thread(target=lambda: asyncio.run(_run()), daemon=True).start()
-
-
-async def after_bucket_write(bucket_mgr: "BucketManager", bucket_id: str, op: str) -> None:
-    try:
-        record_bucket_id(bucket_mgr, bucket_id)
-    except Exception as e:
-        logger.warning("Integrity hook after bucket %s failed: %s", op, e)
-    try:
-        await commit_async(f"bucket {op}: {bucket_id}")
-    except Exception as e:
-        logger.warning("Snapshot hook after bucket %s failed: %s", op, e)
-
-
-async def after_bucket_delete(bucket_id: str) -> None:
-    try:
-        record_write("bucket", bucket_id, None)
-    except Exception as e:
-        logger.warning("Integrity hook after bucket delete failed: %s", e)
-    try:
-        await commit_async(f"bucket delete: {bucket_id}")
-    except Exception as e:
-        logger.warning("Snapshot hook after bucket delete failed: %s", e)
 
 
 def after_card_save(card: dict) -> None:

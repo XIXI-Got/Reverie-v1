@@ -13,12 +13,9 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
-import frontmatter
-
 from utils import now_iso
 
 if TYPE_CHECKING:
-    from bucket_manager import BucketManager
     from card_store import CardStore
     from chain_store import ChainStore
     from memory_group_store import MemoryGroupStore
@@ -26,13 +23,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger("ember.integrity")
 
 LOG_NAME = ".integrity_log.jsonl"
-
-# Volatile bucket frontmatter keys excluded from content hash (decay/touch noise).
-_BUCKET_VOLATILE_KEYS = frozenset({
-    "last_active",
-    "activation_count",
-    "last_active_tick",
-})
 
 # Volatile card JSON keys excluded from content hash.
 _CARD_VOLATILE_KEYS = frozenset({
@@ -47,6 +37,7 @@ _CHAIN_VOLATILE_KEYS = frozenset({
     "schema_version",
 })
 
+# "bucket" kept only so historical log entries still count; no live bucket store exists.
 _INTEGRITY_ITEM_TYPES = ("bucket", "card", "chain", "group")
 
 _logger_instance: "IntegrityLogger | None" = None
@@ -80,24 +71,6 @@ def _line_hash(entry: dict) -> str:
     return _sha256_text(line)
 
 
-def normalize_bucket_content(metadata: dict, body: str) -> str:
-    """Sorted frontmatter (minus volatile keys) + body."""
-    meta = dict(metadata or {})
-    for key in _BUCKET_VOLATILE_KEYS:
-        meta.pop(key, None)
-    lines = ["---"]
-    for key in sorted(meta.keys()):
-        val = meta[key]
-        if isinstance(val, (dict, list)):
-            dumped = json.dumps(val, ensure_ascii=False, sort_keys=True)
-            lines.append(f"{key}: {dumped}")
-        else:
-            lines.append(f"{key}: {val}")
-    lines.append("---")
-    lines.append(body or "")
-    return "\n".join(lines)
-
-
 def normalize_card_content(card: dict) -> str:
     """JSON with sort_keys, excluding volatile system fields."""
     payload = {
@@ -105,10 +78,6 @@ def normalize_card_content(card: dict) -> str:
         if k not in _CARD_VOLATILE_KEYS
     }
     return json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
-
-def hash_bucket(metadata: dict, body: str) -> str:
-    return _sha256_text(normalize_bucket_content(metadata, body))
 
 
 def hash_card(card: dict) -> str:
@@ -182,7 +151,6 @@ class IntegrityLogger:
     def __init__(self, config: dict):
         self.buckets_dir = os.path.abspath(config.get("buckets_dir", "buckets"))
         self.log_path = os.path.join(self.buckets_dir, LOG_NAME)
-        self._bucket_mgr: BucketManager | None = None
         self._card_store: CardStore | None = None
         self._chain_store: ChainStore | None = None
         self._group_store: MemoryGroupStore | None = None
@@ -192,12 +160,10 @@ class IntegrityLogger:
 
     def bind_stores(
         self,
-        bucket_mgr: "BucketManager | None" = None,
         card_store: "CardStore | None" = None,
         chain_store: "ChainStore | None" = None,
         group_store: "MemoryGroupStore | None" = None,
     ) -> None:
-        self._bucket_mgr = bucket_mgr
         self._card_store = card_store
         self._chain_store = chain_store
         self._group_store = group_store
@@ -251,22 +217,6 @@ class IntegrityLogger:
                 self._last_entry_hash = entry_hash
             except Exception as e:
                 logger.warning("Integrity record_write failed for %s/%s: %s", item_type, item_id, e)
-
-    def record_bucket_file(self, file_path: str) -> None:
-        try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                post = frontmatter.loads(f.read())
-            meta = dict(post.metadata)
-            digest = hash_bucket(meta, post.content or "")
-            item_id = str(meta.get("id") or os.path.basename(file_path))
-            self.record_write("bucket", item_id, digest)
-        except Exception as e:
-            logger.warning("Integrity record_bucket_file failed %s: %s", file_path, e)
-
-    def record_bucket_id(self, bucket_mgr: "BucketManager", bucket_id: str) -> None:
-        file_path = bucket_mgr._find_bucket_file(bucket_id)
-        if file_path:
-            self.record_bucket_file(file_path)
 
     def record_card(self, card: dict) -> None:
         cid = str(card.get("id") or "").strip()
@@ -331,20 +281,6 @@ class IntegrityLogger:
         modified: list[dict] = []
         missing: list[dict] = []
 
-        bucket_mgr = self._bucket_mgr
-        if bucket_mgr:
-            for file_path in bucket_mgr._iter_bucket_file_paths(include_archive=True):
-                bucket = bucket_mgr._load_bucket(file_path)
-                if not bucket:
-                    continue
-                bid = bucket["id"]
-                current = hash_bucket(bucket.get("metadata") or {}, bucket.get("content") or "")
-                recorded = latest.get(("bucket", bid))
-                if recorded is None:
-                    continue
-                if recorded != current:
-                    modified.append({"item_type": "bucket", "item_id": bid})
-
         card_store = self._card_store
         if card_store:
             for cid in card_store.list_ids():
@@ -388,7 +324,8 @@ class IntegrityLogger:
             if recorded_hash is None:
                 continue
             if item_type == "bucket":
-                exists = bool(bucket_mgr and bucket_mgr._find_bucket_file(item_id))
+                # Legacy bucket entries: store retired, never report as missing.
+                exists = True
             elif item_type == "card":
                 exists = bool(card_store and card_store.get(item_id))
             elif item_type == "chain":
@@ -422,23 +359,17 @@ def get_integrity_logger() -> IntegrityLogger | None:
 
 
 def bind_stores(
-    bucket_mgr: "BucketManager | None" = None,
     card_store: "CardStore | None" = None,
     chain_store: "ChainStore | None" = None,
     group_store: "MemoryGroupStore | None" = None,
 ) -> None:
     if _logger_instance:
-        _logger_instance.bind_stores(bucket_mgr, card_store, chain_store, group_store)
+        _logger_instance.bind_stores(card_store, chain_store, group_store)
 
 
 def record_write(item_type: str, item_id: str, content: str | None) -> None:
     if _logger_instance:
         _logger_instance.record_write(item_type, item_id, content)
-
-
-def record_bucket_id(bucket_mgr: "BucketManager", bucket_id: str) -> None:
-    if _logger_instance:
-        _logger_instance.record_bucket_id(bucket_mgr, bucket_id)
 
 
 def record_card(card: dict) -> None:

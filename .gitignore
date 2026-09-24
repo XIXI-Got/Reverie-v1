@@ -88,6 +88,7 @@ Ember/test/data-memory-lab/
 # ── 评测实验室数据（可重新生成，含向量库）──
 Ember/test/data-corpus-qa-buckets/
 Ember/test/data-golden-buckets/
+Ember/test/data-golden-cards/
 Ember/test/data-memory-lab-qa/
 Ember/test/data-memory-lab-qa-fine/
 Ember/test/data-memory-topic/

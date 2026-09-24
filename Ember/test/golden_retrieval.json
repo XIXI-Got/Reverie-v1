@@ -1,0 +1,161 @@
+{
+  "version": 2,
+  "description": "Golden retrieval regression (card track): query -> expected card keys in top-K. Offline synthetic corpus; v2 converted the legacy bucket seeds into cards (cleanup A5/E3).",
+  "cards": [
+    {
+      "key": "asyncio_learn",
+      "id": "goldasync01",
+      "title": "Asyncio突破",
+      "summary": "今天学了 Python 的 asyncio，终于搞懂了 event loop",
+      "excerpt": "今天学了 Python 的 asyncio，终于搞懂了 event loop",
+      "topic_labels": ["编程", "Python", "学习"],
+      "category": "技术记忆",
+      "importance": 8,
+      "timeline_order": 1
+    },
+    {
+      "key": "hotpot_social",
+      "id": "goldhotpot01",
+      "title": "火锅聚餐",
+      "summary": "和室友去吃了一顿火锅，聊了很多有趣的事",
+      "excerpt": "和室友去吃了一顿火锅，聊了很多有趣的事",
+      "topic_labels": ["社交", "美食", "生活"],
+      "category": "个人记忆",
+      "importance": 6,
+      "timeline_order": 2
+    },
+    {
+      "key": "quantum_video",
+      "id": "goldqvideo01",
+      "title": "量子计算",
+      "summary": "在 B 站看了一个关于量子计算的科普视频",
+      "excerpt": "在 B 站看了一个关于量子计算的科普视频",
+      "topic_labels": ["学习", "物理"],
+      "category": "技术记忆",
+      "importance": 5,
+      "timeline_order": 3
+    },
+    {
+      "key": "family_cat",
+      "id": "goldcat01",
+      "title": "家里的猫",
+      "summary": "和爸妈视频通话，他们说家里的猫又胖了",
+      "excerpt": "和爸妈视频通话，他们说家里的猫又胖了",
+      "topic_labels": ["家人", "猫", "家庭"],
+      "category": "个人记忆",
+      "importance": 7,
+      "timeline_order": 4
+    },
+    {
+      "key": "docker_learn",
+      "id": "golddocker01",
+      "title": "Docker容器化",
+      "summary": "学会了 Docker Compose，把项目容器化了",
+      "excerpt": "学会了 Docker Compose，把项目容器化了",
+      "topic_labels": ["编程", "Docker", "学习"],
+      "category": "技术记忆",
+      "importance": 6,
+      "timeline_order": 5
+    },
+    {
+      "key": "interview_notice",
+      "id": "goldintv01",
+      "title": "字节面试",
+      "summary": "收到面试通知，下周二去字节跳动面试",
+      "excerpt": "收到面试通知，下周二去字节跳动面试",
+      "topic_labels": ["求职", "面试", "工作"],
+      "category": "工作记忆",
+      "importance": 9,
+      "timeline_order": 6
+    },
+    {
+      "key": "ai_chat",
+      "id": "goldaichat01",
+      "title": "AI对话",
+      "summary": "今天和朋友聊了很久关于AI的未来",
+      "excerpt": "今天和朋友聊了很久关于AI的未来",
+      "topic_labels": ["技术", "AI"],
+      "category": "个人记忆",
+      "importance": 7,
+      "timeline_order": 7
+    },
+    {
+      "key": "dream_fly",
+      "id": "golddream01",
+      "title": "飞行的梦",
+      "summary": "梦到自己会飞，醒来有点失落",
+      "excerpt": "梦到自己会飞，醒来有点失落",
+      "topic_labels": ["梦", "心理"],
+      "category": "个人记忆",
+      "importance": 3,
+      "timeline_order": 8
+    },
+    {
+      "key": "beach_dream",
+      "id": "goldbdream01",
+      "title": "海边的梦",
+      "summary": "做了一个很奇怪的梦，梦到在海边",
+      "excerpt": "做了一个很奇怪的梦，梦到在海边",
+      "topic_labels": ["梦", "生活"],
+      "category": "个人记忆",
+      "importance": 5,
+      "timeline_order": 9
+    },
+    {
+      "key": "hackathon_ai",
+      "id": "goldhack01",
+      "title": "Hackathon",
+      "summary": "参加了一个 Hackathon，做了一个 AI 聊天机器人",
+      "excerpt": "参加了一个 Hackathon，做了一个 AI 聊天机器人",
+      "topic_labels": ["编程", "比赛", "社交"],
+      "category": "技术记忆",
+      "importance": 8,
+      "timeline_order": 10
+    },
+    {
+      "key": "cafe_card",
+      "id": "goldcafe01",
+      "title": "咖啡馆闲聊",
+      "summary": "聊过周末去咖啡馆看书，氛围很安静",
+      "excerpt": "用户：这家店很适合发呆\n助手：确实，背景音乐也很轻",
+      "topic_labels": ["咖啡", "周末"],
+      "category": "个人记忆",
+      "timeline_order": 11
+    },
+    {
+      "key": "beach_card",
+      "id": "goldbeach01",
+      "title": "海边散步",
+      "summary": "梦到在海边看日落，海浪很轻",
+      "excerpt": "在海边散步，沙子很暖",
+      "topic_labels": ["海边", "梦"],
+      "category": "个人记忆",
+      "timeline_order": 12
+    },
+    {
+      "key": "quantum_card",
+      "id": "goldquant01",
+      "title": "量子纠缠科普",
+      "summary": "讨论量子计算与纠缠态的基础概念",
+      "excerpt": "量子比特与经典比特的区别",
+      "topic_labels": ["量子", "物理"],
+      "category": "技术知识",
+      "timeline_order": 13
+    }
+  ],
+  "cases": [
+    { "id": "card_asyncio",   "query": "asyncio event loop", "method": "card_match",   "top_k": 5,  "expect_keys": ["asyncio_learn"] },
+    { "id": "card_hotpot",    "query": "火锅",               "method": "card_match",   "top_k": 5,  "expect_keys": ["hotpot_social"] },
+    { "id": "card_qvideo",    "query": "量子计算",           "method": "card_match",   "top_k": 5,  "expect_keys": ["quantum_video"] },
+    { "id": "card_cat",       "query": "猫",                 "method": "card_match",   "top_k": 5,  "expect_keys": ["family_cat"] },
+    { "id": "card_docker",    "query": "Docker 容器",        "method": "card_match",   "top_k": 5,  "expect_keys": ["docker_learn"] },
+    { "id": "card_interview", "query": "面试",               "method": "card_match",   "top_k": 5,  "expect_keys": ["interview_notice"] },
+    { "id": "card_ai_multi",  "query": "AI 未来",            "method": "card_match",   "top_k": 8,  "expect_keys": ["ai_chat"] },
+    { "id": "card_dream",     "query": "梦",                 "method": "card_match",   "top_k": 8,  "expect_keys": ["dream_fly", "beach_dream"] },
+    { "id": "active_ai",      "query": "AI 未来",            "method": "active_query", "top_k": 10, "expect_keys": ["ai_chat"] },
+    { "id": "active_cat",     "query": "猫",                 "method": "active_query", "top_k": 10, "expect_keys": ["family_cat"] },
+    { "id": "card_cafe",      "query": "咖啡馆",             "method": "card_match",   "top_k": 5,  "expect_keys": ["cafe_card"] },
+    { "id": "card_beach",     "query": "海边",               "method": "card_match",   "top_k": 5,  "expect_keys": ["beach_card"] },
+    { "id": "card_quantum",   "query": "量子",               "method": "card_match",   "top_k": 5,  "expect_keys": ["quantum_card"] }
+  ]
+}

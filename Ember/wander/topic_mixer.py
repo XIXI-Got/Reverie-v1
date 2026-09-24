@@ -5,23 +5,19 @@
 # via softmax(interest) + optional Gaussian noise into a synthetic unit vector,
 # then uses it for cosine retrieval.
 #
-# v2: dual-path data source -- EmberStore (new) with BucketManager fallback (old).
+# v3: card-only data source (CardStore + EmberEmbeddingStore).
 #     Returns WanderResult dataclass for unified API+MCP consumption.
 # ============================================================
 
 from __future__ import annotations
 
-import os
 import random
-import sqlite3
 import logging
 from datetime import datetime
 from typing import Any, TYPE_CHECKING
 
 import numpy as np
 
-from bucket_manager import BucketManager
-from embedding_engine import EmbeddingEngine
 from wander_types import WanderResult, WanderSeed, WanderHit
 
 if TYPE_CHECKING:
@@ -53,23 +49,17 @@ class TopicMixer:
     """
     Phase 4: Vector-based random topic mixing / wandering.
 
-    v2: supports dual data source path.
-      - card_store + ember_embedding (new, primary)
-      - bucket_mgr + embedding_engine (old, deprecated fallback)
+    Data source: card_store + ember_embedding.
     """
 
     def __init__(
         self,
         config: dict,
-        bucket_mgr: BucketManager,
-        embedding_engine: EmbeddingEngine,
         *,
         card_store: "CardStore | None" = None,
         ember_embedding: "EmberEmbeddingStore | None" = None,
     ):
         self.config = config or {}
-        self.bucket_mgr = bucket_mgr
-        self.embedding_engine = embedding_engine
         self.card_store = card_store
         self.ember_embedding = ember_embedding
         self.w_cfg: dict[str, Any] = self.config.get("wander", {}) or {}
@@ -108,10 +98,6 @@ class TopicMixer:
         """
         Select eligible candidates for wander mixing.
 
-        v2 dual-path:
-          Primary: CardStore (new storage)
-          Fallback: BucketManager.list_all (old storage)
-
         Candidates must have:
           - custom_scores.interest >= wander.min_interest
           - idle >= wander.min_idle_days (last_active > timestamp fallback)
@@ -125,7 +111,6 @@ class TopicMixer:
         min_idle_days = float(self.w_cfg.get("min_idle_days", 3))
         sample_size = int(self.w_cfg.get("sample_size", 5))
 
-        # --- New path: use CardStore + EmberEmbedding ---
         if self.card_store and self.ember_embedding and self.ember_embedding.enabled:
             return await self._get_candidates_new(
                 min_interest, min_idle_days, sample_size,
@@ -133,9 +118,7 @@ class TopicMixer:
                 context_query=context_query,
                 context_keywords=context_keywords,
             )
-
-        # --- Old path: use BucketManager + EmbeddingEngine (fallback) ---
-        return await self._get_candidates_old(min_interest, min_idle_days, sample_size)
+        return []
 
     async def _get_candidates_new(
         self,
@@ -216,80 +199,6 @@ class TopicMixer:
 
         # Default: random sampling with tabu soft exclusion
         candidates = self._apply_tabu_soft(candidates)
-        k = min(sample_size, len(candidates))
-        try:
-            return random.sample(candidates, k)
-        except ValueError:
-            return candidates[:k]
-
-    async def _get_candidates_old(
-        self, min_interest: float, min_idle_days: float, sample_size: int,
-    ) -> list[dict]:
-        """Old path: BucketManager + EmbeddingEngine. Preserved for backward compat."""
-        if not self.embedding_engine or not self.embedding_engine.enabled:
-            return []
-
-        try:
-            conn = sqlite3.connect(self.embedding_engine.db_path)
-            emb_rows = conn.execute("SELECT bucket_id FROM embeddings").fetchall()
-            conn.close()
-            emb_ids = {r[0] for r in emb_rows}
-        except Exception as e:
-            logger.warning(f"Failed to read embeddings.db for wander candidates: {e}")
-            return []
-
-        if not emb_ids:
-            return []
-
-        try:
-            all_buckets = await self.bucket_mgr.list_all(include_archive=False)
-        except Exception as e:
-            logger.warning(f"list_all failed in get_wander_candidates: {e}")
-            return []
-
-        candidates: list[dict] = []
-        now = datetime.now()
-
-        for b in all_buckets:
-            bid = b.get("id")
-            if bid not in emb_ids:
-                continue
-
-            meta = b.get("metadata", {}) or {}
-            if meta.get("resolved", False):
-                continue
-            btype = meta.get("type", "")
-            if btype in ("feel", "permanent"):
-                continue
-            if btype == "chunk" and int(meta.get("chunk_index", 0)) != 0:
-                continue
-
-            cs = meta.get("custom_scores", {}) or {}
-            try:
-                interest = float(cs.get("interest", 0.5))
-            except (TypeError, ValueError):
-                interest = 0.5
-            if interest < min_interest:
-                continue
-
-            last_str = meta.get("last_active", meta.get("created", ""))
-            last_dt = _parse_iso_stamp(str(last_str))
-            days_idle = _days_since(last_dt)
-            if days_idle < min_idle_days:
-                continue
-
-            candidates.append({
-                "id": bid,
-                "item_type": "bucket",
-                "interest": interest,
-                "title": meta.get("name", bid),
-                "category": "",
-                "days_idle": days_idle,
-            })
-
-        if not candidates:
-            return []
-
         k = min(sample_size, len(candidates))
         try:
             return random.sample(candidates, k)
@@ -386,11 +295,7 @@ class TopicMixer:
         if not candidates:
             return None
 
-        # Determine which embedding store to use
-        use_new = bool(self.ember_embedding and self.ember_embedding.enabled)
-        use_old = bool(self.embedding_engine and self.embedding_engine.enabled)
-
-        if not use_new and not use_old:
+        if not (self.ember_embedding and self.ember_embedding.enabled):
             return None
 
         sigma = float(self.w_cfg.get("noise_sigma", 0.01))
@@ -418,10 +323,7 @@ class TopicMixer:
         valid_ws: list[float] = []
         for i, c in enumerate(candidates):
             try:
-                if use_new:
-                    vec = await self.ember_embedding.get_embedding(c["id"])
-                else:
-                    vec = await self.embedding_engine.get_embedding(c["id"])
+                vec = await self.ember_embedding.get_embedding(c["id"])
                 if vec and len(vec) > 0:
                     v = np.asarray(vec, dtype=float)
                     valid_vecs.append(v)
@@ -507,21 +409,13 @@ class TopicMixer:
 
         # 3. Vector search
         min_cos = float(self.w_cfg.get("min_cosine", 0.55))
-        use_new = bool(self.ember_embedding and self.ember_embedding.enabled)
 
         try:
-            if use_new:
-                raw_hits = await self.ember_embedding.search_by_vector(
-                    synth, top_k=max(top_k, 1), min_cosine=min_cos,
-                    item_type="card",
-                )
-                # (item_id, item_type, sim)
-            else:
-                raw_hits = await self.embedding_engine.search_by_vector(
-                    synth, top_k=max(top_k, 1), min_cosine=min_cos,
-                )
-                # (bucket_id, sim) -> normalize to 3-tuple
-                raw_hits = [(hid, "bucket", sim) for hid, sim in raw_hits]
+            # (item_id, item_type, sim)
+            raw_hits = await self.ember_embedding.search_by_vector(
+                synth, top_k=max(top_k, 1), min_cosine=min_cos,
+                item_type="card",
+            )
         except Exception as e:
             logger.warning(f"search_by_vector in run_wander failed: {e}")
             result.message = f"Vector search failed: {e}"
@@ -593,7 +487,6 @@ class TopicMixer:
             all_hits[hid] = (hid, itype, sim)
 
         current_synth = list(anchor_vec)
-        use_new = bool(self.ember_embedding and self.ember_embedding.enabled)
         anchor = np.asarray(anchor_vec, dtype=float)
 
         for hop in range(1, max_hops):
@@ -602,10 +495,7 @@ class TopicMixer:
             next_vecs: list[np.ndarray] = []
             for hid, _, _ in next_seeds:
                 try:
-                    if use_new:
-                        vec = await self.ember_embedding.get_embedding(hid)
-                    else:
-                        vec = await self.embedding_engine.get_embedding(hid)
+                    vec = await self.ember_embedding.get_embedding(hid)
                     if vec:
                         next_vecs.append(np.asarray(vec, dtype=float))
                 except Exception:
@@ -633,16 +523,10 @@ class TopicMixer:
 
             # Search with new synthetic vector
             try:
-                if use_new:
-                    new_hits = await self.ember_embedding.search_by_vector(
-                        current_synth, top_k=top_k, min_cosine=min_cos,
-                        item_type="card",
-                    )
-                else:
-                    raw = await self.embedding_engine.search_by_vector(
-                        current_synth, top_k=top_k, min_cosine=min_cos,
-                    )
-                    new_hits = [(hid, "bucket", sim) for hid, sim in raw]
+                new_hits = await self.ember_embedding.search_by_vector(
+                    current_synth, top_k=top_k, min_cosine=min_cos,
+                    item_type="card",
+                )
             except Exception:
                 break
 

@@ -1,20 +1,15 @@
 # ============================================================
 # Module: Network Graph Builder (network_graph.py)
-# Hybrid edges: embedding cosine (top-k per node) + sleep relations.
-# v3: added build_cognitive_network_graph() for CardStore cards.
+# Card graph: chain_next + shared-label + embedding cosine (top-k per node).
+# v3: build_cognitive_network_graph() over CardStore cards (bucket graph retired).
 # ============================================================
 
 from __future__ import annotations
 
-import glob
 import json
 import logging
-import os
 import random
-import sqlite3
 from typing import Any, TYPE_CHECKING
-
-import frontmatter
 
 from chain_store import ChainStore
 from utils import load_config
@@ -125,34 +120,10 @@ def _prune_top_k_similarity(
     return pruned
 
 
-def _load_legacy_relations_map(config: dict) -> dict[str, list[str]]:
-    """Relations from archived legacy fragments (v2 migration source)."""
-    base = os.path.join(
-        config.get("buckets_dir", "buckets"),
-        "archive",
-        "legacy-fragments",
-    )
-    if not os.path.isdir(base):
-        return {}
-    out: dict[str, list[str]] = {}
-    for fpath in glob.glob(os.path.join(base, "**", "*.md"), recursive=True):
-        try:
-            post = frontmatter.load(fpath)
-            bid = str((post.metadata or {}).get("id") or "").strip()
-            if not bid:
-                continue
-            rels = [str(r).strip() for r in (post.metadata or {}).get("relations") or [] if str(r).strip()]
-            if rels:
-                out[bid] = rels
-        except Exception as e:
-            logger.debug(f"legacy relations skip {fpath}: {e}")
-    return out
-
-
 def load_chain_network_sources(config: dict | None = None) -> tuple[list[dict], list[dict]]:
     """
-    Expose v2 dialogue-chain nodes as bucket-shaped records for the network graph.
-    Node IDs reuse legacy_bucket_id so existing embeddings + sleep relations stay valid.
+    Expose v2 dialogue-chain nodes as list-shaped records (used by /api/memories
+    when include_chain_nodes is on). Node IDs reuse legacy_bucket_id.
     """
     cfg = config or load_config()
     net_cfg = cfg.get("network", {}) or {}
@@ -164,7 +135,6 @@ def load_chain_network_sources(config: dict | None = None) -> tuple[list[dict], 
         return [], []
 
     cs = ChainStore(cfg)
-    relations_map = _load_legacy_relations_map(cfg)
     buckets: list[dict] = []
     seq_edges: list[dict] = []
     seen_ids: set[str] = set()
@@ -187,7 +157,7 @@ def load_chain_network_sources(config: dict | None = None) -> tuple[list[dict], 
                 "domain": topics if isinstance(topics, list) else [str(topics)],
                 "importance": int(n.get("importance", 5)),
                 "activation_count": 1,
-                "relations": relations_map.get(bid, []),
+                "relations": [],
                 "chain_id": cid,
                 "node_index": int(n.get("index", 0)),
                 "ref": None,
@@ -211,168 +181,6 @@ def load_chain_network_sources(config: dict | None = None) -> tuple[list[dict], 
     return buckets, seq_edges
 
 
-async def load_chain_memory_buckets(bucket_mgr, config: dict | None = None) -> list[dict]:
-    """
-    Chain nodes as list-ready memory records (enriched from legacy archive .md when present).
-    Used by /api/memories so v2 migration does not empty the memory card grid.
-    """
-    cfg = config or load_config()
-    chain_buckets, _ = load_chain_network_sources(cfg)
-    out: list[dict] = []
-    for cb in chain_buckets:
-        bid = cb.get("id")
-        if not bid:
-            continue
-        try:
-            full = await bucket_mgr.get(bid)
-        except Exception:
-            full = None
-        record = full if full else cb
-        meta = dict(record.get("metadata") or {})
-        meta["type"] = "chain"
-        meta.setdefault("name", cb.get("metadata", {}).get("name"))
-        meta.setdefault("domain", cb.get("metadata", {}).get("domain", []))
-        meta["chain_id"] = cb.get("metadata", {}).get("chain_id")
-        meta["node_index"] = cb.get("metadata", {}).get("node_index")
-        record["metadata"] = meta
-        out.append(record)
-    return out
-
-
-async def build_network_graph(
-    all_buckets: list[dict],
-    embedding_engine,
-    decay_engine,
-    config: dict,
-    *,
-    extra_sequence_edges: list[dict] | None = None,
-) -> dict[str, Any]:
-    """
-    Build nodes + hybrid edges for /api/network.
-
-    Edge kinds:
-      - similarity: embedding 余弦 >= threshold，且为每节点 top-k 强边
-      - relation: frontmatter.relations（sleep 写入的跨簇关联）
-      - both: 同时满足
-    """
-    thresholds = resolve_network_thresholds(config)
-    net_cfg = config.get("network", {}) or {}
-    include_relations = bool(net_cfg.get("include_sleep_relations", True))
-    use_embedding_layout = bool(net_cfg.get("use_embedding_layout", True))
-    max_neighbors = int(net_cfg.get("max_neighbors_per_node", 5))
-    sim_th = thresholds["similarity_threshold"]
-    relation_display = thresholds["relation_display_score"]
-    relation_boost = thresholds["relation_boost"]
-
-    node_ids: set[str] = {b["id"] for b in all_buckets}
-    nodes: list[dict] = []
-    embeddings: dict[str, list[float]] = {}
-    relation_pairs: set[tuple[str, str]] = set()
-
-    for b in all_buckets:
-        meta = b.get("metadata", {}) or {}
-        bid = b["id"]
-        has_embedding = False
-        if embedding_engine:
-            try:
-                emb = await embedding_engine.get_embedding(bid)
-                if emb is not None:
-                    embeddings[bid] = emb
-                    has_embedding = True
-            except Exception:
-                pass
-        nodes.append({
-            "id": bid,
-            "name": meta.get("name", bid),
-            "type": meta.get("type", "dynamic"),
-            "score": decay_engine.calculate_score(meta),
-        })
-
-    if include_relations:
-        for b in all_buckets:
-            bid = b["id"]
-            meta = b.get("metadata", {}) or {}
-            for rid in meta.get("relations") or []:
-                rid = str(rid).strip()
-                if rid and rid in node_ids and rid != bid:
-                    relation_pairs.add(_canonical_pair(bid, rid))
-
-    similarity_candidates: list[dict] = []
-    emb_ids = list(embeddings.keys())
-    for i, id_a in enumerate(emb_ids):
-        for id_b in emb_ids[i + 1 :]:
-            raw_sim = embedding_engine._cosine_similarity(embeddings[id_a], embeddings[id_b])
-            if raw_sim < sim_th:
-                continue
-            key = _canonical_pair(id_a, id_b)
-            kind = "both" if key in relation_pairs else "similarity"
-            display = raw_sim
-            if kind == "both":
-                display = min(1.0, raw_sim + relation_boost)
-            similarity_candidates.append({
-                "source": key[0],
-                "target": key[1],
-                "similarity": round(display, 3),
-                "raw_similarity": round(raw_sim, 3),
-                "kind": kind,
-            })
-
-    similarity_edges = _prune_top_k_similarity(similarity_candidates, max_neighbors)
-
-    edge_map: dict[tuple[str, str], dict] = {}
-    for e in similarity_edges:
-        key = _canonical_pair(e["source"], e["target"])
-        edge_map[key] = dict(e)
-
-    if include_relations:
-        for id_a, id_b in relation_pairs:
-            key = _canonical_pair(id_a, id_b)
-            if key in edge_map:
-                continue
-            raw_sim = 0.0
-            if id_a in embeddings and id_b in embeddings:
-                raw_sim = embedding_engine._cosine_similarity(embeddings[id_a], embeddings[id_b])
-            display = min(1.0, max(relation_display, raw_sim))
-            edge_map[key] = {
-                "source": key[0],
-                "target": key[1],
-                "similarity": round(display, 3),
-                "raw_similarity": round(raw_sim, 3) if raw_sim else None,
-                "kind": "relation",
-            }
-
-    edges = list(edge_map.values())
-    kind_counts: dict[str, int] = {"similarity": 0, "relation": 0, "both": 0, "sequence": 0}
-    for e in edges:
-        kind_counts[e.get("kind", "similarity")] = kind_counts.get(e.get("kind", "similarity"), 0) + 1
-
-    for e in extra_sequence_edges or []:
-        key = _canonical_pair(e["source"], e["target"])
-        if key in edge_map:
-            continue
-        edges.append(dict(e))
-        kind_counts["sequence"] = kind_counts.get("sequence", 0) + 1
-
-    layout = _embedding_layout_2d(embeddings) if use_embedding_layout else {}
-
-    chain_node_count = sum(1 for n in nodes if n.get("type") == "chain")
-
-    return {
-        "nodes": nodes,
-        "edges": edges,
-        "layout": layout,
-        "meta": {
-            **thresholds,
-            "include_sleep_relations": include_relations,
-            "use_embedding_layout": use_embedding_layout,
-            "max_neighbors_per_node": max_neighbors,
-            "embedded_node_count": len(embeddings),
-            "chain_node_count": chain_node_count,
-            "edge_counts": kind_counts,
-        },
-    }
-
-
 # ============================================================
 # v3: EmberStore-based network graph
 # ============================================================
@@ -386,8 +194,8 @@ async def build_cognitive_network_graph(
 
     Edge kinds: chain_next, source_shared (topic_labels), similarity.
     (Same-chain clique edges removed — too dense; adjacency kept via chain_next.)
-    Returns same {nodes, edges, layout, meta} dict as legacy build_network_graph()
-    for API backward compatibility.
+    Returns a {nodes, edges, layout, meta} dict (same envelope the legacy bucket
+    graph used, so /api/network consumers are unchanged).
     """
     net_cfg = config.get("network", {}) or {}
     use_embedding_layout = bool(net_cfg.get("use_embedding_layout", True))

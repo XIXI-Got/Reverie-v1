@@ -1,61 +1,31 @@
 # ============================================================
-# Module: Dehydration & Auto-tagging (dehydrator.py)
-# 模块：数据脱水压缩 + 自动打标
+# Module: LLM analyzer client (dehydrator.py)
+# 模块：LLM 分析客户端（历史名 dehydrator，桶脱水/合并已退役）
 #
 # Capabilities:
 # 能力：
-#   1. Dehydrate: compress memory content into high-density summaries (save tokens)
-#      脱水：将记忆桶的原始内容压缩为高密度摘要，省 token
-#   2. Merge: blend old and new content, keeping bucket size constant
-#      合并：揉合新旧内容，控制桶体积恒定
-#   3. Analyze: auto-analyze content for domain/emotion/tags
-#      打标：自动分析内容，输出主题域/情感坐标/标签
+#   1. Analyze: auto-analyze content for domain/emotion/tags (card hold path)
+#      打标：自动分析内容，输出主题域/情感坐标/标签（卡片 hold 路径）
+#   2. Digest: split long notes into independent entries (card grow path)
+#      拆分：把长文本拆成多条独立记忆（卡片 grow 路径）
+#   3. Contextualizer: context blurb for chunk embeddings (/api/contextualize)
+#      上下文化：为记忆块生成上下文摘要
+#   Also exposes .client / .model for persona_analyzer / persona_calibration.
 #
-# Operating modes:
-# 工作模式：
-#   - API only: OpenAI-compatible API (DeepSeek/Ollama/LM Studio/vLLM/Gemini etc.)
-#     仅 API：通过 OpenAI 兼容客户端调用 LLM API
-#   - Dehydration cache: SQLite persistent cache to avoid redundant API calls
-#     脱水缓存：SQLite 持久缓存，避免重复调用 API
+# Operating mode: API only — OpenAI-compatible API (DeepSeek/Ollama/LM Studio/vLLM/Gemini etc.)
+# 工作模式：仅 API，通过 OpenAI 兼容客户端调用 LLM
 #
-# Depended on by: server.py
-# 被谁依赖：server.py
+# Depended on by: routers/deps.py, memory_service.py, routers/memories.py,
+#                 persona_analyzer.py, persona_calibration.py
 # ============================================================
 
 
-import os
-import re
 import json
-import hashlib
-import sqlite3
 import logging
 
 from openai import AsyncOpenAI
 
-from utils import count_tokens_approx
-
 logger = logging.getLogger("ember.dehydrator")
-
-
-# --- Dehydration prompt: instructs cheap LLM to compress information ---
-# --- 脱水提示词：指导廉价 LLM 压缩信息 ---
-DEHYDRATE_PROMPT = """你是一个信息压缩专家。请将以下内容脱水为紧凑摘要。
-
-压缩规则：
-1. 提取所有核心事实，去除冗余修饰和重复
-2. 保留最新的情绪状态和态度
-3. 保留所有待办/未完成事项
-4. 关键数字、日期、名称必须保留
-5. 目标压缩率 > 70%
-
-输出格式（纯 JSON，无其他内容）：
-{
-  "core_facts": ["事实1", "事实2"],
-  "emotion_state": "当前情绪关键词",
-  "todos": ["待办1", "待办2"],
-  "keywords": ["关键词1", "关键词2"],
-  "summary": "50字以内的核心总结"
-}"""
 
 
 # --- Diary digest prompt: split daily notes into independent memory entries ---
@@ -99,20 +69,6 @@ tags 生成规则：先从原文精准提取 3~5 个核心词，再引申扩展 
 importance: 1-10，根据内容重要程度判断
 valence: 0~1（0=消极, 0.5=中性, 1=积极）
 arousal: 0~1（0=平静, 0.5=普通, 1=激动）"""
-
-
-# --- Merge prompt: instruct LLM to blend old and new memories ---
-# --- 合并提示词：指导 LLM 揉合新旧记忆 ---
-MERGE_PROMPT = """你是一个信息合并专家。请将旧记忆与新内容合并为一份统一的简洁记录。
-
-合并规则：
-1. 新内容与旧记忆冲突时，以新内容为准
-2. 去除重复信息
-3. 保留所有重要事实
-4. 总长度尽量不超过旧记忆的 120%
-5. 对出现的人名、地名、专有名词用 [[双链]] 标记（如 [[婷易]]、[[Obsidian]]），普通词汇不要加
-
-直接输出合并后的文本，不要加额外说明。"""
 
 
 # --- Auto-tagging prompt: analyze content for domain and emotion coords ---
@@ -180,15 +136,11 @@ CONTEXTUALIZER_PROMPT_SHORT = """你是Reverie记忆系统的上下文分析助�
 
 class Dehydrator:
     """
-    Data dehydrator + content analyzer.
-    Three capabilities: dehydration / merge / auto-tagging (domain + emotion).
-    API-only: every public method requires a working LLM API.
-    If the API is unavailable, methods raise RuntimeError so callers can
-    surface the failure to the user instead of silently producing low-quality results.
-    数据脱水器 + 内容分析器。
-    三大能力：脱水压缩 / 新旧合并 / 自动打标。
-    仅走 API：API 不可用时直接抛出 RuntimeError，调用方明确感知。
-    （根据 BEHAVIOR_SPEC.md 三、降级行为表决策：无本地降级）
+    LLM content analyzer (analyze / digest / contextualize).
+    API-only: public methods require a working LLM API; when ``enabled`` is
+    false they return safe defaults without calling the API.
+    LLM 内容分析器：自动打标 / 拆分 / 上下文化。
+    仅走 API；enabled=false 时返回安全默认值，不调用 API。
     """
 
     def __init__(self, config: dict):
@@ -218,223 +170,6 @@ class Dehydrator:
             )
         else:
             self.client = None
-
-        # --- SQLite dehydration cache ---
-        # --- SQLite 脱水缓存：content hash → summary ---
-        db_path = os.path.join(config["buckets_dir"], "dehydration_cache.db")
-        self.cache_db_path = db_path
-        self._init_cache_db()
-
-    def _init_cache_db(self):
-        """Create dehydration cache table if not exists."""
-        os.makedirs(os.path.dirname(self.cache_db_path), exist_ok=True)
-        conn = sqlite3.connect(self.cache_db_path)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS dehydration_cache (
-                content_hash TEXT PRIMARY KEY,
-                summary TEXT NOT NULL,
-                model TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT (datetime('now'))
-            )
-        """)
-        conn.commit()
-        conn.close()
-
-    def _get_cached_summary(self, content: str) -> str | None:
-        """Look up cached dehydration result by content hash."""
-        content_hash = hashlib.sha256(content.encode()).hexdigest()
-        conn = sqlite3.connect(self.cache_db_path)
-        row = conn.execute(
-            "SELECT summary FROM dehydration_cache WHERE content_hash = ?",
-            (content_hash,)
-        ).fetchone()
-        conn.close()
-        return row[0] if row else None
-
-    def _set_cached_summary(self, content: str, summary: str):
-        """Store dehydration result in cache."""
-        content_hash = hashlib.sha256(content.encode()).hexdigest()
-        conn = sqlite3.connect(self.cache_db_path)
-        conn.execute(
-            "INSERT OR REPLACE INTO dehydration_cache (content_hash, summary, model) VALUES (?, ?, ?)",
-            (content_hash, summary, self.model)
-        )
-        conn.commit()
-        conn.close()
-
-    def invalidate_cache(self, content: str):
-        """Remove cached summary for specific content (call when bucket content changes)."""
-        content_hash = hashlib.sha256(content.encode()).hexdigest()
-        conn = sqlite3.connect(self.cache_db_path)
-        conn.execute("DELETE FROM dehydration_cache WHERE content_hash = ?", (content_hash,))
-        conn.commit()
-        conn.close()
-
-    # ---------------------------------------------------------
-    # Dehydrate: compress raw content into concise summary
-    # 脱水：将原始内容压缩为精简摘要
-    # API only (no local fallback)
-    # 仅通过 API 脱水（无本地回退）
-    # ---------------------------------------------------------
-    async def dehydrate(self, content: str, metadata: dict = None) -> str:
-        """
-        Dehydrate/compress memory content.
-        Returns formatted summary string ready for Claude context injection.
-        Uses SQLite cache to avoid redundant API calls.
-        对记忆内容做脱水压缩。
-        返回格式化的摘要字符串，可直接注入 Claude 上下文。
-        使用 SQLite 缓存避免重复调用 API。
-        Phase 2: if disabled, return (truncated) raw content as "summary" — zero LLM calls.
-        """
-        if not content or not content.strip():
-            return "（空记忆 / empty memory）"
-
-        if not self.enabled:
-            # bypass: no compression, no cache, no API
-            raw = content if len(content) <= 2000 else content[:2000] + " …（已截断 / truncated）"
-            return self._format_output(raw, metadata)
-
-        # --- Content is short enough, no compression needed ---
-        # --- 内容已经很短，不需要压缩 ---
-        if count_tokens_approx(content) < 100:
-            return self._format_output(content, metadata)
-
-        # --- Check cache first ---
-        # --- 先查缓存 ---
-        cached = self._get_cached_summary(content)
-        if cached:
-            return self._format_output(cached, metadata)
-
-        # --- API dehydration (no local fallback) ---
-        # --- API 脱水（无本地降级）---
-        if not self.api_available:
-            raise RuntimeError("脱水 API 不可用，请配置 REVERIE_API_KEY")
-
-        result = await self._api_dehydrate(content)
-        # --- Cache the result ---
-        self._set_cached_summary(content, result)
-        return self._format_output(result, metadata)
-
-    # ---------------------------------------------------------
-    # Merge: blend new content into existing bucket
-    # 合并：将新内容揉入已有桶，保持体积恒定
-    # ---------------------------------------------------------
-    async def merge(self, old_content: str, new_content: str) -> str:
-        """
-        Merge new content with old memory, preventing infinite bucket growth.
-        将新内容与旧记忆合并，避免桶无限膨胀。
-        """
-        if not old_content and not new_content:
-            return ""
-        if not old_content:
-            return new_content or ""
-        if not new_content:
-            return old_content
-
-        if not self.enabled:
-            # bypass: simple concat (capped) — no LLM
-            merged = (old_content + "\n\n" + new_content).strip()
-            if len(merged) > 4000:
-                merged = merged[:4000] + " …（合并已截断）"
-            return merged
-
-        # --- API merge (no local fallback) ---
-        if not self.api_available:
-            raise RuntimeError("脱水 API 不可用，请检查 config.yaml 中的 dehydration 配置")
-        try:
-            result = await self._api_merge(old_content, new_content)
-            if result:
-                return result
-            raise RuntimeError("API 合并返回空结果")
-        except RuntimeError:
-            raise
-        except Exception as e:
-            raise RuntimeError(f"API 合并失败，请检查 API 连接: {e}") from e
-
-    # ---------------------------------------------------------
-    # API call: dehydration
-    # API 调用：脱水压缩
-    # ---------------------------------------------------------
-    async def _api_dehydrate(self, content: str) -> str:
-        """
-        Call LLM API for intelligent dehydration (via OpenAI-compatible client).
-        调用 LLM API 执行智能脱水。
-        """
-        response = await self.client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": DEHYDRATE_PROMPT},
-                {"role": "user", "content": content[:3000]},
-            ],
-            max_tokens=self.max_tokens,
-            temperature=self.temperature,
-        )
-        if not response.choices:
-            return ""
-        return response.choices[0].message.content or ""
-
-    # ---------------------------------------------------------
-    # API call: merge
-    # API 调用：合并
-    # ---------------------------------------------------------
-    async def _api_merge(self, old_content: str, new_content: str) -> str:
-        """
-        Call LLM API for intelligent merge (via OpenAI-compatible client).
-        调用 LLM API 执行智能合并。
-        """
-        user_msg = f"旧记忆：\n{old_content[:2000]}\n\n新内容：\n{new_content[:2000]}"
-        response = await self.client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": MERGE_PROMPT},
-                {"role": "user", "content": user_msg},
-            ],
-            max_tokens=self.max_tokens,
-            temperature=self.temperature,
-        )
-        if not response.choices:
-            return ""
-        return response.choices[0].message.content or ""
-
-
-
-    # ---------------------------------------------------------
-    # Output formatting
-    # 输出格式化
-    # Wraps dehydrated result with bucket name, tags, emotion coords
-    # 把脱水结果包装成带桶名、标签、情感坐标的可读文本
-    # ---------------------------------------------------------
-    def _format_output(self, content: str, metadata: dict = None) -> str:
-        """
-        Format dehydrated result into context-injectable text.
-        将脱水结果格式化为可注入上下文的文本。
-        """
-        header = ""
-        if metadata and isinstance(metadata, dict):
-            name = metadata.get("name", "未命名")
-            domains = ", ".join(metadata.get("domain", []))
-            try:
-                valence = float(metadata.get("valence", 0.5))
-                arousal = float(metadata.get("arousal", 0.3))
-            except (ValueError, TypeError):
-                valence, arousal = 0.5, 0.3
-            header = f"📌 记忆桶: {name}"
-            if domains:
-                header += f" [主题:{domains}]"
-            header += f" [情感:V{valence:.1f}/A{arousal:.1f}]"
-            # Show model's perspective if available (valence drift)
-            model_v = metadata.get("model_valence")
-            if model_v is not None:
-                try:
-                    header += f" [我的视角:V{float(model_v):.1f}]"
-                except (ValueError, TypeError):
-                    pass
-            if metadata.get("digested"):
-                header += " [已消化]"
-            header += "\n"
-        
-        content = re.sub(r'\[\[([^\]]+)\]\]', r'\1', content)
-        return f"{header}{content}"
 
     # ---------------------------------------------------------
     # Auto-tagging: analyze content for domain + emotion + tags

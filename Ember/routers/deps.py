@@ -10,17 +10,12 @@ from env_config import get_env, write_env_var
 from llm_providers import bind_chat_model, find_provider, public_providers
 from utils import load_config, setup_logging, config_path
 from chat_engine import ConversationStore, ChatEngine
-from bucket_manager import BucketManager
 from dehydrator import Dehydrator
-from decay_engine import DecayEngine
 from decay_manager import DecayManager
 from card_store import CardStore
 from memory_group_store import MemoryGroupStore
-from dedup_engine import DedupEngine
-from embedding_engine import EmbeddingEngine
 from memory_service import MemoryService
 from surfacing_hub import SurfacingHub
-from ingest_engine import IngestEngine
 from topic_mixer import TopicMixer
 from sleep import SleepEngine, SleepScheduler
 from query_expansion import QueryExpander
@@ -240,15 +235,9 @@ def _patch_memory_match_config(updates: dict) -> dict:
     return _memory_match_settings_snapshot()
 
 
-# --- Initialize engines (same wiring as server.py, no MCP globals) ---
-embedding_engine = EmbeddingEngine(config)
-bucket_mgr = BucketManager(config, embedding_engine=embedding_engine)
+# --- Initialize engines (card track + cognitive track; shared with server.py) ---
 dehydrator = Dehydrator(config)
 subjective_time = SubjectiveTimeEngine(config)
-dedup_engine = DedupEngine(config, bucket_mgr, embedding_engine, dehydrator)
-decay_engine = DecayEngine(
-    config, bucket_mgr, subjective_time=subjective_time, dedup_engine=dedup_engine,
-)
 card_store = CardStore(config)
 surfacing_hub = SurfacingHub(
     config,
@@ -259,7 +248,6 @@ surfacing_hub = SurfacingHub(
 memory_group_store = MemoryGroupStore(config)
 init_integrity(config)
 bind_integrity_stores(
-    bucket_mgr,
     card_store,
     card_store.chains,
     memory_group_store,
@@ -279,15 +267,14 @@ try:
 except Exception as e:
     logger.warning("EmberStore embedding engine injection failed: %s", e)
 
-# topic_mixer: dual-path (CardStore primary, old bucket_mgr fallback)
 topic_mixer = TopicMixer(
-    config, bucket_mgr, embedding_engine,
+    config,
     card_store=card_store,
     ember_embedding=ember_embedding,
 )
 try:
     sleep_engine = SleepEngine(
-        config, bucket_mgr, embedding_engine,
+        config,
         card_store=card_store,
         ember_embedding=ember_embedding,
     )
@@ -295,7 +282,6 @@ except Exception as e:
     logger.warning(f"SleepEngine init failed (sleep endpoint will report unavailable): {e}")
     sleep_engine = None
 sleep_scheduler = SleepScheduler(config, sleep_engine)
-ingest_engine = IngestEngine(config, bucket_mgr, embedding_engine)
 query_expander = QueryExpander(config)
 llm_reranker = LLMReranker(config)
 conversation_store = ConversationStore(config.get("buckets_dir", "buckets"))
@@ -317,8 +303,7 @@ memory_service = MemoryService(
 def build_chat_engine(cfg):
     """Construct ChatEngine with full cognitive pipeline injections."""
     return ChatEngine(
-        cfg, conversation_store, bucket_mgr, decay_engine, dehydrator, memory_service,
-        embedding_engine=embedding_engine,
+        cfg, conversation_store, memory_service,
         impression_store=ember_store.impressions,
         cognitive_store=ember_store,
         ember_embedding=ember_embedding,
@@ -338,30 +323,6 @@ def _err(message: str, status_code: int = 400):
         status_code=status_code,
         content={"success": False, "data": None, "error": message},
     )
-
-
-async def _embed_bucket_after_create(bucket_id: str, fallback_content: str) -> None:
-    """
-    Generate and store embedding for a new bucket (same pattern as server.py hold()).
-    Uses stored file content when available so vectors match the written .md body.
-    """
-    if not embedding_engine or not getattr(embedding_engine, "enabled", False):
-        return
-    try:
-        stored = await bucket_mgr.get(bucket_id)
-        text = (stored.get("content") if stored else None) or fallback_content
-        if not text or not str(text).strip():
-            return
-        ok = await embedding_engine.enqueue_write(bucket_id, str(text))
-        if ok:
-            logger.info(f"Embedding queued for bucket {bucket_id}")
-        else:
-            logger.warning(
-                f"Embedding not queued for {bucket_id} "
-                "(engine disabled, empty content, or queue full)"
-            )
-    except Exception as e:
-        logger.warning(f"Embedding generation failed for {bucket_id} (non-fatal): {e}")
 
 
 def _mask_secret(value: str) -> str:
@@ -391,7 +352,7 @@ def _config_snapshot() -> dict:
             "temperature": dehy.get("temperature", 0.7),
         },
         "embedding": {
-            "enabled": bool(getattr(embedding_engine, "enabled", False)),
+            "enabled": bool(getattr(ember_embedding, "enabled", False)),
             "model": embed.get("model", "nomic-embed-text"),
             "base_url": embed_base,
             "api_key_masked": _mask_secret(embed_key),
@@ -436,7 +397,7 @@ def _persist_runtime_config_yaml(dehy: dict, embed: dict, decay: dict | None = N
 
 def _patch_config(updates: dict) -> dict:
     """Apply runtime config changes and persist to disk."""
-    global config, embedding_engine, chat_engine, decay_engine, card_decay
+    global config, chat_engine, card_decay
 
     changed = []
 
@@ -497,7 +458,6 @@ def _patch_config(updates: dict) -> dict:
         decay_result = apply_decay_hot_reload(
             config,
             decay_updates,
-            decay_engine=decay_engine,
             card_decay=card_decay,
             buckets_dir=config.get("buckets_dir", "buckets"),
         )
@@ -513,14 +473,12 @@ def _patch_config(updates: dict) -> dict:
         c.startswith("dehydration.") or c.startswith("embedding.") for c in changed
     )
     if llm_or_embed_changed:
-        # Re-initialize embedding engine for immediate effect
+        # Hot-reload the shared card embedding store in place for immediate effect
         try:
-            from embedding_engine import EmbeddingEngine
-            new_ee = EmbeddingEngine(config)
-            embedding_engine = new_ee
-            logger.info("Embedding engine re-initialized after config change")
+            ember_embedding.reload_config(config)
+            logger.info("Card embedding store reloaded after config change")
         except Exception as e:
-            logger.warning(f"Embedding engine re-init failed: {e}")
+            logger.warning(f"Card embedding store reload failed: {e}")
 
         # Re-initialize chat engine so new API key / model / base_url take effect immediately
         try:
@@ -544,7 +502,7 @@ def _patch_config(updates: dict) -> dict:
 
 def _patch_embedding_enabled(enabled: bool) -> dict:
     """Toggle embedding_enabled and persist immediately."""
-    global config, embedding_engine
+    global config
     embed = dict(config.get("embedding", {}) or {})
     embed["enabled"] = bool(enabled)
     config["embedding"] = embed
@@ -560,13 +518,10 @@ def _patch_embedding_enabled(enabled: bool) -> dict:
     except Exception as e:
         logger.warning(f"embedding enabled persist failed: {e}")
 
-    # Re-init embedding engine
     try:
-        from embedding_engine import EmbeddingEngine
-        new_ee = EmbeddingEngine(config)
-        embedding_engine = new_ee
+        ember_embedding.reload_config(config)
     except Exception as e:
-        logger.warning(f"Embedding engine re-init failed: {e}")
+        logger.warning(f"Card embedding store reload failed: {e}")
 
     return {"enabled": bool(enabled)}
 
@@ -586,7 +541,7 @@ def _config_summary() -> dict:
             "configured": bool(dehy_key),
         },
         "embedding": {
-            "enabled": bool(getattr(embedding_engine, "enabled", False)),
+            "enabled": bool(getattr(ember_embedding, "enabled", False)),
             "model": embed.get("model", "nomic-embed-text"),
             "base_url": embed_base,
             "api_key": _mask_secret(embed_key),
