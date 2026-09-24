@@ -126,7 +126,12 @@ class CardStore:
         if gid and group_is_immutable(gid):
             raise MemoryImmutableError(gid, item_type="group")
 
-    def save(self, card: dict) -> str:
+    def save(self, card: dict, *, touch: bool = True) -> str:
+        """Persist a card.
+
+        ``touch=False`` keeps the existing ``updated`` stamp — for derived-field
+        writes (e.g. decay ``score``) that are not content updates.
+        """
         cid = card.get("id") or uuid.uuid4().hex[:12]
         existing = self.get(cid)
         if existing and existing.get("immutable"):
@@ -136,7 +141,8 @@ class CardStore:
             self._assert_group_mutable(existing)
         card["id"] = cid
         card["schema_version"] = CARD_SCHEMA
-        card["updated"] = now_iso()
+        if touch or not card.get("updated"):
+            card["updated"] = now_iso()
         if not card.get("created"):
             card["created"] = card["updated"]
         cat = str(card.get("category") or "未分类").strip()

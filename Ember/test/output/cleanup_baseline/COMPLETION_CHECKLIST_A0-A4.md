@@ -17,7 +17,7 @@
 | A3 | REST routers 改读卡片 | ✅ | `memories` / `breath` / `network` / `health` / `maintenance`；删 `ingest` / `demo` 路由 |
 | A4 | MCP `server.py` 旧 hooks | ✅ | breath/dream hook、/health、工具层去桶引擎；删 `/ingest` |
 | A5 | 删桶引擎文件 + deps | ✅ | 见 `COMPLETION_CHECKLIST_A5.md`；commit `cleanup(A5)`，tag `cleanup-A5-done` |
-| A6 | DecayManager domain_multipliers | ⏳ 未做 | |
+| A6 | DecayManager domain_multipliers | ✅ | 见 `COMPLETION_CHECKLIST_A6.md`；commit `cleanup(A6)`，tag `cleanup-A6-done` |
 | B–G | 前端/配置/测试/命名 | ⏳ 未做 | |
 
 ---

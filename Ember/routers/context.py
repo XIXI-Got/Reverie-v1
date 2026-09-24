@@ -17,6 +17,7 @@ from context_budget import (
 from routers.deps import (
     config,
     logger,
+    card_decay,
     _ok,
     _err,
     _context_budget_settings_snapshot,
@@ -134,6 +135,12 @@ async def post_context_preset(preset_name: str, request: Request):
         return denied
     try:
         result = apply_budget_preset(config, preset_name)
+        # Presets may carry decay.domain_multipliers → push into the live DecayManager
+        # (same instance, background loop untouched) so the next cycle uses them.
+        if "decay" in (result.get("applied_keys") or []) and card_decay is not None:
+            card_decay.reload_params(config)
+            result["decay_reloaded"] = True
+            result["domain_multipliers"] = dict(getattr(card_decay, "domain_multipliers", {}) or {})
         return _ok(result)
     except KeyError as e:
         return _err(str(e), 404)

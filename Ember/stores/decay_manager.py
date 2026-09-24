@@ -11,6 +11,11 @@
 #
 # 衰减对象：CardStore 卡片 dict 的 score 字段（buckets/cards/*.json）。
 # 事件日志不参与衰减，仅用于检索。
+#
+# decay.domain_multipliers（键 = 卡片类别，如 个人记忆/技术记忆/工作记忆）
+#   按类别缩放衰减速率：λ×m / half_life÷m / 幂律与指数公式的 days×m。
+#   场景预设（context_budget presets）热切换时通过 reload_params 生效。
+#   兼容旧路径 decay.adaptive.domain_multipliers（顶层优先，工单 D 收敛）。
 # ============================================================
 
 from __future__ import annotations
@@ -200,6 +205,23 @@ class DecayManager:
         self.me_stability_gain = float(me.get("stability_gain", 0.15))
         self.me_max_interval = float(me.get("max_interval_days", 60))
 
+        # ── domain_multipliers: per-card-category decay-rate scaling ──
+        # 顶层 decay.domain_multipliers 优先；兼容旧路径 decay.adaptive.domain_multipliers。
+        legacy_dm = ((decay_cfg.get("adaptive") or {}).get("domain_multipliers") or {})
+        top_dm = decay_cfg.get("domain_multipliers") or {}
+        merged_dm: dict[str, float] = {}
+        for src in (legacy_dm, top_dm):
+            if not isinstance(src, dict):
+                continue
+            for k, v in src.items():
+                try:
+                    mult = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if mult > 0:
+                    merged_dm[str(k).strip()] = mult
+        self.domain_multipliers: dict[str, float] = merged_dm
+
         # 全局
         self.check_interval_hours = float(decay_cfg.get("check_interval_hours", 24))
         self.archive_threshold = float(decay_cfg.get("archive_threshold", 0.1))
@@ -207,11 +229,28 @@ class DecayManager:
     def reload_params(self, config: dict) -> None:
         """Hot-reload curve params; keep the running 24h task on this instance."""
         old_lambda = (self.personal_params or {}).get("lambda")
+        old_dm = dict(getattr(self, "domain_multipliers", {}) or {})
         self._apply_decay_config(config)
         logger.info(
-            "DecayManager params reloaded personal.lambda %s -> %s (loop running=%s)",
-            old_lambda, self.personal_params.get("lambda"), self._running,
+            "DecayManager params reloaded personal.lambda %s -> %s, domain_multipliers %s -> %s (loop running=%s)",
+            old_lambda, self.personal_params.get("lambda"), old_dm, self.domain_multipliers, self._running,
         )
+
+    def _category_multiplier(self, card: Any) -> float:
+        """Decay-rate multiplier for this card's category (1.0 = unchanged).
+
+        Lookup order: card's CardStore category (中文, e.g. 个人记忆) → decay
+        formula key (personal/technical/...) → 1.0.
+        """
+        dm = self.domain_multipliers
+        if not dm:
+            return 1.0
+        if isinstance(card, dict):
+            cn = str(card.get("category") or "").strip()
+            if cn and cn in dm:
+                return dm[cn]
+        key = _decay_category(card)
+        return dm.get(key, 1.0)
 
     # ── 时间计算 ─────────────────────────────────────────────
 
@@ -239,7 +278,8 @@ class DecayManager:
         """
         personal 类别的 Ebbinghaus 衰减得分。
 
-        公式：score = importance × activation_count^0.3 × e^(-λ × days) × combined_weight
+        公式：score = importance × activation_count^0.3 × e^(-λ×m × days) × combined_weight
+        （m = 类别 domain_multiplier，默认 1.0；只作用于 λ，不改新鲜度权重）
         短期（≤3天）：time 占 70%，emotion 占 30%
         长期（>3天）：emotion 占 70%，time 占 30%
         """
@@ -247,6 +287,7 @@ class DecayManager:
 
         days = self._days_since(card)
         importance = _importance(card)
+        lam = p["lambda"] * self._category_multiplier(card)
 
         emotion_weight = p["emotion_base"]
 
@@ -258,18 +299,19 @@ class DecayManager:
         else:
             combined_weight = emotion_weight * p["long_term_emotion_ratio"] + time_weight * (1 - p["long_term_emotion_ratio"])
 
-        base_score = importance * math.exp(-p["lambda"] * days) * combined_weight
+        base_score = importance * math.exp(-lam * days) * combined_weight
 
         return round(max(0.0, base_score), 4)
 
     # ── 半衰期得分计算（technical / opinion）─────────────────
 
     def _half_life_score(self, card: Any, half_life_days: float) -> float:
-        """指数半衰期衰减：score = importance × 0.5^(days / half_life)"""
+        """指数半衰期衰减：score = importance × 0.5^(days / (half_life / m))"""
         days = self._days_since(card)
         importance = _importance(card)
+        eff_half_life = max(1e-6, half_life_days / self._category_multiplier(card))
 
-        score = importance * math.pow(0.5, days / half_life_days)
+        score = importance * math.pow(0.5, days / eff_half_life)
         return round(max(0.0, score), 4)
 
     # ── 统一入口 ─────────────────────────────────────────────
@@ -307,7 +349,7 @@ class DecayManager:
             raw = self._ebbinghaus_score(card)
 
         if self.pl_enabled:
-            days = self._days_since(card)
+            days = self._days_since(card) * self._category_multiplier(card)
             pl_score = max(0.0, 1.0 - self.pl_alpha * (days ** self.pl_theta))
             raw = self.pl_alpha * raw + (1 - self.pl_alpha) * pl_score
 
@@ -326,22 +368,28 @@ class DecayManager:
     # ── Domain mode: per-category formula dispatch ─────────────
 
     def _score_by_domain(self, card: Any, category: str) -> float:
-        """Route decay calculation through domain_mode formula config."""
+        """Route decay calculation through domain_mode formula config.
+
+        domain_multipliers scale effective days for the non-Ebbinghaus formulas
+        (power_law / exponential / blended); time_weighted goes through
+        ``_ebbinghaus_score`` which scales λ instead.
+        """
         formula = self.domain_formulas.get(category, "")
         importance = _importance(card)
+        mult = self._category_multiplier(card)
         if formula == "power_law":
-            days = self._days_since(card)
+            days = self._days_since(card) * mult
             theta = self.domain_params.get(category, {}).get("theta", 1.341)
             return round(max(0.0, importance * (1.0 + days) ** (-theta)), 4)
         elif formula == "time_weighted":
             return self._ebbinghaus_score(card)
         elif formula == "exponential":
             base = self.domain_params.get(category, {}).get("exp_base", 0.941)
-            days = self._days_since(card)
+            days = self._days_since(card) * mult
             return round(max(0.0, importance * (base ** days)), 4)
         elif formula == "blended":
             ebb = self._ebbinghaus_score(card)
-            days = self._days_since(card)
+            days = self._days_since(card) * mult
             exp = max(0.0, importance * (0.941 ** days))
             return round((ebb + exp) / 2, 4)
         else:
@@ -408,21 +456,26 @@ class DecayManager:
         """
         执行一轮衰减：扫描 CardStore 全部卡片，更新 score 字段。
 
-        返回 stats: {"checked": N, "scored": N, "below_threshold": N}
+        返回 stats: {"checked": N, "scored": N, "below_threshold": N,
+                     "below_threshold_ids": [card_id, ...]}
+        below_threshold 只统计不归档（卡片归档属新行为，见清理计划 A6 / D5）。
+        score 写回不刷新卡片 ``updated``（衰减是派生量，不算内容更新；
+        否则 wander 的 min_idle_days 永远命中不了）。
         """
+        empty = {"checked": 0, "scored": 0, "below_threshold": 0, "below_threshold_ids": []}
         if not self.card_store:
             logger.warning("DecayManager: no card_store attached, skipping cycle")
-            return {"checked": 0, "scored": 0, "below_threshold": 0}
+            return dict(empty)
 
         checked = 0
         scored = 0
-        below = 0
+        below_ids: list[str] = []
 
         try:
             all_cards = await asyncio.to_thread(self.card_store.list_all)
         except Exception as e:
             logger.error(f"DecayManager: card_store.list_all failed: {e}")
-            return {"checked": 0, "scored": 0, "below_threshold": 0, "error": str(e)}
+            return {**empty, "error": str(e)}
 
         for card in all_cards:
             cid = card.get("id")
@@ -435,11 +488,11 @@ class DecayManager:
                 old_score = float(card.get("score", 1.0))
                 if abs(new_score - old_score) > 0.001:
                     card["score"] = new_score
-                    await asyncio.to_thread(self.card_store.save, card)
+                    await asyncio.to_thread(self._save_score, card)
                     scored += 1
 
                 if new_score < self.archive_threshold:
-                    below += 1
+                    below_ids.append(str(cid))
 
             except Exception as e:
                 logger.warning(f"DecayManager: score update failed for {cid}: {e}")
@@ -448,10 +501,23 @@ class DecayManager:
         result = {
             "checked": checked,
             "scored": scored,
-            "below_threshold": below,
+            "below_threshold": len(below_ids),
+            "below_threshold_ids": below_ids,
         }
-        logger.info(f"DecayManager: card decay cycle complete: {result}")
+        logger.info(
+            "DecayManager: card decay cycle complete: checked=%d scored=%d below_threshold=%d "
+            "(archive_threshold=%.3f, domain_multipliers=%s)",
+            checked, scored, len(below_ids), self.archive_threshold, self.domain_multipliers or "{}",
+        )
         return result
+
+    def _save_score(self, card: dict) -> None:
+        """Persist a decay score without touching the card's ``updated`` stamp."""
+        try:
+            self.card_store.save(card, touch=False)
+        except TypeError:
+            # card_store double without the ``touch`` kwarg (tests / older stores)
+            self.card_store.save(card)
 
     # ── 后台调度 ─────────────────────────────────────────────
 

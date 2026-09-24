@@ -363,6 +363,8 @@ def _config_snapshot() -> dict:
             "threshold": decay.get("threshold", 0.3),
             "check_interval_hours": decay.get("check_interval_hours", 24),
             "archive_threshold": decay.get("archive_threshold", 0.1),
+            # live value from DecayManager (merged top-level + legacy adaptive.*)
+            "domain_multipliers": dict(getattr(card_decay, "domain_multipliers", None) or {}),
         },
         "llm_providers": public_providers(config),
         "llm_roles": dict(config.get("llm_roles") or {}),
@@ -397,7 +399,7 @@ def _persist_runtime_config_yaml(dehy: dict, embed: dict, decay: dict | None = N
 
 def _patch_config(updates: dict) -> dict:
     """Apply runtime config changes and persist to disk."""
-    global config, chat_engine, card_decay
+    global config, chat_engine
 
     changed = []
 

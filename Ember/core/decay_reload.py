@@ -38,6 +38,7 @@ def snapshot_decay_params(engine: Any) -> dict:
         snap["opinion_half_life"] = getattr(engine, "opinion_half_life", None)
         snap["check_interval_hours"] = getattr(engine, "check_interval_hours", None)
         snap["archive_threshold"] = getattr(engine, "archive_threshold", None)
+        snap["domain_multipliers"] = dict(getattr(engine, "domain_multipliers", None) or {})
     return snap
 
 
