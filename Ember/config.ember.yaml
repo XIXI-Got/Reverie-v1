@@ -1,3 +1,5 @@
+# 旧桶轨配置已于 2026-09-25 退役，见 docs/history/EXECUTION_PLAN_PROJECT_CLEANUP.md
+
 chains:
   enabled: true
   extraction_sort: by_topic
@@ -12,23 +14,14 @@ chains:
   narrative_max_chars: 2400
   timeline_max_nodes: 12
   timeline_max_chars: 3200
-  surfacing_fuzzy_fallback: true
   continuity_enabled: true
   continuity_context_turns: 3
   continuity_backfill_nodes: 1
   continuity_forward_nodes: 2
   continuity_ttl_messages: 4
 chunk:
-  adjacent_window: 1
   embedding_chunk_tokens: 8192
   embedding_overlap: 64
-  enabled: true
-  max_chars: 1500
-  max_chunks_per_grow: 6
-  max_tokens_per_chunk: 800
-  min_tokens_for_digest: 30
-  overlap_tokens: 80
-  strategy: semantic_paragraph
 chunking:
   contextual:
     context_window_turns: 15
@@ -42,33 +35,7 @@ context_buffer:
   window_size: 5
 decay:
   lambda: 0.05
-  threshold: 0.3
   check_interval_hours: 24
-  emotion_weights:
-    base: 1.0
-    arousal_boost: 0.8
-  domain_overrides:
-    news:
-      lambda: 0.15
-  skip_startup_cycle: true
-  adaptive:
-    domain_multipliers:
-      news: 3.0
-      个人记忆: 1.0
-      技术记忆: 0.4
-      未分类: 1.0
-      工作记忆: 0.8
-    enabled: true
-    engagement_range:
-    - 0.3
-    - 1.5
-    engagement_window_days: 30
-    richness_long_multiplier: 0.6
-    richness_short_multiplier: 0.8
-    richness_threshold_long: 1500
-    richness_threshold_short: 500
-  auto_resolve_days: 30
-  auto_resolve_importance_max: 4
   domain_mode:
     enabled: true
     news_decay: exponential
@@ -79,7 +46,6 @@ decay:
     技术知识_theta: 1.341
     未分类_decay: blended
     观点讨论_decay: time_weighted
-  max_archive_per_cycle: 50
   multi_exposure:
     enabled: true
     max_interval_days: 60
@@ -95,8 +61,13 @@ decay:
     review_threshold_strong: 4
     strong_multiplier: 0.4
     weak_multiplier: 2.5
-dedup:
-  run_on_startup: false
+  domain_multipliers:
+    news: 3.0
+    个人记忆: 1.0
+    技术记忆: 0.4
+    未分类: 1.0
+    工作记忆: 0.8
+  archive_threshold: 0.1
 dehydration:
   model: deepseek-v4-pro
   base_url: https://api.deepseek.com/v1
@@ -104,7 +75,6 @@ dehydration:
   temperature: 0.1
 dehydrator:
   base_url: https://generativelanguage.googleapis.com/v1beta/openai
-  enabled: true
 llm_providers:
   deepseek:
     label: DeepSeek
@@ -133,11 +103,6 @@ import:
   keep_recent_turns: 2
   slice_if_turns_gt: 2
 log_level: INFO
-matching:
-  fuzzy_threshold: 50
-  max_results: 5
-memory:
-  merge_at_write: true
 memory_match:
   min_score: 0.0
   content_anchor_enabled: false
@@ -169,7 +134,6 @@ memory_match:
     - 爸爸
     - 父亲
     - 母亲
-merge_threshold: 75
 network:
   include_sleep_relations: true
   max_neighbors_per_node: 5
@@ -209,11 +173,6 @@ retrieval:
   recency_gamma: 0.1
   use_context_by_default: true
   vector_only: false
-scoring_weights:
-  emotion_resonance: 2.0
-  importance: 1.0
-  time_proximity: 1.5
-  topic_relevance: 4.0
 sleep:
   cluster_threshold: 0.75
   cross_cluster_threshold: 0.7
@@ -445,44 +404,6 @@ context_budget:
           技术记忆: 1.0
           个人记忆: 0.5
           工作记忆: 0.7
-weight_formula:
-  activation_power: 0.3
-  custom_tag_base: 0.0
-  custom_tag_weights:
-    certainty: 1.0
-    inspiration: 2.5
-    interest: 3.0
-    novelty: 1.5
-    openness: 2.0
-  decay_lambda: 0.05
-  digested_penalty: 0.02
-  domain_tag_bonus: 0.8
-  feel_score: 50.0
-  freshness_half_life_hours: 36.0
-  long_term_emotion_ratio: 0.7
-  permanent_score: 999.0
-  pinned_score: 999.0
-  resolved_penalty: 0.05
-  short_term_cutoff_days: 3.0
-  short_term_time_ratio: 0.7
-  source_type_weights:
-    human: 1.2
-    imported: 0.8
-    legacy: 1.0
-    llm: 1.0
-    llm-reflect: 0.9
-    system: 0.7
-  urgency_arousal_threshold: 0.7
-  urgency_multiplier: 1.5
-  version: ebinghaus-v2-x1
-wikilink:
-  auto_top_k: 4
-  enabled: true
-  exclude_keywords: []
-  min_keyword_len: 3
-  use_auto_keywords: true
-  use_domain: true
-  use_tags: false
 llm_roles:
   chat:
     provider: deepseek

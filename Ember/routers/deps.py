@@ -360,7 +360,6 @@ def _config_snapshot() -> dict:
         },
         "decay": {
             "lambda": decay.get("lambda", 0.05),
-            "threshold": decay.get("threshold", 0.3),
             "check_interval_hours": decay.get("check_interval_hours", 24),
             "archive_threshold": decay.get("archive_threshold", 0.1),
             # live value from DecayManager (merged top-level + legacy adaptive.*)
