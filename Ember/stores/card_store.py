@@ -17,7 +17,7 @@ from typing import Any
 
 from chain_store import ChainStore, chain_memory_group_id
 from memory_group_store import group_is_immutable, normalize_group_id
-from utils import cross_process_file_lock, load_config, now_iso, MemoryImmutableError
+from utils import cleanup_stale_file_locks, cross_process_file_lock, load_config, now_iso, MemoryImmutableError
 
 logger = logging.getLogger("ember.cards")
 
@@ -85,6 +85,10 @@ class CardStore:
         self.config = config or load_config()
         self.base = _cards_dir(self.config)
         os.makedirs(self.base, exist_ok=True)
+        try:
+            cleanup_stale_file_locks(self.base)
+        except Exception as e:
+            logger.debug("stale lock cleanup skipped: %s", e)
         self.chains = ChainStore(self.config)
 
     def _path(self, card_id: str) -> str:

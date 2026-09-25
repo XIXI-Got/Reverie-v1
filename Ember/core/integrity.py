@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("ember.integrity")
 
 LOG_NAME = ".integrity_log.jsonl"
+MAX_LOG_BYTES = 5 * 1024 * 1024
 
 # Volatile card JSON keys excluded from content hash.
 _CARD_VOLATILE_KEYS = frozenset({
@@ -69,6 +70,21 @@ def _sha256_text(text: str) -> str:
 def _line_hash(entry: dict) -> str:
     line = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
     return _sha256_text(line)
+
+
+def _rotate_integrity_log_if_needed(log_path: str) -> None:
+    try:
+        if not os.path.isfile(log_path):
+            return
+        if os.path.getsize(log_path) < MAX_LOG_BYTES:
+            return
+        rotated = log_path + ".1"
+        if os.path.isfile(rotated):
+            os.remove(rotated)
+        os.replace(log_path, rotated)
+        logger.info("Integrity log rotated (>=%s MB): %s -> %s", MAX_LOG_BYTES // (1024 * 1024), log_path, rotated)
+    except OSError as e:
+        logger.warning("Integrity log rotation failed: %s", e)
 
 
 def normalize_card_content(card: dict) -> str:
@@ -211,6 +227,7 @@ class IntegrityLogger:
             line = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
             entry_hash = _line_hash(entry)
             os.makedirs(self.buckets_dir, exist_ok=True)
+            _rotate_integrity_log_if_needed(self.log_path)
             try:
                 with open(self.log_path, "a", encoding="utf-8") as f:
                     f.write(line + "\n")
@@ -240,15 +257,8 @@ class IntegrityLogger:
         if not os.path.isfile(self.log_path):
             return IntegrityReport(ok=True, broken_chain=False, counts=_empty_type_counts())
 
-        # Skip if log is too large (test env accumulation)
         try:
-            size_mb = os.path.getsize(self.log_path) / (1024 * 1024)
-            if size_mb > 1.0:
-                logger.warning(
-                    "Integrity log too large (%.1f MB); truncating and skipping verify", size_mb
-                )
-                os.remove(self.log_path)
-                return IntegrityReport(ok=True, broken_chain=False, counts=_empty_type_counts())
+            _rotate_integrity_log_if_needed(self.log_path)
         except OSError:
             pass
 
