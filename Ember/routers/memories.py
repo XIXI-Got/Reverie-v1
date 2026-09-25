@@ -198,7 +198,7 @@ def _collect_list_items(
 @router.post("/api/contextualize")
 async def contextualize(payload: dict = Body(...)):
     """
-    T4/T5: Run contextualizer on a chunk with its context window.
+    [eval] T4/T5: Run contextualizer on a chunk with its context window.
     Returns context_blurb string for chunk-mode embedding.
     """
     try:
@@ -348,7 +348,7 @@ async def get_memory_detail(memory_id: str):
 
 @router.post("/api/memories/purge")
 async def purge_memories():
-    """TEST ONLY: wipe lab card store (refused on live buckets_dir)."""
+    """[ops] TEST ONLY: wipe lab card store (refused on live buckets_dir)."""
     try:
         from lab_store import is_lab_store, wipe_lab_store
 
@@ -414,7 +414,8 @@ async def set_memory_immutable(memory_id: str, payload: dict = Body(...)):
                     category="personal",
                     importance=0.8,
                 )
-                await ember_store.save_event(entry)
+                if ember_store:
+                    await ember_store.save_event(entry)
             except Exception as e:
                 logger.warning("EventStore log for immutable unlock failed: %s", e)
         return _ok({
@@ -507,6 +508,7 @@ async def trace(payload: dict = Body(...)):
 
 @router.get("/api/recall")
 async def recall(limit: int = Query(8, ge=1, le=30)):
+    """[eval] Recent-card introspection (MCP recall mirror; scripts / diagnostics)."""
     try:
         data = await memory_service.recall_data()
         if data.get("mode") == "empty":
@@ -542,7 +544,7 @@ async def search_cards(
         description="Filter cards by memory group (buckets use project_id; cards use memory_group_id)",
     ),
 ):
-    """Search CardStore memory cards (text + optional embedding)."""
+    """[eval] Search CardStore memory cards (text + optional embedding)."""
     try:
         hits = await search_cards_hybrid(
             q,

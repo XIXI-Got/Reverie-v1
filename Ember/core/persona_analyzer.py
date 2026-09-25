@@ -330,6 +330,10 @@ async def attach_style_profile_to_group(
 
 def get_group_style_profile(config: dict, group_id: str | None) -> dict[str, Any] | None:
     """Load style_profile for a group; None for missing/live group."""
+    from utils import persona_enabled
+
+    if not persona_enabled(config):
+        return None
     gid = str(group_id or "").strip()
     if not gid or is_default_live_group(gid):
         return None

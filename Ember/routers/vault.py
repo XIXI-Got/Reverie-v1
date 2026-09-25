@@ -131,6 +131,10 @@ async def update_memory_group_collection(group_id: str, payload: dict = Body(def
 @router.patch("/api/memory-groups/{group_id}/style-profile")
 async def update_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
     """Manually set or clear a group's tone_anchor (style profile override)."""
+    from utils import persona_enabled
+
+    if not persona_enabled(config):
+        return _err("persona disabled", 400)
     try:
         from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
         from persona_analyzer import build_style_profile
@@ -206,6 +210,10 @@ async def create_memory_group(payload: dict = Body(default={})):
 @router.post("/api/memory-groups/{group_id}/style-profile/calibrate")
 async def calibrate_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
     """Run style calibration loop; writes pending report only (does not apply tone_anchor)."""
+    from utils import persona_enabled
+
+    if not persona_enabled(config):
+        return _err("persona disabled", 400)
     try:
         from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
         from persona_calibration import run_calibration
@@ -247,6 +255,10 @@ async def calibrate_memory_group_style_profile(group_id: str, payload: dict = Bo
 @router.post("/api/persona/sample-preview")
 async def preview_persona_sample(payload: dict = Body(default={})):
     """Local-only preview of pasted calibration sample format (#32)."""
+    from utils import persona_enabled
+
+    if not persona_enabled(config):
+        return _err("persona disabled", 400)
     try:
         from persona_sample_parser import detect_sample_format, parse_sample
 
@@ -274,6 +286,10 @@ async def preview_persona_sample(payload: dict = Body(default={})):
 @router.post("/api/memory-groups/{group_id}/style-profile/apply")
 async def apply_memory_group_style_profile(group_id: str, payload: dict = Body(default={})):
     """Apply or reject a pending calibration report."""
+    from utils import persona_enabled
+
+    if not persona_enabled(config):
+        return _err("persona disabled", 400)
     try:
         from memory_group_store import MemoryGroupStore, is_default_live_group, normalize_group_id
         from persona_calibration import apply_pending_calibration
@@ -523,7 +539,8 @@ async def set_memory_group_immutable(group_id: str, payload: dict = Body(...)):
                     category="personal",
                     importance=0.8,
                 )
-                await ember_store.save_event(entry)
+                if ember_store:
+                    await ember_store.save_event(entry)
             except Exception as e:
                 logger.warning("EventStore log for group immutable unlock failed: %s", e)
 

@@ -195,6 +195,10 @@ class ImportConversationPipeline:
         text: str,
         rounds: list[dict],
     ) -> None:
+        from utils import persona_enabled
+
+        if not persona_enabled(self.config):
+            return
         try:
             from persona_analyzer import attach_style_profile_to_group
 

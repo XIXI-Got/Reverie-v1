@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { useT } from '../contexts/LanguageContext'
 import { api, type ImportConversationResult, type StyleCalibration, type StyleProfile } from '../lib/api'
 import { submitConversationImport } from '../lib/importConversation'
-import { useMemoryChainsQuery } from '../lib/queries'
+import { useConfigQuery, useMemoryChainsQuery } from '../lib/queries'
 import { PersonaCalibrationLab } from './PersonaCalibrationLab'
 
 type Props = {
@@ -67,6 +67,9 @@ export function ImportMemoryPanel({
   const [personaLabGroupId, setPersonaLabGroupId] = useState<string | null>(null)
   const [pollChainId, setPollChainId] = useState<string | null>(null)
   const [pollGroupId, setPollGroupId] = useState<string | null>(null)
+
+  const { data: runtimeConfig } = useConfigQuery()
+  const personaEnabled = runtimeConfig?.features?.persona !== false
 
   const chainsQuery = useMemoryChainsQuery(pollGroupId, pollChainId, slicing)
 
@@ -433,7 +436,7 @@ export function ImportMemoryPanel({
           )}
         </div>
         <p className="import-memory-hint">{t('import.noAutoChat')}</p>
-        {personaLabGroupId && (
+        {personaEnabled && personaLabGroupId && (
           <div className="import-persona-lab" style={{ marginTop: '1rem' }}>
             <div className="import-result-lbl">{t('import.personaCalibrationLab')}</div>
             <PersonaCalibrationLab lockedGroupId={personaLabGroupId} />
@@ -578,17 +581,21 @@ export function ImportMemoryPanel({
             <input type="checkbox" checked={applySlice} onChange={e => setApplySlice(e.target.checked)} />
             {t('import.autoSlice')}
           </label>
-          <label className="import-checkbox">
-            <input
-              type="checkbox"
-              checked={runPersonaCalibration}
-              onChange={e => setRunPersonaCalibration(e.target.checked)}
-            />
-            {t('import.runPersonaCalibration')}
-          </label>
-          <p className="import-memory-hint" style={{ fontSize: '0.85rem' }}>
-            {t('import.runPersonaCalibrationHint')}
-          </p>
+          {personaEnabled && (
+            <>
+              <label className="import-checkbox">
+                <input
+                  type="checkbox"
+                  checked={runPersonaCalibration}
+                  onChange={e => setRunPersonaCalibration(e.target.checked)}
+                />
+                {t('import.runPersonaCalibration')}
+              </label>
+              <p className="import-memory-hint" style={{ fontSize: '0.85rem' }}>
+                {t('import.runPersonaCalibrationHint')}
+              </p>
+            </>
+          )}
 
           <div className="import-batch-section">
             <hr className="import-batch-divider" />
