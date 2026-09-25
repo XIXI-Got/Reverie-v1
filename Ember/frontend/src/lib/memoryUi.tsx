@@ -96,12 +96,6 @@ export function resolveCardBodyText(card: {
   return ''
 }
 
-export function vaDotClass(valence: number): string {
-  if (valence > 0.65) return 'va-dot dot-high'
-  if (valence < 0.35) return 'va-dot dot-low'
-  return 'va-dot dot-mid'
-}
-
 export function ScoreBars({ scores }: { scores: Record<string, unknown> }) {
   const { t } = useT()
   const entries = SCORE_DIMENSIONS

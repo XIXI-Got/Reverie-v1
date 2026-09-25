@@ -4,7 +4,7 @@ import {
   api,
   DEFAULT_LIVE_GROUP_ID,
   isSeedPhaseActive,
-  type BreathHit,
+  type EmergeHit,
   type ChatMessage,
   type ChatSettings,
   resolveMaxOutputTokens,
@@ -37,7 +37,7 @@ export function ChatPage({
   onOpenConflict,
   onGroupDetail,
 }: {
-  onSelectMemory?: (item: BreathHit) => void
+  onSelectMemory?: (item: EmergeHit) => void
   onOpenConflict?: (conflicts: ConflictReportEntry[], sessionId: string) => void
   onGroupDetail?: (groupId: string) => void
 }) {
@@ -86,7 +86,7 @@ export function ChatPage({
   const [defaultLiveGroupId, setDefaultLiveGroupId] = useState<string | null>(DEFAULT_LIVE_GROUP_ID)
   const [groupLabels, setGroupLabels] = useState<Record<string, string>>({})
   const [memoryQuery, setMemoryQuery] = useState('')
-  const [memoryResults, setMemoryResults] = useState<BreathHit[]>([])
+  const [memoryResults, setMemoryResults] = useState<EmergeHit[]>([])
   const [memoryLoading, setMemoryLoading] = useState(false)
   const [memorySearched, setMemorySearched] = useState(false)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -407,8 +407,8 @@ export function ChatPage({
     setMemoryLoading(true)
     setMemorySearched(true)
     try {
-      const data = await api.breath({ query: q, top_k: 20 })
-      const hits: BreathHit[] = data?.hits ?? data?.results ?? []
+      const data = await api.emerge({ query: q, top_k: 20 })
+      const hits: EmergeHit[] = data?.hits ?? data?.results ?? []
       const maxScore = Math.max(...hits.map(h => h.retrieval_score ?? h.score ?? 0), 0.001)
       setMemoryResults(hits.map(h => ({
         ...h,

@@ -54,6 +54,7 @@ def _card_to_list_item(card: dict) -> dict:
         "name": title,
         "title": title,
         "domain": [cat],
+        "category": cat,
         "type": "card",
         "chain_id": card.get("chain_id"),
         "node_index": card.get("node_index"),
@@ -88,11 +89,13 @@ def _chain_bucket_to_list_item(record: dict) -> dict:
         preview += "..."
     bid = record.get("id") or meta.get("id")
     name = meta.get("name") or bid
+    domain = meta.get("domain") or ["未分类"]
     return {
         "id": bid,
         "name": name,
         "title": name,
-        "domain": meta.get("domain") or ["未分类"],
+        "domain": domain,
+        "category": str(domain[0]) if isinstance(domain, list) and domain else "未分类",
         "type": "chain",
         "chain_id": meta.get("chain_id"),
         "node_index": meta.get("node_index"),
@@ -277,7 +280,9 @@ async def get_memory_detail(memory_id: str):
                 "name": title,
                 "title": title,
                 "domain": [cat],
+                "category": cat,
                 "type": "card",
+                "chain_id": card.get("chain_id"),
                 "valence": 0.5,
                 "arousal": 0.3,
                 "importance": _importance_out(card.get("importance")),
@@ -311,10 +316,13 @@ async def get_memory_detail(memory_id: str):
             full = str(node.get("content") or "")
             topics = node.get("topics") or ["未分类"]
             name = node.get("legacy_name") or f"节点{node.get('index', '?')}"
+            topics_list = topics if isinstance(topics, list) else [str(topics)]
             return _ok({
                 "id": memory_id,
                 "name": name,
-                "domain": topics if isinstance(topics, list) else [str(topics)],
+                "title": name,
+                "domain": topics_list,
+                "category": str(topics_list[0]) if topics_list else "未分类",
                 "type": "chain",
                 "chain_id": (_chain or {}).get("id"),
                 "node_index": node.get("index"),

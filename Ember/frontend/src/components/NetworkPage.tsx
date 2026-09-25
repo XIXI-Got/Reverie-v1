@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { api, type BucketMeta, type NetworkNode, type NetworkEdge } from '../lib/api'
+import { api, type MemoryListItem, type NetworkNode, type NetworkEdge } from '../lib/api'
 import {
   NETWORK_NODE_LEGEND,
   NETWORK_EDGE_LEGEND,
@@ -36,7 +36,7 @@ import { useIsMobile } from '../lib/useIsMobile'
 export function NetworkPage({
   onSelect,
 }: {
-  onSelect: (item: Partial<BucketMeta> & { id: string }) => void
+  onSelect: (item: Partial<MemoryListItem> & { id: string }) => void
 }) {
   const { t } = useT()
   const isMobile = useIsMobile()
@@ -229,7 +229,7 @@ export function NetworkPage({
       const isNeighbor = neighbors.has(n.id)
       const isHighlighted = isFocus || isNeighbor
       const nodeDim = focusId && !isHighlighted ? tuning.glowDimNode : 1
-      const fillAlpha = isFocus ? 1 : isNeighbor ? 0.92 : (n.resolved ? 0.5 : 0.8) * nodeDim
+      const fillAlpha = (isFocus ? 1 : isNeighbor ? 0.92 : 0.8) * nodeDim
 
       if (n.pinned) {
         networkNodeGlow(ctx, p.x, p.y, r, color, 0.38 * nodeDim, 2.2)
@@ -645,7 +645,6 @@ export function NetworkPage({
               {networkTypeLabel(networkNodeVisualKey(tooltip.node))}
               {t('network.weight')}{tooltip.node.score.toFixed(2)}
               {tooltip.node.pinned ? t('network.pinned') : ''}
-              {tooltip.node.resolved ? t('network.resolved') : ''}
             </div>
           </div>
         )}

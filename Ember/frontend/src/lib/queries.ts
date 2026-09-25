@@ -15,7 +15,7 @@ export function modeToMascotState(mode?: string): MascotState {
 }
 
 export const queryKeys = {
-  buckets: ['buckets'] as const,
+  memories: ['memories'] as const,
   memory: (id: string) => ['memory', id] as const,
   conversations: (q?: string) =>
     q?.trim() ? (['conversations', q.trim()] as const) : (['conversations'] as const),
@@ -42,10 +42,10 @@ export function chainsHavePendingSlice(
   )
 }
 
-export function useBucketsQuery(enabled = true) {
+export function useMemoriesQuery(enabled = true) {
   return useQuery({
-    queryKey: queryKeys.buckets,
-    queryFn: () => api.buckets(),
+    queryKey: queryKeys.memories,
+    queryFn: () => api.memories(),
     enabled,
   })
 }
@@ -175,22 +175,25 @@ export function useMemoryChainsQuery(
   })
 }
 
-/** Map full memory detail into BucketMeta-like shape for list/detail UI. */
-export function memoryDetailToBucketMeta(d: MemoryDetailResponse): RawMemoryItem {
+/** Map full memory detail into RawMemoryItem for list/detail UI. */
+export function memoryDetailToListRaw(d: MemoryDetailResponse): RawMemoryItem {
+  const category =
+    d.category ||
+    (Array.isArray(d.domain) && d.domain[0] ? String(d.domain[0]) : undefined)
   return {
     id: d.id,
     name: d.name,
+    title: d.title || d.name,
     type: d.type,
+    category,
     domain: d.domain,
+    chain_id: d.chain_id,
     last_active: d.last_active,
     importance: d.importance,
-    valence: d.valence,
-    arousal: d.arousal,
+    topic_labels: d.topic_labels ?? d.tags,
     tags: d.tags,
     ref: d.ref,
     pinned: d.pinned,
-    resolved: d.resolved,
-    digested: d.digested,
     chunk_count: d.chunk_count,
     content_preview: d.content_preview,
     content: d.content,

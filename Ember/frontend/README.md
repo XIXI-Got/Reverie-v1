@@ -109,7 +109,7 @@ adb devices   # 应列出已授权的设备 serial
 
 ## 待完成（欢迎继续）
 
-- Breath 调试面板（`/api/breath-debug`）真机触控优化
+- Emerge 预览面板（`/api/emerge`）真机触控优化
 - 导入审查流程批量操作 UX
 - 下方「风格×页面检查表」中 ⚠️ 项需真机验收
 

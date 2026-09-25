@@ -116,22 +116,20 @@ export const SCORE_LABEL_KEYS: Record<string, keyof typeof en.scores> = {
 
 const DEFAULT_SCORE_LABELS = en.scores
 
-export interface BucketMeta {
+export interface MemoryListItem {
   id: string
+  title?: string
   name?: string
   source_type: string
   type?: string
-  domain?: string[]
+  category?: string
+  chain_id?: string | null
   created_at: string
   last_accessed: string | null
   importance: number
-  valence: number
-  arousal: number
-  tags: string[]
+  topic_labels: string[]
   ref?: string
   pinned: boolean
-  resolved: boolean
-  digested?: boolean
   chunk_count?: number
   content_preview?: string
   content?: string
@@ -147,42 +145,44 @@ export function formatImportance(importance: number): number {
 
 export function buildCardTags(
   m: {
-    domain?: string[]
+    category?: string
+    topic_labels?: string[]
     custom_scores?: Record<string, unknown>
   },
   scoreLabel: (key: string) => string = k =>
     DEFAULT_SCORE_LABELS[k as keyof typeof DEFAULT_SCORE_LABELS] ?? k,
 ): string[] {
-  const domain = Array.isArray(m.domain) ? m.domain : []
+  const labels = Array.isArray(m.topic_labels) ? m.topic_labels : []
   const scores = m.custom_scores || {}
   const scoreTags = Object.entries(scores)
     .filter(([k, v]) => typeof v === 'number' && v > 0.5 && SCORE_LABEL_KEYS[k])
     .sort((a, b) => (b[1] as number) - (a[1] as number))
     .slice(0, 2)
     .map(([k]) => scoreLabel(k))
-  return [...domain.slice(0, 2), ...scoreTags].slice(0, 4)
+  const cat = m.category ? [m.category] : []
+  return [...cat.slice(0, 1), ...labels.slice(0, 2), ...scoreTags].slice(0, 4)
 }
 
-export interface BucketDetail extends BucketMeta {
+export interface MemoryDetail extends MemoryListItem {
   content: string
   relations?: Array<{ target_id: string; reason: string }>
 }
 
-/** Raw item from GET /api/memories before BucketMeta mapping */
+/** Raw item from GET /api/memories before MemoryListItem mapping */
 export interface RawMemoryItem {
   id?: string
   name?: string
+  title?: string
   type?: string
+  category?: string
   domain?: string[]
+  chain_id?: string | null
   last_active?: string
   importance?: number
-  valence?: number
-  arousal?: number
+  topic_labels?: string[]
   tags?: string[]
   ref?: string
   pinned?: boolean
-  resolved?: boolean
-  digested?: boolean
   chunk_count?: number
   content_preview?: string
   content?: string
@@ -203,14 +203,13 @@ export interface MemoriesListResponse {
 export interface MemoryDetailResponse {
   id: string
   name?: string
+  title?: string
+  category?: string
   domain?: string[]
+  chain_id?: string | null
   type?: string
-  valence?: number
-  arousal?: number
   importance?: number
   pinned?: boolean
-  resolved?: boolean
-  digested?: boolean
   last_active?: string
   created?: string
   activation_count?: number
@@ -218,6 +217,7 @@ export interface MemoryDetailResponse {
   source?: string
   content: string
   content_preview?: string
+  topic_labels?: string[]
   tags?: string[]
   ref?: string
   parent_id?: string
@@ -227,62 +227,29 @@ export interface MemoryDetailResponse {
   relations?: Array<{ target_id: string; name: string; reason?: string }>
 }
 
-export interface BreathRequestPayload {
+export interface EmergeRequestPayload {
   query?: string
   domain?: string | string[]
   top_k?: number
   use_context?: boolean
 }
 
-export interface BreathResponse {
+export interface EmergeResponse {
   mode: 'surfacing' | 'search' | string
   query?: string
-  hits: BreathHit[]
+  hits: EmergeHit[]
   /** Legacy alias used by some clients */
-  results?: BreathHit[]
-}
-
-export interface BreathDebugScoreBreakdown {
-  topic: number
-  emotion: number
-  time: number
-  importance: number
-}
-
-export interface BreathDebugResult {
-  id: string
-  name: string
-  domain?: string[]
-  type?: string
-  resolved?: boolean
-  pinned?: boolean
-  scores: BreathDebugScoreBreakdown
-  weights?: Record<string, number>
-  raw_total: number
-  normalized: number
-  passed_threshold: boolean
-}
-
-export interface BreathDebugResponse {
-  query: string
-  valence?: number | null
-  arousal?: number | null
-  weights?: Record<string, number>
-  threshold?: number
-  total_candidates?: number
-  passed_count?: number
-  results: BreathDebugResult[]
+  results?: EmergeHit[]
 }
 
 export interface CreateMemoryPayload {
   content: string
   name?: string
-  domain?: string[] | string
+  title?: string
+  category?: string
   importance?: number
   pinned?: boolean
-  feel?: boolean
-  valence?: number
-  arousal?: number
+  topic_labels?: string[] | string
   tags?: string[] | string
   source?: string
   custom_scores?: Record<string, number>
@@ -291,39 +258,42 @@ export interface CreateMemoryPayload {
 
 export interface CreateMemoryResponse {
   bucket_id: string
+  card_id?: string
   status: string
-}
-
-export interface IngestPayload {
-  content: string
-  source_url?: string
-  domain?: string | string[]
-  custom_scores?: Record<string, number>
-  importance?: number
-  valence?: number
-  arousal?: number
-}
-
-export interface IngestResponse {
-  status: string
-  bucket_id?: string
-  error?: string
 }
 
 export interface TracePayload {
+  card_id?: string
   bucket_id?: string
   delete?: boolean
+  title?: string
   name?: string
   content?: string
-  domain?: string[] | string
-  valence?: number
-  arousal?: number
+  excerpt?: string
+  category?: string
   importance?: number
+  topic_labels?: string[] | string
   tags?: string[] | string
   ref?: string
-  resolved?: number | boolean
   pinned?: number | boolean
-  digested?: number | boolean
+}
+
+export interface CardSearchHit {
+  id: string
+  title?: string
+  summary?: string
+  category?: string
+  keywords?: string[]
+  timestamp?: string
+  score?: number
+  source?: string
+  memory_group_id?: string
+}
+
+export interface CardSearchResponse {
+  results: CardSearchHit[]
+  count: number
+  source?: string
 }
 
 export interface TraceResponse {
@@ -336,7 +306,7 @@ export interface TraceResponse {
 export interface WanderResponse {
   // v2 compat
   seed_ids?: string[]
-  hits?: BreathHit[]
+  hits?: EmergeHit[]
   message?: string
   // v3
   seedIds?: string[]
@@ -440,7 +410,7 @@ export interface SleepResponse {
 
 export interface RecallResponse {
   mode: string
-  hits: BreathHit[]
+  hits: EmergeHit[]
   count: number
 }
 
@@ -528,8 +498,27 @@ export interface ConflictReport {
   generated_at?: string
 }
 
-// Map api.py /api/memories item → shape the current UI expects (BucketMeta-like)
-export function mapMemoryToBucketMeta(m: RawMemoryItem | null | undefined): BucketMeta {
+function normalizeCategory(m: RawMemoryItem): string {
+  if (m.category) return String(m.category)
+  if (Array.isArray(m.domain) && m.domain[0]) return String(m.domain[0])
+  return '未分类'
+}
+
+function normalizeTopicLabels(m: RawMemoryItem): string[] {
+  if (Array.isArray(m.topic_labels) && m.topic_labels.length > 0) {
+    return m.topic_labels.map(String)
+  }
+  if (Array.isArray(m.tags) && m.tags.length > 0) {
+    return m.tags.map(String)
+  }
+  return buildCardTags({
+    category: normalizeCategory(m),
+    topic_labels: m.topic_labels,
+    custom_scores: m.custom_scores,
+  })
+}
+
+export function mapMemoryToMemoryListItem(m: RawMemoryItem | null | undefined): MemoryListItem {
   if (!m || typeof m !== 'object') {
     return {
       id: 'unknown-' + Math.random().toString(36).slice(2),
@@ -537,31 +526,26 @@ export function mapMemoryToBucketMeta(m: RawMemoryItem | null | undefined): Buck
       created_at: new Date().toISOString(),
       last_accessed: null,
       importance: 0.5,
-      valence: 0,
-      arousal: 0,
-      tags: [],
+      topic_labels: [],
       pinned: false,
-      resolved: false,
     }
   }
+  const title = m.title || m.name || undefined
+  const category = normalizeCategory(m)
   return {
     id: String(m.id ?? 'unknown-' + Math.random().toString(36).slice(2)),
-    name: m.name || undefined,
+    title,
+    name: title,
     source_type: m.type || 'dynamic',
     type: m.type || 'dynamic',
-    domain: Array.isArray(m.domain) ? m.domain : [],
+    category,
+    chain_id: m.chain_id ?? null,
     created_at: m.last_active || new Date().toISOString(),
     last_accessed: m.last_active || null,
     importance: typeof m.importance === 'number' ? m.importance : 0.5,
-    valence: typeof m.valence === 'number' ? m.valence : 0,
-    arousal: typeof m.arousal === 'number' ? m.arousal : 0,
-    tags: Array.isArray(m.tags) && m.tags.length > 0
-      ? m.tags.map(String)
-      : buildCardTags(m),
+    topic_labels: normalizeTopicLabels(m),
     ref: m.ref ? String(m.ref) : undefined,
     pinned: !!m.pinned,
-    resolved: !!m.resolved,
-    digested: !!m.digested,
     chunk_count: m.chunk_count,
     content_preview: m.content_preview || undefined,
     content: m.content,
@@ -576,7 +560,7 @@ export const api = {
   status: () => apiFetch<SystemStatus>('/api/status'),
   // NOTE: uses the new /api/memories endpoint + auto-unwrap + shape mapping
   // (no more legacy /api/buckets special handling)
-  buckets: async (): Promise<BucketMeta[]> => {
+  memories: async (): Promise<MemoryListItem[]> => {
     try {
       const allItems: RawMemoryItem[] = []
       let cursor: string | null = null
@@ -600,17 +584,17 @@ export const api = {
         if (!page.has_more || !page.next_cursor) break
         cursor = page.next_cursor
       }
-      return allItems.map(mapMemoryToBucketMeta)
+      return allItems.map(mapMemoryToMemoryListItem)
     } catch (e) {
-      console.error('[api] buckets fetch failed:', e)
+      console.error('[api] memories fetch failed:', e)
       return []
     }
   },
 
   // Full detail (for modal) - includes "content" + chunk info
   getMemory: (id: string) => apiFetch<MemoryDetailResponse>(`/api/memories/${encodeURIComponent(id)}`),
-  bucket: (id: string) => apiFetch<BucketDetail>(`/api/memories/${encodeURIComponent(id)}`), // may need adjustment later
-  search: (query: string) => apiFetch<BreathResponse>(`/api/breath?q=${encodeURIComponent(query)}`), // example
+  memoryDetail: (id: string) => apiFetch<MemoryDetail>(`/api/memories/${encodeURIComponent(id)}`),
+  search: (query: string) => apiFetch<EmergeResponse>(`/api/emerge?q=${encodeURIComponent(query)}`), // example
 
   // Config & host vault
   getConfig: () => apiFetch<RuntimeConfig>('/api/config'),
@@ -683,29 +667,20 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  queryMemories: (keyword: string, opts?: {
-    limit?: number
-    match_mode?: 'fuzzy' | 'exact'
-    semantic?: boolean
-    timeoutMs?: number
-  }) => {
-    const params = new URLSearchParams({ keyword })
-    if (opts?.limit) params.set('limit', String(opts.limit))
-    if (opts?.match_mode) params.set('match_mode', opts.match_mode)
-    if (opts?.semantic === false) params.set('semantic', 'false')
-    const req = apiFetch<MemoryQueryResponse>(`/api/query?${params.toString()}`)
+  searchCards: (q: string, opts?: { memory_group_id?: string; timeoutMs?: number }) => {
+    const params = new URLSearchParams({ q })
+    if (opts?.memory_group_id) params.set('memory_group_id', opts.memory_group_id)
+    const req = apiFetch<CardSearchResponse>(`/api/cards/search?${params.toString()}`)
     const timeoutMs = opts?.timeoutMs ?? 90000
     return Promise.race([
       req,
-      new Promise<MemoryQueryResponse>((_, reject) => {
+      new Promise<CardSearchResponse>((_, reject) => {
         setTimeout(() => reject(new Error('search timeout')), timeoutMs)
       }),
     ])
   },
 
   network: () => apiFetch<NetworkGraphResponse>('/api/network'),
-  breathDebug: (q?: string) =>
-    apiFetch<BreathDebugResponse>(`/api/breath-debug${q ? `?q=${encodeURIComponent(q)}` : ''}`),
 
   // Create memory (New Memory Modal)
   createMemory: (payload: CreateMemoryPayload) =>
@@ -714,29 +689,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // Breath / search (for Search & Emerge + Breath Debug tabs)
-  breath: (payload: Partial<BreathRequestPayload>) =>
-    apiFetch<BreathResponse>('/api/breath', {
+  emerge: (payload: Partial<EmergeRequestPayload>) =>
+    apiFetch<EmergeResponse>('/api/emerge', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
-  // Ingest (Import & Review tab)
-  ingest: (payload: IngestPayload) =>
-    apiFetch<IngestResponse>('/api/ingest', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  // Demo seed (test / debug)
-  demoStatus: () => apiFetch<DemoStatus>('/api/demo/status'),
-  demoSeed: (force = false) =>
-    apiFetch<DemoSeedResult>('/api/demo/seed', {
-      method: 'POST',
-      body: JSON.stringify({ force }),
-    }),
-  demoClear: () =>
-    apiFetch<DemoClearResult>('/api/demo/clear', { method: 'POST' }),
   labStatus: () => apiFetch<LabStatus>('/api/lab/status'),
   labWipe: () =>
     apiFetch<LabWipeResult>('/api/lab/wipe', {
@@ -804,18 +762,6 @@ export const api = {
     apiFetch<HostVaultInfo>('/api/host-vault', {
       method: 'POST',
       body: JSON.stringify({ value }),
-    }),
-
-  ingestPending: () => apiFetch<{ items: PendingIngestItem[]; total: number }>('/api/ingest/pending'),
-  ingestApprove: (id: string) =>
-    apiFetch<{ status: string; bucket_id: string }>(`/api/ingest/approve/${encodeURIComponent(id)}`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    }),
-  ingestReject: (id: string) =>
-    apiFetch<{ status: string; bucket_id: string }>(`/api/ingest/reject/${encodeURIComponent(id)}`, {
-      method: 'POST',
-      body: JSON.stringify({}),
     }),
 
   listConversations: () =>
@@ -1219,7 +1165,6 @@ export interface NetworkNode {
   category?: string
   score: number
   pinned?: boolean
-  resolved?: boolean
   has_embedding?: boolean
 }
 
@@ -1350,32 +1295,6 @@ export interface HostVaultInfo {
   note?: string
 }
 
-export interface DemoStatus {
-  present: boolean
-  /** False when demo_mode / EMBER_DEMO gate is off */
-  enabled?: boolean
-  seeded_at?: string
-  bucket_count?: number
-  pending_count?: number
-  chain_id?: string
-  group_id?: string
-}
-
-export interface DemoSeedResult {
-  status: string
-  message?: string
-  bucket_count?: number
-  pending_count?: number
-  embeddings_written?: number
-  seeded_at?: string
-}
-
-export interface DemoClearResult {
-  status: string
-  message?: string
-  deleted_buckets?: number
-}
-
 export interface LabStatus {
   lab_store: boolean
   buckets_dir: string
@@ -1390,15 +1309,6 @@ export interface LabWipeResult {
   buckets_dir?: string
   deleted_files?: number
   deleted_dirs?: number
-}
-
-export interface PendingIngestItem {
-  id: string
-  name: string
-  content_preview: string
-  source: string
-  domain: string[]
-  created?: string
 }
 
 export interface ChatSettings {
@@ -1951,7 +1861,7 @@ export type ChatStreamEvent = {
   tool_markup_confirm_id?: string | null
 }
 
-export interface BreathHit {
+export interface EmergeHit {
   id: string
   name?: string
   title?: string
@@ -1961,8 +1871,7 @@ export interface BreathHit {
   chain_id?: string | null
   node_index?: number | null
   type?: string
-  valence?: number
-  arousal?: number
+  category?: string
   last_active?: string
   retrieval_score?: number
   score?: number

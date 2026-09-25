@@ -1,24 +1,23 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, mapMemoryToBucketMeta, type BucketMeta } from '../lib/api'
-import { memoryDetailToBucketMeta, queryKeys } from '../lib/queries'
+import { api, mapMemoryToMemoryListItem, type MemoryListItem } from '../lib/api'
+import { memoryDetailToListRaw, queryKeys } from '../lib/queries'
 import { MemoriesPage } from './MemoriesPage'
 import { SearchPage } from './SearchPage'
 import { NetworkPage } from './NetworkPage'
-import { ReviewPage } from './ReviewPage'
 import { MemoryDetail } from './MemoryDetailPanel'
 import { MemoryCardDetail } from './MemoryCardDetail'
 import { ConflictConfirmPanel } from './ConflictConfirmPanel'
 import { useT } from '../contexts/LanguageContext'
 import type { ConflictReportEntry } from '../lib/api'
 
-export type MemoryHubTab = 'vault' | 'search' | 'network' | 'review'
+export type MemoryHubTab = 'vault' | 'search' | 'network'
 
-const TAB_KEYS: MemoryHubTab[] = ['vault', 'search', 'network', 'review']
+const TAB_KEYS: MemoryHubTab[] = ['vault', 'search', 'network']
 
 type SidebarView =
-  | { kind: 'memory'; bucket: BucketMeta; fromNetwork?: boolean }
+  | { kind: 'memory'; memory: MemoryListItem; fromNetwork?: boolean }
   | { kind: 'card'; cardId: string }
   | { kind: 'conflict'; conflicts: ConflictReportEntry[]; sessionId: string }
   | null
@@ -29,11 +28,11 @@ function isCardNode(id: string, type?: string) {
 
 export function MemoryHubPage({
   initialTab = 'vault',
-  buckets,
+  memories,
   loading,
 }: {
   initialTab?: MemoryHubTab
-  buckets: BucketMeta[]
+  memories: MemoryListItem[]
   loading: boolean
 }) {
   const { t } = useT()
@@ -46,7 +45,7 @@ export function MemoryHubPage({
   }, [initialTab])
 
   const showDetail = useCallback((
-    item: Partial<BucketMeta> & { id: string },
+    item: Partial<MemoryListItem> & { id: string },
     opts?: { fromNetwork?: boolean },
   ) => {
     if (isCardNode(item.id, item.type)) {
@@ -54,25 +53,24 @@ export function MemoryHubPage({
       return
     }
 
-    const existing = buckets.find(b => b.id === item.id)
-    const stub: BucketMeta = existing ?? {
+    const existing = memories.find(b => b.id === item.id)
+    const stub: MemoryListItem = existing ?? {
       id: item.id,
-      name: item.name,
+      title: item.title || item.name,
+      name: item.title || item.name,
       source_type: item.source_type || item.type || 'dynamic',
       type: item.type || 'dynamic',
+      category: item.category,
+      chain_id: item.chain_id,
       created_at: item.created_at || new Date().toISOString(),
       last_accessed: item.last_accessed ?? null,
       importance: item.importance ?? 0.5,
-      valence: item.valence ?? 0.5,
-      arousal: item.arousal ?? 0.3,
-      tags: item.tags ?? [],
+      topic_labels: item.topic_labels ?? [],
       pinned: item.pinned ?? false,
-      resolved: item.resolved ?? false,
       content_preview: item.content_preview,
       content: item.content,
-      domain: item.domain,
     }
-    setSidebar({ kind: 'memory', bucket: stub, fromNetwork: opts?.fromNetwork })
+    setSidebar({ kind: 'memory', memory: stub, fromNetwork: opts?.fromNetwork })
 
     void queryClient
       .fetchQuery({
@@ -81,8 +79,8 @@ export function MemoryHubPage({
       })
       .then(d => {
         setSidebar(prev => (
-          prev?.kind === 'memory' && prev.bucket.id === item.id
-            ? { kind: 'memory', bucket: mapMemoryToBucketMeta(memoryDetailToBucketMeta(d)), fromNetwork: opts?.fromNetwork }
+          prev?.kind === 'memory' && prev.memory.id === item.id
+            ? { kind: 'memory', memory: mapMemoryToMemoryListItem(memoryDetailToListRaw(d)), fromNetwork: opts?.fromNetwork }
             : prev
         ))
       })
@@ -91,14 +89,13 @@ export function MemoryHubPage({
           toast.error(t('common.loadFailed'))
         }
       })
-  }, [buckets, queryClient, t])
+  }, [memories, queryClient, t])
 
   const labelFor = (key: MemoryHubTab) => {
     switch (key) {
       case 'vault': return t('memories.tabVault')
       case 'search': return t('nav.explore')
       case 'network': return t('nav.network')
-      case 'review': return t('nav.externalReview')
     }
   }
 
@@ -122,7 +119,7 @@ export function MemoryHubPage({
         <div className="memory-hub-main">
           {tab === 'vault' && (
             <MemoriesPage
-              buckets={buckets}
+              memories={memories}
               loading={loading}
               onSelect={showDetail}
               forceTab="vault"
@@ -134,19 +131,18 @@ export function MemoryHubPage({
           {tab === 'network' && (
             <NetworkPage onSelect={item => showDetail(item, { fromNetwork: true })} />
           )}
-          {tab === 'review' && <ReviewPage onSelect={showDetail} />}
         </div>
 
         {sidebar?.kind === 'memory' && (
           <MemoryDetail
             variant="embedded"
-            bucket={sidebar.bucket}
+            memory={sidebar.memory}
             hideTraceActions={!!sidebar.fromNetwork}
             onClose={() => setSidebar(null)}
             onNavigate={id => {
-              const b = buckets.find(x => x.id === id)
+              const b = memories.find(x => x.id === id)
               if (b) {
-                setSidebar({ kind: 'memory', bucket: b, fromNetwork: sidebar.fromNetwork })
+                setSidebar({ kind: 'memory', memory: b, fromNetwork: sidebar.fromNetwork })
               } else {
                 queryClient
                   .fetchQuery({
@@ -155,13 +151,13 @@ export function MemoryHubPage({
                   })
                   .then(d => setSidebar({
                     kind: 'memory',
-                    bucket: mapMemoryToBucketMeta(memoryDetailToBucketMeta(d)),
+                    memory: mapMemoryToMemoryListItem(memoryDetailToListRaw(d)),
                     fromNetwork: sidebar.fromNetwork,
                   }))
                   .catch(e => toast.error(e instanceof Error ? e.message : t('common.loadFailed')))
               }
             }}
-            onUpdated={() => queryClient.invalidateQueries({ queryKey: queryKeys.buckets })}
+            onUpdated={() => queryClient.invalidateQueries({ queryKey: queryKeys.memories })}
           />
         )}
 

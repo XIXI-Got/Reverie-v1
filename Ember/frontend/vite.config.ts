@@ -42,7 +42,7 @@ export default defineConfig({
         target: 'http://localhost:8000',
         changeOrigin: true,
       },
-      '/breath-hook': {
+      '/emerge-hook': {
         target: 'http://localhost:8000',
         changeOrigin: true,
       },

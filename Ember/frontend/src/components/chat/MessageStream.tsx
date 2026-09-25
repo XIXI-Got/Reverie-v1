@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useDeferredValue, memo, type ReactNode } from 'react'
 import {
   api,
-  type BreathHit,
+  type EmergeHit,
   type ChatAttachment,
   type ChatMessage,
   type ChatSettings,
@@ -72,7 +72,7 @@ export type MessageStreamProps = {
   loadList: () => Promise<void>
   loadConversation: (id: string) => Promise<void>
   onStreamSettled?: (id: string) => void
-  onSelectMemory?: (item: BreathHit) => void
+  onSelectMemory?: (item: EmergeHit) => void
   onCardDetail: (cardId: string) => void
   onOpenImportDrawer: () => void
   onOpenGroupBind: () => void

@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { auth, api, mapMemoryToBucketMeta, type BucketMeta, type ConflictReportEntry } from './lib/api'
-import { memoryDetailToBucketMeta, queryKeys, useBucketsQuery } from './lib/queries'
+import { auth, api, mapMemoryToMemoryListItem, type MemoryListItem, type ConflictReportEntry } from './lib/api'
+import { memoryDetailToListRaw, queryKeys, useMemoriesQuery } from './lib/queries'
 import { DashboardAuthGate } from './components/DashboardAuthGate'
 import { HomePage } from './components/HomePage'
 import { ChatPage } from './components/ChatPage'
@@ -34,7 +34,7 @@ const LEGACY_REDIRECT: Record<string, { page: Page; memoryTab?: MemoryHubTab }> 
   browse: { page: 'config' },
   search: { page: 'memory', memoryTab: 'search' },
   network: { page: 'memory', memoryTab: 'network' },
-  review: { page: 'memory', memoryTab: 'review' },
+  review: { page: 'memory', memoryTab: 'vault' },
   test: { page: 'config' },
 }
 
@@ -111,13 +111,13 @@ export default function App() {
   const [setupNeeded, setSetupNeeded] = useState(false)
   const [page, setPage] = useState<Page>('home')
   const [memoryTab, setMemoryTab] = useState<MemoryHubTab>('vault')
-  const [selected, setSelected] = useState<BucketMeta | null>(null)
+  const [selected, setSelected] = useState<MemoryListItem | null>(null)
   const [chatConflicts, setChatConflicts] = useState<ConflictReportEntry[] | null>(null)
   const [chatSessionId, setChatSessionId] = useState('')
   const [navOpen, setNavOpen] = useState(false)
   const [uiStyle, setUiStyle] = useState<UiStyleId>(getInitialUiStyle)
 
-  const { data: buckets = [], isLoading: loading } = useBucketsQuery(authed === true)
+  const { data: memories = [], isLoading: loading } = useMemoriesQuery(authed === true)
 
   const checkAuth = useCallback(() => {
     setConnectFailed(false)
@@ -138,29 +138,28 @@ export default function App() {
   }, [checkAuth])
 
   const loadMemories = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.buckets })
+    queryClient.invalidateQueries({ queryKey: queryKeys.memories })
   }, [queryClient])
 
-  const showDetail = useCallback((item: Partial<BucketMeta> & { id: string }) => {
-    const existing = buckets.find(b => b.id === item.id)
+  const showDetail = useCallback((item: Partial<MemoryListItem> & { id: string }) => {
+    const existing = memories.find(b => b.id === item.id)
     setSelected(existing ?? {
       id: item.id,
-      name: item.name,
+      title: item.title || item.name,
+      name: item.title || item.name,
       source_type: item.source_type || item.type || 'dynamic',
       type: item.type || 'dynamic',
+      category: item.category,
+      chain_id: item.chain_id,
       created_at: item.created_at || new Date().toISOString(),
       last_accessed: item.last_accessed ?? null,
       importance: item.importance ?? 0.5,
-      valence: item.valence ?? 0.5,
-      arousal: item.arousal ?? 0.3,
-      tags: item.tags ?? [],
+      topic_labels: item.topic_labels ?? [],
       pinned: item.pinned ?? false,
-      resolved: item.resolved ?? false,
       content_preview: item.content_preview,
       content: item.content,
-      domain: item.domain,
     })
-  }, [buckets])
+  }, [memories])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -293,7 +292,7 @@ export default function App() {
       {page === 'memory' && (
         <MemoryHubPage
           initialTab={memoryTab}
-          buckets={buckets}
+          memories={memories}
           loading={loading}
         />
       )}
@@ -302,10 +301,10 @@ export default function App() {
 
       {page === 'chat' && selected && (
         <MemoryDetail
-          bucket={selected}
+          memory={selected}
           onClose={() => setSelected(null)}
           onNavigate={id => {
-            const b = buckets.find(x => x.id === id)
+            const b = memories.find(x => x.id === id)
             if (b) setSelected(b)
             else {
               queryClient
@@ -313,7 +312,7 @@ export default function App() {
                   queryKey: queryKeys.memory(id),
                   queryFn: () => api.getMemory(id),
                 })
-                .then(d => showDetail(mapMemoryToBucketMeta(memoryDetailToBucketMeta(d))))
+                .then(d => showDetail(mapMemoryToMemoryListItem(memoryDetailToListRaw(d))))
                 .catch(e => toast.error(e instanceof Error ? e.message : t('common.loadFailed')))
             }
           }}

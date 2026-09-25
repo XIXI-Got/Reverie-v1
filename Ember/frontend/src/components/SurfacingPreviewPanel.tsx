@@ -1,19 +1,19 @@
 import { useState, useCallback } from 'react'
-import { api, type BreathHit } from '../lib/api'
+import { api, type EmergeHit } from '../lib/api'
 import { useT } from '../contexts/LanguageContext'
 
 export function SurfacingPreviewPanel() {
   const { t } = useT()
   const [loading, setLoading] = useState(false)
-  const [hits, setHits] = useState<BreathHit[]>([])
+  const [hits, setHits] = useState<EmergeHit[]>([])
   const [error, setError] = useState('')
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const data = await api.breath({ query: '', top_k: 20 })
-      setHits((data?.hits ?? data?.results ?? []) as BreathHit[])
+      const data = await api.emerge({ query: '', top_k: 20 })
+      setHits((data?.hits ?? data?.results ?? []) as EmergeHit[])
     } catch (e: unknown) {
       setHits([])
       setError(e instanceof Error ? e.message : t('common.loadFailed'))

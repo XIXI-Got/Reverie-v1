@@ -1,24 +1,24 @@
 import { useState, useMemo, useEffect } from 'react'
-import type { BucketMeta } from '../lib/api'
+import type { MemoryListItem } from '../lib/api'
 import { MemoryVaultPage } from './MemoryVaultPage'
 import { MemoryCard, MemoryCardSkeleton } from './MemoryCard'
 import { formatDate } from '../lib/memoryUi'
 import { useT } from '../contexts/LanguageContext'
 
-type MemoryFilter = 'all' | 'pinned' | 'feel' | string
-const DOMAIN_FILTER_VISIBLE = 5
+type MemoryFilter = 'all' | 'pinned' | string
+const CATEGORY_FILTER_VISIBLE = 5
 
 export function MemoriesPage({
-  buckets,
+  memories,
   loading,
   onSelect,
   forceTab,
   hideTabs = false,
   embedded = false,
 }: {
-  buckets: BucketMeta[]
+  memories: MemoryListItem[]
   loading: boolean
-  onSelect: (item: Partial<BucketMeta> & { id: string }) => void
+  onSelect: (item: Partial<MemoryListItem> & { id: string }) => void
   forceTab?: 'vault' | 'legacy'
   hideTabs?: boolean
   embedded?: boolean
@@ -26,51 +26,51 @@ export function MemoriesPage({
   const { t } = useT()
   const [tab, setTab] = useState<'vault' | 'legacy'>(forceTab ?? 'vault')
   const [filter, setFilter] = useState<MemoryFilter>('all')
-  const [domainsExpanded, setDomainsExpanded] = useState(false)
+  const [categoriesExpanded, setCategoriesExpanded] = useState(false)
 
   useEffect(() => {
     if (forceTab) setTab(forceTab)
   }, [forceTab])
 
-  const domains = useMemo(() => {
+  const categories = useMemo(() => {
     const set = new Set<string>()
-    buckets.forEach(b => (b.domain || []).forEach(d => set.add(d)))
+    memories.forEach(m => {
+      if (m.category) set.add(m.category)
+    })
     return Array.from(set).sort()
-  }, [buckets])
+  }, [memories])
 
   const filtered = useMemo(() => {
-    if (filter === 'all') return buckets
-    if (filter === 'pinned') return buckets.filter(b => b.pinned)
-    if (filter === 'feel') return buckets.filter(b => (b.type || b.source_type) === 'feel')
-    return buckets.filter(b => (b.domain || []).includes(filter))
-  }, [buckets, filter])
+    if (filter === 'all') return memories
+    if (filter === 'pinned') return memories.filter(m => m.pinned)
+    return memories.filter(m => m.category === filter)
+  }, [memories, filter])
 
-  const pinned  = useMemo(() => buckets.filter(b => b.pinned).length, [buckets])
-  const latest  = useMemo(() => buckets[0]?.created_at ?? null, [buckets])
+  const pinned = useMemo(() => memories.filter(m => m.pinned).length, [memories])
+  const latest = useMemo(() => memories[0]?.created_at ?? null, [memories])
 
-  const visibleDomains = useMemo(() => {
-    const base = domainsExpanded ? domains : domains.slice(0, DOMAIN_FILTER_VISIBLE)
+  const visibleCategories = useMemo(() => {
+    const base = categoriesExpanded ? categories : categories.slice(0, CATEGORY_FILTER_VISIBLE)
     if (
-      filter !== 'all' && filter !== 'pinned' && filter !== 'feel'
-      && domains.includes(filter) && !base.includes(filter)
+      filter !== 'all' && filter !== 'pinned'
+      && categories.includes(filter) && !base.includes(filter)
     ) {
       return [...base, filter]
     }
     return base
-  }, [domains, domainsExpanded, filter])
-  const hiddenDomainCount = Math.max(0, domains.length - DOMAIN_FILTER_VISIBLE)
+  }, [categories, categoriesExpanded, filter])
+  const hiddenCategoryCount = Math.max(0, categories.length - CATEGORY_FILTER_VISIBLE)
 
   const baseFilters = [
     ['all', t('common.all')] as const,
     ['pinned', t('common.pinned')] as const,
-    ['feel', t('memories.filterFeel')] as const,
   ]
 
   const statsRow = (
     <div className="stats-row">
       <div className="stat-block">
         <div className="stat-label">{t('memories.totalCount')}</div>
-        <div className="stat-num">{loading ? '…' : buckets.length}</div>
+        <div className="stat-num">{loading ? '…' : memories.length}</div>
         <div className="stat-sub">{t('common.memoriesUnit')}</div>
       </div>
       <div className="stat-block">
@@ -124,29 +124,29 @@ export function MemoriesPage({
             {label}
           </button>
         ))}
-        {visibleDomains.map(d => (
+        {visibleCategories.map(cat => (
           <button
-            key={d}
-            className={`filter-btn filter-btn-domain${filter === d ? ' active' : ''}`}
-            onClick={() => setFilter(d)}
+            key={cat}
+            className={`filter-btn filter-btn-domain${filter === cat ? ' active' : ''}`}
+            onClick={() => setFilter(cat)}
           >
-            {d}
+            {cat}
           </button>
         ))}
-        {hiddenDomainCount > 0 && !domainsExpanded && (
+        {hiddenCategoryCount > 0 && !categoriesExpanded && (
           <button
             type="button"
             className="filter-btn filter-btn-more"
-            onClick={() => setDomainsExpanded(true)}
+            onClick={() => setCategoriesExpanded(true)}
           >
-            {t('common.moreDomains', { n: hiddenDomainCount })}
+            {t('common.moreDomains', { n: hiddenCategoryCount })}
           </button>
         )}
-        {domainsExpanded && domains.length > DOMAIN_FILTER_VISIBLE && (
+        {categoriesExpanded && categories.length > CATEGORY_FILTER_VISIBLE && (
           <button
             type="button"
             className="filter-btn filter-btn-more"
-            onClick={() => setDomainsExpanded(false)}
+            onClick={() => setCategoriesExpanded(false)}
           >
             {t('common.collapse')}
           </button>
@@ -160,11 +160,11 @@ export function MemoriesPage({
           ))}
         </div>
       ) : filtered.length === 0 ? (
-        <div className="loading-text">{buckets.length === 0 ? t('memories.empty') : t('memories.noMatch')}</div>
+        <div className="loading-text">{memories.length === 0 ? t('memories.empty') : t('memories.noMatch')}</div>
       ) : (
         <div className="memory-grid">
-          {filtered.map(b => (
-            <MemoryCard key={b.id} bucket={b} onSelect={onSelect} />
+          {filtered.map(m => (
+            <MemoryCard key={m.id} memory={m} onSelect={onSelect} />
           ))}
         </div>
       )}

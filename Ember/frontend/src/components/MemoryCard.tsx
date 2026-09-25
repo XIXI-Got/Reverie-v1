@@ -1,13 +1,12 @@
-import { formatImportance, type BucketMeta } from '../lib/api'
-import { timeAgo, vaDotClass } from '../lib/memoryUi'
+import { formatImportance, type MemoryListItem } from '../lib/api'
+import { timeAgo } from '../lib/memoryUi'
 import { useT } from '../contexts/LanguageContext'
 
 export function MemoryCardSkeleton() {
   return (
     <div className="memory-card memory-card-skeleton" aria-hidden>
       <div className="card-top">
-        <div className="skeleton skeleton-dot" />
-        <div className="skeleton skeleton-va" />
+        <div className="skeleton skeleton-pill" />
         <div className="skeleton skeleton-time" />
       </div>
       <div className="skeleton skeleton-title" />
@@ -25,28 +24,26 @@ export function MemoryCardSkeleton() {
 }
 
 export function MemoryCard({
-  bucket,
+  memory,
   onSelect,
 }: {
-  bucket: BucketMeta
-  onSelect: (b: BucketMeta) => void
+  memory: MemoryListItem
+  onSelect: (b: MemoryListItem) => void
 }) {
   const { t } = useT()
-  const tags       = bucket.tags.slice(0, 4)
-  const importance = typeof bucket.importance === 'number' ? bucket.importance : 0.5
-  const impScore   = formatImportance(importance)
-  const dotCls     = vaDotClass(bucket.valence)
-  const title      = bucket.name || bucket.content_preview?.slice(0, 40) || '…'
-  const preview    = bucket.content_preview || bucket.content || ''
+  const tags = memory.topic_labels.slice(0, 4)
+  const importance = typeof memory.importance === 'number' ? memory.importance : 0.5
+  const impScore = formatImportance(importance)
+  const title = memory.title || memory.content_preview?.slice(0, 40) || '…'
+  const preview = memory.content_preview || memory.content || ''
 
   return (
-    <div className="memory-card" onClick={() => onSelect(bucket)}>
+    <div className="memory-card" onClick={() => onSelect(memory)}>
       <div className="card-top">
-        <div className={dotCls} />
-        <span className="va-text">
-          v{bucket.valence?.toFixed(1) ?? '0.5'}{'  '}a{bucket.arousal?.toFixed(1) ?? '0.3'}
-        </span>
-        <span className="card-time">{timeAgo(bucket.created_at, t('memories.justNow'))}</span>
+        {memory.category && (
+          <span className="tag-pill tag-pill-category">{memory.category}</span>
+        )}
+        <span className="card-time">{timeAgo(memory.created_at, t('memories.justNow'))}</span>
       </div>
 
       <div className="card-title">{title}</div>
@@ -54,10 +51,10 @@ export function MemoryCard({
         <div className="card-content">{preview}</div>
       )}
 
-      {(bucket.ref || tags.length > 0) && (
+      {(memory.ref || tags.length > 0) && (
         <div className="card-tags">
-          {bucket.ref && (
-            <span className="tag-pill tag-pill-ref">ref:{bucket.ref}</span>
+          {memory.ref && (
+            <span className="tag-pill tag-pill-ref">ref:{memory.ref}</span>
           )}
           {tags.map(tag => (
             <span key={tag} className="tag-pill">{tag}</span>
@@ -67,7 +64,7 @@ export function MemoryCard({
 
       <div className="card-footer">
         <span className="importance-label">{t('common.importance', { n: impScore })}</span>
-        <button className="detail-btn" onClick={e => { e.stopPropagation(); onSelect(bucket) }}>
+        <button className="detail-btn" onClick={e => { e.stopPropagation(); onSelect(memory) }}>
           {t('common.viewDetails')}
         </button>
       </div>

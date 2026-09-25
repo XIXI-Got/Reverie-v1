@@ -1,5 +1,5 @@
 import { useRef, useEffect } from 'react'
-import type { BreathHit } from '../../lib/api'
+import type { EmergeHit } from '../../lib/api'
 import { useT } from '../../contexts/LanguageContext'
 import { ChatGroupBindPanel } from '../ChatGroupBindPanel'
 import { ConversationList } from './ConversationList'
@@ -17,12 +17,12 @@ export type MemoryDrawerProps = {
   memoryQuery: string
   memoryLoading: boolean
   memorySearched: boolean
-  memoryResults: BreathHit[]
+  memoryResults: EmergeHit[]
   draftGroupId: string | null
   onClose: () => void
   onMemoryQueryChange: (value: string) => void
   onMemorySearch: () => void
-  onSelectMemoryHit: (hit: BreathHit) => void
+  onSelectMemoryHit: (hit: EmergeHit) => void
   onImported: (groupId: string, label: string) => void
   onGroupBind: (groupId: string, label: string) => void
 }

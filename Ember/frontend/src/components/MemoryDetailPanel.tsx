@@ -1,37 +1,38 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { api, type BucketMeta, type MemoryDetailResponse } from '../lib/api'
+import { api, type MemoryListItem, type MemoryDetailResponse } from '../lib/api'
 import { queryKeys, useMemoryQuery } from '../lib/queries'
 import { timeAgo, formatDate, importanceDots, ScoreBars } from '../lib/memoryUi'
 import { useT } from '../contexts/LanguageContext'
 
 export function MemoryDetail({
-  bucket,
+  memory,
   onClose,
   onNavigate,
   onUpdated,
   variant = 'modal',
   hideTraceActions = false,
 }: {
-  bucket: BucketMeta
+  memory: MemoryListItem
   onClose: () => void
   onNavigate: (id: string) => void
   onUpdated: () => void
   variant?: 'modal' | 'embedded'
   hideTraceActions?: boolean
 }) {
+  const item = memory
   const { t } = useT()
   const queryClient = useQueryClient()
-  const { data: detail, isLoading: loading, refetch: reload } = useMemoryQuery(bucket.id)
+  const { data: detail, isLoading: loading, refetch: reload } = useMemoryQuery(item.id)
   const [acting, setActing] = useState(false)
 
   async function handleTrace(fields: Record<string, unknown>) {
     setActing(true)
     try {
-      await api.trace({ bucket_id: bucket.id, ...fields })
+      await api.trace({ card_id: item.id, ...fields })
       await reload()
-      queryClient.invalidateQueries({ queryKey: queryKeys.buckets })
+      queryClient.invalidateQueries({ queryKey: queryKeys.memories })
       onUpdated()
     } catch (e: unknown) {
       toast.error(e instanceof Error ? e.message : t('common.operationFailed'))
@@ -40,50 +41,49 @@ export function MemoryDetail({
     }
   }
 
-  const meta = (detail ?? bucket) as MemoryDetailResponse & BucketMeta
-  const content = detail?.content ?? bucket.content ?? bucket.content_preview ?? ''
-  const v = meta.valence ?? bucket.valence ?? 0.5
-  const a = meta.arousal ?? bucket.arousal ?? 0.3
-  const vPos = Math.round(v * 100)
-  const aPos = Math.round(a * 100)
-  const vWord = v >= 0.65 ? t('memoryDetail.valencePositive') : v <= 0.35 ? t('memoryDetail.valenceNegative') : t('memoryDetail.valenceNeutral')
-  const aWord = a >= 0.6  ? t('memoryDetail.arousalHigh')   : a <= 0.3  ? t('memoryDetail.arousalLow')   : t('memoryDetail.arousalNormal')
-
-  const tags      = meta.tags ?? bucket.tags ?? []
-  const domain    = meta.domain ?? bucket.domain ?? []
+  const meta = (detail ?? item) as MemoryDetailResponse & MemoryListItem
+  const content = detail?.content ?? item.content ?? item.content_preview ?? ''
+  const topicLabels = meta.topic_labels ?? item.topic_labels ?? meta.tags ?? []
+  const category =
+    meta.category ||
+    (Array.isArray(meta.domain) && meta.domain[0] ? String(meta.domain[0]) : item.category)
   const relations = (detail?.relations ?? []) as Array<{ target_id: string; name: string; reason?: string }>
-  const memType   = meta.type ?? bucket.type ?? bucket.source_type
-  const icon      = meta.pinned ? '📌' : memType === 'feel' ? '🫧' : meta.digested ? '🌿' : '💭'
+  const memType = meta.type ?? item.type ?? item.source_type
+  const icon = meta.pinned ? '📌' : memType === 'chain' ? '🔗' : '💭'
+  const displayTitle = meta.title || meta.name || item.title || item.content_preview?.slice(0, 40) || item.id
 
   const infoItems = [
-    { label: t('memoryDetail.createdAt'), val: formatDate(meta.created ?? meta.last_active ?? bucket.created_at) },
-    { label: t('memoryDetail.lastActive'), val: timeAgo(meta.last_active ?? bucket.last_accessed, t('memories.justNow')) },
+    { label: t('memoryDetail.createdAt'), val: formatDate(meta.created ?? meta.last_active ?? item.created_at) },
+    { label: t('memoryDetail.lastActive'), val: timeAgo(meta.last_active ?? item.last_accessed, t('memories.justNow')) },
     { label: t('memoryDetail.activationCount'), val: `${meta.activation_count ?? 1} ${t('common.timesUnit')}` },
     { label: t('memoryDetail.importance'), val: importanceDots(
-      (meta.importance ?? bucket.importance ?? 0.5) > 1
-        ? (meta.importance ?? bucket.importance ?? 5) / 10
-        : (meta.importance ?? bucket.importance ?? 0.5)
+      (meta.importance ?? item.importance ?? 0.5) > 1
+        ? (meta.importance ?? item.importance ?? 5) / 10
+        : (meta.importance ?? item.importance ?? 0.5)
     ) },
   ]
+  if (category) {
+    infoItems.splice(1, 0, { label: t('memories.categoryField'), val: category })
+  }
+  if (meta.chain_id || item.chain_id) {
+    infoItems.push({
+      label: t('memories.chainField'),
+      val: meta.chain_id || item.chain_id || '',
+    })
+  }
 
   const inner = (
     <>
         <div className="modal-header">
           <button className="modal-close" onClick={onClose}>✕</button>
           <span className="modal-icon">{icon}</span>
-          <div className="modal-title">
-            {meta.name ?? bucket.content_preview?.slice(0, 40) ?? bucket.id}
-          </div>
+          <div className="modal-title">{displayTitle}</div>
           <div className="modal-badges">
-            {meta.pinned   && <span className="m-badge m-badge-state">{t('memoryDetail.badgePinned')}</span>}
-            {meta.resolved && <span className="m-badge m-badge-state">{t('memoryDetail.badgeResolved')}</span>}
-            {meta.digested && <span className="m-badge m-badge-state">{t('memoryDetail.badgeDigested')}</span>}
+            {meta.pinned && <span className="m-badge m-badge-state">{t('memoryDetail.badgePinned')}</span>}
+            {category && <span className="m-badge m-badge-domain">{category}</span>}
             {meta.ref && (
               <span className="m-badge m-badge-domain">ref:{meta.ref}</span>
             )}
-            {(domain as string[]).map(d => (
-              <span key={d} className="m-badge m-badge-domain">{d}</span>
-            ))}
           </div>
         </div>
 
@@ -99,21 +99,6 @@ export function MemoryDetail({
             </>
           ) : (
             <>
-              <div className="mood-row">
-                <span className="mood-lbl">{t('memoryDetail.mood')}</span>
-                <div className="mood-track">
-                  <div className="mood-marker" style={{ left: `${vPos}%` }} />
-                </div>
-                <span className="mood-word">{vWord}</span>
-              </div>
-              <div className="mood-row">
-                <span className="mood-lbl">{t('memoryDetail.intensity')}</span>
-                <div className="mood-track arousal">
-                  <div className="mood-marker" style={{ left: `${aPos}%`, borderColor: 'var(--ink-dim)' }} />
-                </div>
-                <span className="mood-word">{aWord}</span>
-              </div>
-
               <div className="info-grid">
                 {infoItems.map(it => (
                   <div key={it.label} className="info-cell">
@@ -127,9 +112,9 @@ export function MemoryDetail({
                 <ScoreBars scores={(meta.custom_scores || detail?.custom_scores) as Record<string, unknown>} />
               )}
 
-              {tags.length > 0 && (
+              {topicLabels.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 14 }}>
-                  {(tags as string[]).map(tag => (
+                  {(topicLabels as string[]).map(tag => (
                     <span key={tag} className="m-badge m-badge-tag">{tag}</span>
                   ))}
                 </div>
@@ -165,14 +150,6 @@ export function MemoryDetail({
                   onClick={() => handleTrace({ pinned: meta.pinned ? 0 : 1 })}
                 >
                   {meta.pinned ? t('memoryDetail.unpin') : t('memoryDetail.pin')}
-                </button>
-                <button
-                  type="button"
-                  className="detail-action-btn"
-                  disabled={acting}
-                  onClick={() => handleTrace({ resolved: meta.resolved ? 0 : 1 })}
-                >
-                  {meta.resolved ? t('memoryDetail.reactivate') : t('memoryDetail.markResolved')}
                 </button>
               </div>
               )}

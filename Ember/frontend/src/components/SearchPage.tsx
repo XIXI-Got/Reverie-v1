@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react'
 import { toast } from 'sonner'
-import { api, type BucketMeta, type BreathHit } from '../lib/api'
+import { api, type MemoryListItem, type EmergeHit } from '../lib/api'
 import { useT } from '../contexts/LanguageContext'
 
-function mapQueryHitsToResults(hits: BreathHit[]): BreathHit[] {
+function mapSearchHitsToResults(hits: EmergeHit[]): EmergeHit[] {
   const maxScore = Math.max(...hits.map(h => h.retrieval_score ?? h.score ?? 0), 0.001)
   return hits.map(h => ({
     ...h,
@@ -11,10 +11,10 @@ function mapQueryHitsToResults(hits: BreathHit[]): BreathHit[] {
   }))
 }
 
-export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> & { id: string }) => void }) {
+export function SearchPage({ onSelect }: { onSelect: (item: Partial<MemoryListItem> & { id: string }) => void }) {
   const { t } = useT()
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<BreathHit[]>([])
+  const [results, setResults] = useState<EmergeHit[]>([])
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(false)
   const [matchMode, setMatchMode] = useState<'fuzzy' | 'exact'>('fuzzy')
@@ -31,27 +31,20 @@ export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> 
     setLoading(true)
     setSearched(true)
     try {
-      const data = await api.queryMemories(q, {
-        limit: 30,
-        match_mode: matchMode,
-        semantic: false,
-        timeoutMs: 90000,
-      })
-      const hits: BreathHit[] = (data?.hits ?? []).map(h => ({
+      const data = await api.searchCards(q, { timeoutMs: 90000 })
+      const hits: EmergeHit[] = (data?.results ?? []).map(h => ({
         id: h.id,
-        name: h.title || h.name,
+        name: h.title,
         title: h.title,
-        content_preview: h.summary || h.content_preview,
+        content_preview: h.summary,
         summary: h.summary,
         timestamp: h.timestamp,
-        chain_id: h.chain_id,
-        node_index: h.node_index,
+        category: h.category,
         score: h.score,
         retrieval_score: h.score,
-        match_mode: h.match_mode,
         source: h.source,
       }))
-      setResults(mapQueryHitsToResults(hits))
+      setResults(mapSearchHitsToResults(hits))
     } catch (e: unknown) {
       setResults([])
       const msg = e instanceof Error ? e.message : t('common.loadFailed')
@@ -121,13 +114,11 @@ export function SearchPage({ onSelect }: { onSelect: (item: Partial<BucketMeta> 
                 <div className="search-result-top">
                   <span className="search-result-title">{r.name || r.id}</span>
                   <span className="search-result-va">
-                    {r.chain_id ? t('common.chainLabel', { id: r.chain_id }) : (r.source || '')}
+                    {r.category || r.source || ''}
                   </span>
                 </div>
                 {r.timestamp && (
-                  <div className="search-result-meta">
-                    {r.timestamp}{r.node_index != null ? t('search.nodeIndex', { n: r.node_index }) : ''}
-                  </div>
+                  <div className="search-result-meta">{r.timestamp}</div>
                 )}
                 {(r.content_preview || r.summary) && (
                   <div className="search-result-preview">{r.content_preview || r.summary}</div>
