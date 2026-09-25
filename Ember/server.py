@@ -494,6 +494,9 @@ async def tick(n: int = 1) -> str:
 # File tools: sandboxed project workspace（探索-8：MCP 暴露文件工具）
 # 与 chat_engine 的 file_* 工具共用 FileWorkspace（changelog 记录一致）
 # =============================================================
+from utils import projects_enabled as _projects_enabled
+
+
 def _workspace(project_id: str):
     from file_workspace import FileWorkspace, FileWorkspaceError
 
@@ -503,34 +506,32 @@ def _workspace(project_id: str):
     return FileWorkspace(pid, config)
 
 
-@mcp.tool()
-async def file_list(project_id: str, path: str = "", recursive: bool = False) -> str:
-    """列出项目工作区文件（沙盒）。project_id 项目 ID（必填）；path 相对目录默认根；recursive 递归。"""
-    return _workspace(project_id).list(path, recursive=recursive)
+if _projects_enabled(config):
 
+    @mcp.tool()
+    async def file_list(project_id: str, path: str = "", recursive: bool = False) -> str:
+        """列出项目工作区文件（沙盒）。project_id 项目 ID（必填）；path 相对目录默认根；recursive 递归。"""
+        return _workspace(project_id).list(path, recursive=recursive)
 
-@mcp.tool()
-async def file_read(project_id: str, path: str) -> str:
-    """读取项目工作区文件内容。project_id 项目 ID（必填）；path 相对路径。"""
-    return _workspace(project_id).read(path)
+    @mcp.tool()
+    async def file_read(project_id: str, path: str) -> str:
+        """读取项目工作区文件内容。project_id 项目 ID（必填）；path 相对路径。"""
+        return _workspace(project_id).read(path)
 
+    @mcp.tool()
+    async def file_write(project_id: str, path: str, content: str) -> str:
+        """写入项目工作区文件（覆盖前自动快照，可 file_restore 回滚；changelog 自动记录）。"""
+        return _workspace(project_id).write(path, content)
 
-@mcp.tool()
-async def file_write(project_id: str, path: str, content: str) -> str:
-    """写入项目工作区文件（覆盖前自动快照，可 file_restore 回滚；changelog 自动记录）。"""
-    return _workspace(project_id).write(path, content)
+    @mcp.tool()
+    async def file_mkdir(project_id: str, path: str) -> str:
+        """在项目工作区创建目录。"""
+        return _workspace(project_id).mkdir(path)
 
-
-@mcp.tool()
-async def file_mkdir(project_id: str, path: str) -> str:
-    """在项目工作区创建目录。"""
-    return _workspace(project_id).mkdir(path)
-
-
-@mcp.tool()
-async def file_restore(project_id: str, path: str, snapshot: str = "") -> str:
-    """从快照回滚项目工作区文件。snapshot 留空用该文件最近一次快照。"""
-    return _workspace(project_id).restore(path, snapshot)
+    @mcp.tool()
+    async def file_restore(project_id: str, path: str, snapshot: str = "") -> str:
+        """从快照回滚项目工作区文件。snapshot 留空用该文件最近一次快照。"""
+        return _workspace(project_id).restore(path, snapshot)
 
 
 # Dashboard REST is served by api.py. server.py: MCP tools, hooks, auth only.

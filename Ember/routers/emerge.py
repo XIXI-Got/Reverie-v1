@@ -12,7 +12,6 @@ from routers.deps import (
     card_decay,
     subjective_time,
     query_expander,
-    llm_reranker,
     ember_store,
     ember_embedding,
     memory_service,
@@ -50,7 +49,7 @@ async def emerge(payload: dict = Body(...)):
         top_k = max(1, min(int(payload.get("top_k", 20)), 50))
 
         user_id = str(payload.get("user_id") or "").strip()
-        if user_id:
+        if user_id and ember_store:
             try:
                 imp = await ember_store.impressions.get_impression(user_id)
                 profile_name = str(getattr(imp, "name", None) or "").strip() if imp else ""
@@ -145,14 +144,6 @@ async def emerge(payload: dict = Body(...)):
                     raw_hits = sorted(
                         by_id.values(), key=lambda h: float(h.get("score", 0) or 0), reverse=True,
                     )
-
-            if llm_reranker.enabled and raw_hits and query.strip():
-                try:
-                    reranked = await llm_reranker.rerank(query, raw_hits)
-                    if reranked:
-                        raw_hits = reranked
-                except Exception as e:
-                    logger.warning("LLM rerank failed (silent): %s", e)
 
             hits = []
             for h in raw_hits:

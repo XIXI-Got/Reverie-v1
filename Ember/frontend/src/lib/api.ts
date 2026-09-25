@@ -443,6 +443,15 @@ export interface RuntimeConfig {
   }
   llm_providers?: Record<string, { label?: string; base_url?: string; models?: string[] }>
   llm_roles?: { chat?: { provider?: string; model?: string } }
+  features?: {
+    projects?: boolean
+    cognitive?: boolean
+    persona?: boolean
+    wander?: boolean
+    sleep?: boolean
+    spreading_activation?: boolean
+    query_expansion?: boolean
+  }
 }
 
 export interface ConfigUpdatePayload {
@@ -979,8 +988,17 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  listProjects: () =>
-    apiFetch<{ projects: ProjectSummary[] }>('/api/projects'),
+  listProjects: async () => {
+    try {
+      return await apiFetch<{ projects: ProjectSummary[] }>('/api/projects')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg.includes('404') || msg.toLowerCase().includes('not found')) {
+        return { projects: [] as ProjectSummary[] }
+      }
+      throw e
+    }
+  },
 
   getProjectChangelog: (
     projectId: string,

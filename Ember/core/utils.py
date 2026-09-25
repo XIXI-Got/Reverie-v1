@@ -700,3 +700,26 @@ def augment_query_with_context(
     return f"{q} {ctx_short}".strip()
 
 
+def projects_enabled(cfg: dict | None) -> bool:
+    return bool((cfg or {}).get("projects", {}).get("enabled", True))
+
+
+def cognitive_enabled(cfg: dict | None) -> bool:
+    return bool((cfg or {}).get("cognitive", {}).get("enabled", True))
+
+
+def persona_enabled(cfg: dict | None) -> bool:
+    return bool((cfg or {}).get("persona", {}).get("enabled", True))
+
+
+def wander_track_enabled(cfg: dict | None) -> bool:
+    return bool((cfg or {}).get("wander", {}).get("enabled", True))
+
+
+def sleep_track_enabled(cfg: dict | None) -> bool:
+    return bool((cfg or {}).get("sleep", {}).get("enabled", True))
+
+
+def spreading_enabled(cfg: dict | None) -> bool:
+    return bool((cfg or {}).get("spreading_activation", {}).get("enabled", True))
+

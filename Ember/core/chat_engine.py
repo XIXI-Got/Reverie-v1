@@ -1444,7 +1444,14 @@ class ChatEngine:
                     from version_log import build_version_log_injection, extract_workspace_paths
 
                     pid = conversation_project_id(conv) if conv else ""
-                    if conversation_mode(conv) == "project" and pid and extract_workspace_paths(q):
+                    from utils import projects_enabled
+
+                    if (
+                        projects_enabled(self.config)
+                        and conversation_mode(conv) == "project"
+                        and pid
+                        and extract_workspace_paths(q)
+                    ):
                         vlog = build_version_log_injection(
                             pid, self.config, texts=[q], around_ts=None,
                         )
@@ -1509,7 +1516,9 @@ class ChatEngine:
                 from version_log import build_version_log_injection, extract_workspace_paths
 
                 pid = conversation_project_id(conv) if conv else ""
-                if conversation_mode(conv) == "project" and pid:
+                from utils import projects_enabled
+
+                if projects_enabled(self.config) and conversation_mode(conv) == "project" and pid:
                     probe_bits = [q]
                     for m in matches:
                         for key in (
@@ -1748,7 +1757,9 @@ class ChatEngine:
         pid = conversation_project_id(conv)
         mode = conversation_mode(conv)
         tools = list(CHAT_TOOLS)
-        project_ready = mode == "project" and bool(pid)
+        from utils import projects_enabled
+
+        project_ready = mode == "project" and bool(pid) and projects_enabled(self.config)
         if project_ready:
             tools = tools + FILE_TOOLS + REINDEX_TOOLS
 
@@ -2121,7 +2132,9 @@ class ChatEngine:
 
             pid = conversation_project_id(conv)
             mode = conversation_mode(conv)
-            project_ready = mode == "project" and bool(pid)
+            from utils import projects_enabled
+
+            project_ready = mode == "project" and bool(pid) and projects_enabled(self.config)
             stream_tools = list(CHAT_TOOLS)
             if project_ready and self.memory_service:
                 stream_tools = stream_tools + FILE_TOOLS + REINDEX_TOOLS
@@ -2624,7 +2637,9 @@ class ChatEngine:
         conv = await self.store.get(conv_id) or {}
         pid = conversation_project_id(conv)
         mode = conversation_mode(conv)
-        project_ready = mode == "project" and bool(pid)
+        from utils import projects_enabled
+
+        project_ready = mode == "project" and bool(pid) and projects_enabled(self.config)
         messages = list(pending.get("messages") or [])
         calls = list(pending.get("calls") or [])
         tool_actions = list(pending.get("tool_actions") or [])

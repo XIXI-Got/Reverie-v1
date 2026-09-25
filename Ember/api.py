@@ -64,6 +64,7 @@ from routers import (
     settings,
     vault,
 )
+from utils import projects_enabled
 from routers.deps import (
     config,
     logger,
@@ -234,10 +235,11 @@ for _router in (
     vault.router,
     chat.router,
     context.router,
-    projects.router,
     lab.router,
 ):
     app.include_router(_router)
+if projects_enabled(config):
+    app.include_router(projects.router)
 
 _FRONTEND_DIST = Path(__file__).resolve().parent / "frontend" / "dist"
 

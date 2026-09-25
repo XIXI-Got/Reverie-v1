@@ -1609,71 +1609,6 @@ def _rrf_fuse(hit_lists, topn):
     return out
 
 
-async def _llm_rerank_soft_fuse(
-    query: str,
-    hits: list[dict],
-    config: dict,
-    limit: int,
-) -> list[dict]:
-    """LLM listwise rerank + soft RRF fusion with the original rank.
-
-    Expand to a larger pool, ask the LLM to listwise-rank title+excerpt, then
-    fuse: fused = text_rrf + w * llm_rrf. The LLM order only perturbs the
-    original order — it never fully replaces it — so precise text matches
-    (quote hits) are not overridden by the LLM's semantic judgment.
-    """
-    from llm_rerank import ListwiseReranker
-    from card_store import CardStore
-
-    rr_cfg = (config.get("retrieval") or {}).get("llm_rerank", {}) or {}
-    reranker = ListwiseReranker(config)
-    if not reranker.enabled or not reranker.client:
-        return hits[:limit]
-
-    store = CardStore(config)
-    candidates: list[dict] = []
-    for h in hits:
-        cid = str(h.get("id") or "")
-        card = store.get(cid)
-        if card:
-            candidates.append({
-                "id": cid,
-                "title": card.get("title") or "",
-                "excerpt": card.get("excerpt") or "",
-            })
-    if len(candidates) < 2:
-        return hits[:limit]
-
-    ranking = await reranker.rerank(query, candidates)
-    if not ranking:
-        return hits[:limit]
-
-    w = float(rr_cfg.get("fusion_weight", 0.5))
-    rrf_k = float(rr_cfg.get("rrf_k", 60.0))
-    text_rrf = {c["id"]: 1.0 / (rrf_k + i + 1) for i, c in enumerate(candidates)}
-    llm_rrf: dict[str, float] = {}
-    for rank, idx in enumerate(ranking, 1):
-        if idx < len(candidates):
-            llm_rrf[candidates[idx]["id"]] = 1.0 / (rrf_k + rank)
-
-    fused = {cid: text_rrf[cid] + w * llm_rrf.get(cid, 0.0) for cid in text_rrf}
-    ordered = sorted(fused.items(), key=lambda x: -x[1])
-    by_id = {str(h.get("id") or ""): h for h in hits}
-
-    out: list[dict] = []
-    for cid, rrf in ordered:
-        h = by_id.get(cid)
-        if h is None:
-            continue
-        hit = dict(h)
-        hit["score"] = round(rrf, 6)
-        hit["source"] = "llm_rerank"
-        out.append(hit)
-        if len(out) >= limit:
-            break
-    return out
-
-
 async def search_cards_hybrid(
     query: str,
     config: dict,
@@ -1683,50 +1618,12 @@ async def search_cards_hybrid(
     augmented: str | None = None,
     pool: list[dict] | None = None,
 ) -> list[dict]:
-    """Hybrid card retrieval (text + optional vector) with optional concept
-    expansion and optional LLM listwise rerank.
-
-    - retrieval.concept_expand.enabled: LLM rewrites the query into category
-      words (no answer leakage), both lists fused via RRF.
-    - retrieval.llm_rerank.enabled: expand to a larger pool, LLM listwise-ranks
-      title+excerpt, then soft-fuse LLM rank with the original rank.
-    """
+    """Hybrid card retrieval (text + optional vector). Optional query expansion is applied upstream."""
     q = (query or "").strip()
     if not q:
         return []
-
-    sf = _surf_score_cfg(config)
-    retrieval_cfg = config.get("retrieval") or {}
-    ce_cfg = retrieval_cfg.get("concept_expand", {}) or {}
-    rr_cfg = retrieval_cfg.get("llm_rerank", {}) or {}
-    concept_enabled = bool(ce_cfg.get("enabled", False))
-    rerank_enabled = bool(rr_cfg.get("enabled", False))
-
-    if not concept_enabled and not rerank_enabled:
-        return await _search_hybrid_once(
-            q, config, ember_embedding=ember_embedding, limit=limit,
-            augmented=augmented, pool=pool,
-        )
-
-    inner_limit = max(limit, int(float(sf.get("emb_candidate_mult", 3.0)) * limit), 40)
-    base = await _search_hybrid_once(
-        q, config, ember_embedding=ember_embedding, limit=inner_limit,
+    return await _search_hybrid_once(
+        q, config, ember_embedding=ember_embedding, limit=limit,
         augmented=augmented, pool=pool,
     )
-
-    if concept_enabled:
-        from concept_expand import ConceptExpander
-        expander = ConceptExpander(config)
-        concept_q = await expander.expand(q)
-        if concept_q and concept_q != q:
-            concept_hits = await _search_hybrid_once(
-                concept_q, config, ember_embedding=ember_embedding, limit=inner_limit,
-                augmented=augmented, pool=pool,
-            )
-            base = _rrf_fuse([base, concept_hits], inner_limit)
-
-    if rerank_enabled:
-        base = await _llm_rerank_soft_fuse(q, base, config, limit)
-
-    return base[:limit]
 

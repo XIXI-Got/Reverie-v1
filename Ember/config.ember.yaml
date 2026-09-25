@@ -142,7 +142,12 @@ network:
   similarity_threshold_offset: -0.05
   use_embedding_layout: true
 persona:
+  enabled: true
   derive_from_import: true
+projects:
+  enabled: true
+cognitive:
+  enabled: true
 retrieval:
   bm25_weight: 0.3
   context_weight: 0.3
@@ -152,28 +157,11 @@ retrieval:
     max_expansions: 3
     model: ''
     temperature: 0.3
-  llm_rerank:
-    base_url: https://api.deepseek.com/v1
-    enabled: false
-    model: deepseek-chat
-    temperature: 0.0
-    max_items: 15
-    min_confidence: 0.6
-    pool_size: 60
-    top_ask: 20
-    excerpt_chars: 300
-    fusion_weight: 0.5
-    rrf_k: 60.0
-  concept_expand:
-    enabled: false
-    model: deepseek-chat
-    base_url: https://api.deepseek.com/v1
-    temperature: 0.0
-    max_chars: 30
   recency_gamma: 0.1
   use_context_by_default: true
   vector_only: false
 sleep:
+  enabled: true
   cluster_threshold: 0.75
   cross_cluster_threshold: 0.7
   max_connections_per_run: 20
@@ -341,7 +329,9 @@ topic_slicing:
   timeout_seconds: 300
 transport: stdio
 wander:
+  enabled: true
   min_cosine: 0.55
+  # min_idle_days: idle since last_active or created (see topic_mixer)
   min_idle_days: 3
   min_interest: 0.3
   noise_sigma: 0.01

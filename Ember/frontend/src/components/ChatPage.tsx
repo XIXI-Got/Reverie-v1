@@ -16,6 +16,7 @@ import {
   useConversationsQuery,
   useDefaultLiveGroupQuery,
   useMemoryGroupsQuery,
+  useConfigQuery,
   useProjectsQuery,
   useSurfacingSettingsQuery,
 } from '../lib/queries'
@@ -47,7 +48,9 @@ export function ChatPage({
   const { data: conversations = [], isLoading: loadingList } = useConversationsQuery(listSearch)
   const { data: liveGroup } = useDefaultLiveGroupQuery()
   const { data: memoryGroups = [] } = useMemoryGroupsQuery()
-  const { data: projects = [] } = useProjectsQuery()
+  const { data: runtimeConfig } = useConfigQuery()
+  const projectsEnabled = runtimeConfig?.features?.projects !== false
+  const { data: projects = [] } = useProjectsQuery(projectsEnabled)
   const { data: surfacingSettings } = useSurfacingSettingsQuery()
 
   function formatConvTime(iso?: string): string {

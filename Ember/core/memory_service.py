@@ -25,7 +25,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from dehydrator import Dehydrator
     from subjective_time import SubjectiveTimeEngine
-    from llm_rerank import LLMReranker
     from query_expansion import QueryExpander
 
 logger = logging.getLogger("ember.memory_service")
@@ -119,7 +118,6 @@ class MemoryService:
         subjective_time: "SubjectiveTimeEngine",
         *,
         query_expander: "QueryExpander | None" = None,
-        llm_reranker: "LLMReranker | None" = None,
         topic_mixer: Any = None,
         card_store: Any = None,
         ember_embedding: Any = None,
@@ -132,7 +130,6 @@ class MemoryService:
         self.dehydrator = dehydrator
         self.subjective_time = subjective_time
         self.query_expander = query_expander
-        self.llm_reranker = llm_reranker
         self.topic_mixer = topic_mixer
         self.card_store = card_store
         self.ember_embedding = ember_embedding

@@ -102,7 +102,12 @@ network:
   similarity_threshold_offset: -0.05
   use_embedding_layout: true
 persona:
+  enabled: true
   derive_from_import: true
+projects:
+  enabled: true
+cognitive:
+  enabled: true
 retrieval:
   bm25_weight: 0.3
   context_weight: 0.3
@@ -112,13 +117,6 @@ retrieval:
     max_expansions: 3
     model: ''
     temperature: 0.3
-  llm_rerank:
-    base_url: ''
-    enabled: false
-    max_items: 15
-    min_confidence: 0.6
-    model: ''
-    temperature: 0.1
   recency_gamma: 0.1
   use_context_by_default: true
   vector_only: false

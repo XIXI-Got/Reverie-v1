@@ -8,7 +8,17 @@ from fastapi.responses import JSONResponse
 
 from env_config import get_env, write_env_var
 from llm_providers import bind_chat_model, find_provider, public_providers
-from utils import load_config, setup_logging, config_path
+from utils import (
+    load_config,
+    setup_logging,
+    config_path,
+    projects_enabled,
+    cognitive_enabled,
+    persona_enabled,
+    wander_track_enabled,
+    sleep_track_enabled,
+    spreading_enabled,
+)
 from chat_engine import ConversationStore, ChatEngine
 from dehydrator import Dehydrator
 from decay_manager import DecayManager
@@ -19,7 +29,6 @@ from surfacing_hub import SurfacingHub
 from topic_mixer import TopicMixer
 from sleep import SleepEngine, SleepScheduler
 from query_expansion import QueryExpander
-from llm_rerank import LLMReranker
 from subjective_time import SubjectiveTimeEngine
 from snapshot import init_snapshot
 from integrity import init_integrity, bind_stores as bind_integrity_stores
@@ -255,17 +264,19 @@ bind_integrity_stores(
 
 # --- v3 Cognitive pipeline engines ---
 ember_embedding = EmberEmbeddingStore(config)
-ember_store = EmberStore(config)
+ember_store = EmberStore(config) if cognitive_enabled(config) else None
+_impression_store = ember_store.impressions if ember_store else None
 card_decay = DecayManager(
     config,
     card_store=card_store,
     subjective_time=subjective_time,
-    impression_store=ember_store.impressions,
+    impression_store=_impression_store,
 )
-try:
-    ember_store.set_embedding_engine(ember_embedding)
-except Exception as e:
-    logger.warning("EmberStore embedding engine injection failed: %s", e)
+if ember_store:
+    try:
+        ember_store.set_embedding_engine(ember_embedding)
+    except Exception as e:
+        logger.warning("EmberStore embedding engine injection failed: %s", e)
 
 topic_mixer = TopicMixer(
     config,
@@ -283,14 +294,12 @@ except Exception as e:
     sleep_engine = None
 sleep_scheduler = SleepScheduler(config, sleep_engine)
 query_expander = QueryExpander(config)
-llm_reranker = LLMReranker(config)
 conversation_store = ConversationStore(config.get("buckets_dir", "buckets"))
 memory_service = MemoryService(
     config,
     dehydrator,
     subjective_time,
     query_expander=query_expander,
-    llm_reranker=llm_reranker,
     topic_mixer=topic_mixer,
     card_store=card_store,
     ember_embedding=ember_embedding,
@@ -302,9 +311,10 @@ memory_service = MemoryService(
 
 def build_chat_engine(cfg):
     """Construct ChatEngine with full cognitive pipeline injections."""
+    imp = ember_store.impressions if ember_store else None
     return ChatEngine(
         cfg, conversation_store, memory_service,
-        impression_store=ember_store.impressions,
+        impression_store=imp,
         cognitive_store=ember_store,
         ember_embedding=ember_embedding,
         surfacing_hub=surfacing_hub,
@@ -367,6 +377,17 @@ def _config_snapshot() -> dict:
         },
         "llm_providers": public_providers(config),
         "llm_roles": dict(config.get("llm_roles") or {}),
+        "features": {
+            "projects": projects_enabled(config),
+            "cognitive": cognitive_enabled(config),
+            "persona": persona_enabled(config),
+            "wander": wander_track_enabled(config),
+            "sleep": sleep_track_enabled(config),
+            "spreading_activation": spreading_enabled(config),
+            "query_expansion": bool(
+                (config.get("retrieval") or {}).get("query_expansion", {}).get("enabled", False)
+            ),
+        },
     }
 
 
