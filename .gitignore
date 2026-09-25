@@ -26,7 +26,7 @@ Ember/frontend/node_modules/
 Ember/frontend/dist/
 Ember/frontend/android/app/build/
 Ember/frontend/android/.gradle/
-Ember/desktop-widget/node_modules/
+desktop-widget/node_modules/
 
 # 编辑器 / 系统 / Editor & OS
 .vscode/

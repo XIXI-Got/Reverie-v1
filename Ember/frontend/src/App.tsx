@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { auth, api, mapMemoryToMemoryListItem, type MemoryListItem, type ConflictReportEntry } from './lib/api'
+import { auth, api, mapMemoryToMemoryListItem, type MemoryListItem } from './lib/api'
 import { memoryDetailToListRaw, queryKeys, useMemoriesQuery } from './lib/queries'
 import { DashboardAuthGate } from './components/DashboardAuthGate'
 import { HomePage } from './components/HomePage'
@@ -11,7 +11,6 @@ import { MemoryHubPage, type MemoryHubTab } from './components/MemoryHubPage'
 import { ImportPage } from './components/ImportPage'
 import { ConfigPage } from './components/ConfigPage'
 import { MemoryDetail } from './components/MemoryDetailPanel'
-import { ConflictConfirmPanel } from './components/ConflictConfirmPanel'
 import { AppearanceSettings } from './components/AppearanceSettings'
 import { LanguageToggle } from './components/LanguageToggle'
 import { getInitialUiStyle, type UiStyleId } from './lib/uiStyle'
@@ -112,8 +111,6 @@ export default function App() {
   const [page, setPage] = useState<Page>('home')
   const [memoryTab, setMemoryTab] = useState<MemoryHubTab>('vault')
   const [selected, setSelected] = useState<MemoryListItem | null>(null)
-  const [chatConflicts, setChatConflicts] = useState<ConflictReportEntry[] | null>(null)
-  const [chatSessionId, setChatSessionId] = useState('')
   const [navOpen, setNavOpen] = useState(false)
   const [uiStyle, setUiStyle] = useState<UiStyleId>(getInitialUiStyle)
 
@@ -277,11 +274,6 @@ export default function App() {
       {page === 'chat' && (
         <ChatPage
           onSelectMemory={showDetail}
-          onOpenConflict={(conflicts, sessionId) => {
-            setChatConflicts(conflicts)
-            setChatSessionId(sessionId)
-            setSelected(null)
-          }}
           onGroupDetail={() => {
             setPage('memory')
             setMemoryTab('vault')
@@ -320,22 +312,6 @@ export default function App() {
         />
       )}
 
-      {page === 'chat' && chatConflicts && chatConflicts.length > 0 && (
-        <aside className="chat-conflict-sidebar memory-detail-sidebar">
-          <div className="memory-detail-sidebar-inner conflict-sidebar-inner">
-            <ConflictConfirmPanel
-              conflicts={chatConflicts}
-              sessionId={chatSessionId}
-              onClose={() => setChatConflicts(null)}
-              onCardSelect={id => {
-                setChatConflicts(null)
-                showDetail({ id })
-              }}
-              onConfirmed={() => setChatConflicts(null)}
-            />
-          </div>
-        </aside>
-      )}
     </>
   )
 }

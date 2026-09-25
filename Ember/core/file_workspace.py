@@ -305,11 +305,6 @@ class FileWorkspace:
         self.root = Path(self.store.workspace_root(pid)).resolve()
         self.snap_root = Path(snapshots_dir(pid, self.config)).resolve()
         self.log_path = changelog_path(pid, self.config)
-        try:
-            from agent_experiment import ensure_experiment_template
-            ensure_experiment_template(self.root)
-        except Exception:
-            logger.debug("experiment template seed skipped", exc_info=True)
 
     def _resolve(self, rel: str, *, must_exist: bool = False) -> tuple[str, Path]:
         rel_s = _posix_rel(rel)

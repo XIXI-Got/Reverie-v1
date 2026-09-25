@@ -1743,7 +1743,6 @@ class ChatEngine:
             FILE_TOOLS, FILE_TOOL_NAMES, FileWorkspace, FileWorkspaceError, parse_tool_args,
         )
         from reindex import REINDEX_TOOLS, REINDEX_TOOL_NAMES, execute_reindex
-        from agent_experiment import EXPERIMENT_TOOLS, EXPERIMENT_TOOL_NAMES, execute_experiment_tool
         from tool_markup import looks_like_tool_markup, parse_tool_markup
 
         pid = conversation_project_id(conv)
@@ -1751,7 +1750,7 @@ class ChatEngine:
         tools = list(CHAT_TOOLS)
         project_ready = mode == "project" and bool(pid)
         if project_ready:
-            tools = tools + FILE_TOOLS + REINDEX_TOOLS + EXPERIMENT_TOOLS
+            tools = tools + FILE_TOOLS + REINDEX_TOOLS
 
         async def _dispatch_project_tool(name: str, tool_args: dict) -> str:
             if name in FILE_TOOL_NAMES:
@@ -1764,15 +1763,6 @@ class ChatEngine:
                     tool_args,
                     card_store=getattr(ms, "card_store", None),
                     ember_embedding=self.ember_embedding,
-                )
-            if name in EXPERIMENT_TOOL_NAMES:
-                ws = FileWorkspace(pid, self.config)
-
-                async def _inner(step_name: str, step_args: dict) -> str:
-                    return await _dispatch_project_tool(step_name, step_args)
-
-                return await execute_experiment_tool(
-                    name, tool_args, workspace=ws, execute_tool=_inner,
                 )
             mem_args = dict(tool_args)
             mem_args["project_id"] = pid or ""
@@ -1862,7 +1852,6 @@ class ChatEngine:
                 project_tool = (
                     name in FILE_TOOL_NAMES
                     or name in REINDEX_TOOL_NAMES
-                    or name in EXPERIMENT_TOOL_NAMES
                 )
                 if project_tool and not project_ready:
                     result = "该工具仅在已绑定项目的项目模式下可用。"
@@ -2122,7 +2111,6 @@ class ChatEngine:
                 FILE_TOOLS, FILE_TOOL_NAMES, FileWorkspace, FileWorkspaceError, parse_tool_args,
             )
             from reindex import REINDEX_TOOLS, REINDEX_TOOL_NAMES, execute_reindex
-            from agent_experiment import EXPERIMENT_TOOLS, EXPERIMENT_TOOL_NAMES, execute_experiment_tool
 
             def _hold_markup(buf: str) -> bool:
                 if not looks_like_tool_markup(buf):
@@ -2136,7 +2124,7 @@ class ChatEngine:
             project_ready = mode == "project" and bool(pid)
             stream_tools = list(CHAT_TOOLS)
             if project_ready and self.memory_service:
-                stream_tools = stream_tools + FILE_TOOLS + REINDEX_TOOLS + EXPERIMENT_TOOLS
+                stream_tools = stream_tools + FILE_TOOLS + REINDEX_TOOLS
 
             async def _dispatch_project_tool(name: str, tool_args: dict) -> str:
                 if name in FILE_TOOL_NAMES:
@@ -2148,15 +2136,6 @@ class ChatEngine:
                         tool_args,
                         card_store=getattr(ms, "card_store", None),
                         ember_embedding=self.ember_embedding,
-                    )
-                if name in EXPERIMENT_TOOL_NAMES:
-                    ws = FileWorkspace(pid, self.config)
-
-                    async def _inner(step_name: str, step_args: dict) -> str:
-                        return await _dispatch_project_tool(step_name, step_args)
-
-                    return await execute_experiment_tool(
-                        name, tool_args, workspace=ws, execute_tool=_inner,
                     )
                 mem_args = dict(tool_args)
                 mem_args["project_id"] = pid or ""
@@ -2171,7 +2150,6 @@ class ChatEngine:
                     project_tool = (
                         name in FILE_TOOL_NAMES
                         or name in REINDEX_TOOL_NAMES
-                        or name in EXPERIMENT_TOOL_NAMES
                     )
                     try:
                         if project_tool and not project_ready:
@@ -2642,7 +2620,6 @@ class ChatEngine:
             FILE_TOOL_NAMES, FileWorkspace, FileWorkspaceError, parse_tool_args,
         )
         from reindex import REINDEX_TOOL_NAMES, execute_reindex
-        from agent_experiment import EXPERIMENT_TOOL_NAMES, execute_experiment_tool
 
         conv = await self.store.get(conv_id) or {}
         pid = conversation_project_id(conv)
@@ -2665,15 +2642,6 @@ class ChatEngine:
                     tool_args,
                     card_store=getattr(ms, "card_store", None),
                     ember_embedding=self.ember_embedding,
-                )
-            if name in EXPERIMENT_TOOL_NAMES:
-                ws = FileWorkspace(pid, self.config)
-
-                async def _inner(step_name: str, step_args: dict) -> str:
-                    return await _dispatch_project_tool(step_name, step_args)
-
-                return await execute_experiment_tool(
-                    name, tool_args, workspace=ws, execute_tool=_inner,
                 )
             mem_args = dict(tool_args)
             mem_args["project_id"] = pid or ""
@@ -2704,7 +2672,6 @@ class ChatEngine:
             project_tool = (
                 name in FILE_TOOL_NAMES
                 or name in REINDEX_TOOL_NAMES
-                or name in EXPERIMENT_TOOL_NAMES
             )
             try:
                 if project_tool and not project_ready:
@@ -2742,8 +2709,7 @@ class ChatEngine:
         if project_ready and self.memory_service:
             from file_workspace import FILE_TOOLS
             from reindex import REINDEX_TOOLS
-            from agent_experiment import EXPERIMENT_TOOLS
-            tools = tools + FILE_TOOLS + REINDEX_TOOLS + EXPERIMENT_TOOLS
+            tools = tools + FILE_TOOLS + REINDEX_TOOLS
 
         follow_kwargs: dict[str, Any] = {
             "model": self.model,
@@ -2765,7 +2731,7 @@ class ChatEngine:
                 name = fn.name
                 args = parse_tool_args(fn.arguments or "{}")
                 try:
-                    if name in FILE_TOOL_NAMES or name in REINDEX_TOOL_NAMES or name in EXPERIMENT_TOOL_NAMES:
+                    if name in FILE_TOOL_NAMES or name in REINDEX_TOOL_NAMES:
                         if not project_ready:
                             result = "该工具仅在已绑定项目的项目模式下可用。"
                         else:

@@ -53,7 +53,6 @@ from routers import (
     emerge,
     chat,
     context,
-    experiments,
     health,
     host_vault,
     maintenance,
@@ -235,7 +234,6 @@ for _router in (
     vault.router,
     chat.router,
     context.router,
-    experiments.router,
     projects.router,
     lab.router,
 ):

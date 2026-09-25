@@ -484,20 +484,6 @@ export interface ContextBudgetSettings {
   last_applied_preset?: string | null
 }
 
-export interface ConflictReportEntry {
-  type?: string
-  entity_key?: string
-  score?: number
-  status?: string
-  reason?: string
-  refs?: Array<{ card_id?: string; span?: string }>
-}
-
-export interface ConflictReport {
-  entries?: ConflictReportEntry[]
-  generated_at?: string
-}
-
 function normalizeCategory(m: RawMemoryItem): string {
   if (m.category) return String(m.category)
   if (Array.isArray(m.domain) && m.domain[0]) return String(m.domain[0])
@@ -632,19 +618,6 @@ export const api = {
   applyContextPreset: (presetName: string) =>
     apiFetch<{ preset: string; applied_keys: string[] }>(`/api/context/preset/${encodeURIComponent(presetName)}`, {
       method: 'POST',
-    }),
-
-  getConflictReport: () => apiFetch<ConflictReport>('/api/conflicts/report'),
-
-  confirmFact: (payload: {
-    session_id: string
-    refs: Array<{ card_id?: string }>
-    conclusion: string
-    preferred_ref?: { card_id?: string }
-  }) =>
-    apiFetch<{ status: string }>('/api/facts/confirm', {
-      method: 'POST',
-      body: JSON.stringify(payload),
     }),
 
   previewContextPreset: (presetName: string) =>
@@ -1422,8 +1395,6 @@ export interface ChatMessage {
   tool_actions?: ChatToolAction[]
   attachments?: ChatAttachment[]
   created_at?: string
-  conflict_hint?: boolean
-  conflicts?: ConflictReportEntry[]
   timing?: ChatTurnTiming
 }
 
@@ -1832,12 +1803,11 @@ export type ChatTokenUsage = {
 }
 
 export type ChatStreamEvent = {
-  type: 'token' | 'reasoning' | 'memory' | 'persona' | 'tool' | 'conflict' | 'done' | 'error' | 'warn' | 'status' | 'context' | 'tool_markup_confirm'
+  type: 'token' | 'reasoning' | 'memory' | 'persona' | 'tool' | 'done' | 'error' | 'warn' | 'status' | 'context' | 'tool_markup_confirm'
   message?: string
   content?: string
   items?: MemoryRef[]
   injection?: PersonaInjectionDebug
-  conflicts?: ConflictReportEntry[]
   name?: string
   result?: string
   status?: 'running' | 'done'

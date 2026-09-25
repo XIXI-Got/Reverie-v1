@@ -1,7 +1,6 @@
 from . import auth
 from . import emerge
 from . import chat
-from . import experiments
 from . import health
 from . import host_vault
 from . import maintenance

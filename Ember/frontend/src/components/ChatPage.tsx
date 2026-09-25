@@ -9,7 +9,6 @@ import {
   type ChatSettings,
   resolveMaxOutputTokens,
   CHAT_MAX_OUTPUT_TOKENS_DEFAULT,
-  type ConflictReportEntry,
   type ConversationDetail,
 } from '../lib/api'
 import {
@@ -34,11 +33,9 @@ import { mergeConversationMessages } from '../lib/mergeChatMessages'
 
 export function ChatPage({
   onSelectMemory,
-  onOpenConflict,
   onGroupDetail,
 }: {
   onSelectMemory?: (item: EmergeHit) => void
-  onOpenConflict?: (conflicts: ConflictReportEntry[], sessionId: string) => void
   onGroupDetail?: (groupId: string) => void
 }) {
   const { t, formatTime } = useT()
@@ -746,9 +743,6 @@ export function ChatPage({
         onOpenGroupBind={openGroupBind}
         onCancelMemoryScope={() => { void cancelMemoryScope() }}
         onOpenGroupDetail={onGroupDetail}
-        onOpenConflict={conflicts => {
-          if (activeId) onOpenConflict?.(conflicts, activeId)
-        }}
       />
 
       {cardDetailId && (

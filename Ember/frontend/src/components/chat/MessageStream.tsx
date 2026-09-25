@@ -30,7 +30,7 @@ import {
   estimateTokensApprox,
   type ContextUsage,
 } from '../../lib/contextMeter'
-import type { ChatTracePart, ConflictReportEntry } from '../../lib/api'
+import type { ChatTracePart } from '../../lib/api'
 import {
   appendThinkingPart,
   resolveMessageTrace,
@@ -78,7 +78,6 @@ export type MessageStreamProps = {
   onOpenGroupBind: () => void
   onCancelMemoryScope: () => void
   onOpenGroupDetail?: (groupId: string) => void
-  onOpenConflict?: (conflicts: ConflictReportEntry[]) => void
 }
 
 const ATTACH_ACCEPT_EXTS = new Set([
@@ -129,13 +128,11 @@ function resizeTextarea(el: HTMLTextAreaElement | null) {
 /** Memoized so composer keystrokes do not re-parse every bubble's markdown. */
 const ChatHistoryBubble = memo(function ChatHistoryBubble({
   message: m,
-  onOpenConflict,
   renderMemoryRefLabel,
   formatTime,
   t,
 }: {
   message: ChatMessage
-  onOpenConflict?: (conflicts: ConflictReportEntry[]) => void
   renderMemoryRefLabel: (r: MemoryRef, clickable?: boolean) => ReactNode
   formatTime: (date: Date | string | number, options?: Intl.DateTimeFormatOptions) => string
   t: (key: string, params?: Record<string, string | number>) => string
@@ -154,15 +151,6 @@ const ChatHistoryBubble = memo(function ChatHistoryBubble({
           />
         )}
         {m.content?.trim() ? <ChatMarkdown content={m.content} /> : null}
-        {m.role === 'assistant' && m.conflict_hint && m.conflicts?.length ? (
-          <button
-            type="button"
-            className="chat-conflict-badge"
-            onClick={() => onOpenConflict?.(m.conflicts!)}
-          >
-            ⚠ {t('chat.memoryConflict')}
-          </button>
-        ) : null}
         {m.attachments && m.attachments.length > 0 && (
           <div className="chat-attachments">
             {m.attachments.map(a => (
@@ -277,7 +265,6 @@ export function MessageStream({
   onOpenGroupBind,
   onCancelMemoryScope,
   onOpenGroupDetail,
-  onOpenConflict,
 }: MessageStreamProps) {
   const { t, formatTime } = useT()
   const isMobile = useIsMobile()
@@ -322,7 +309,6 @@ export function MessageStream({
   const modelDrawerRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  const [streamConflicts, setStreamConflicts] = useState<ConflictReportEntry[]>([])
   const [markupConfirm, setMarkupConfirm] = useState<ToolMarkupConfirm | null>(null)
   const [markupConfirmBusy, setMarkupConfirmBusy] = useState(false)
 
@@ -332,7 +318,6 @@ export function MessageStream({
       setStreamReasoning('')
       setStreamTrace([])
       setMemoryRefs([])
-      setStreamConflicts([])
       setStreamPhase(null)
       setStreamTiming(null)
       setMarkupConfirm(null)
@@ -347,9 +332,6 @@ export function MessageStream({
     },
     onMemory: setMemoryRefs,
     onPersona: () => {},
-    onConflict: (conflicts: ConflictReportEntry[] | undefined) => {
-      if (conflicts?.length) setStreamConflicts(conflicts)
-    },
     onStatus: setStreamPhase,
     onTiming: setStreamTiming,
     onContext: setContextUsage,
@@ -727,7 +709,6 @@ export function MessageStream({
             <ChatHistoryBubble
               key={m.id}
               message={m}
-              onOpenConflict={onOpenConflict}
               renderMemoryRefLabel={renderMemoryRefLabel}
               formatTime={formatTime}
               t={t}
@@ -743,15 +724,6 @@ export function MessageStream({
                   <ChatTraceList parts={streamTraceView} thinkingDefaultOpen />
                 )}
                 {streamDisplay.content && <ChatMarkdown content={streamDisplay.content} />}
-                {streamConflicts.length > 0 && (
-                  <button
-                    type="button"
-                    className="chat-conflict-badge"
-                    onClick={() => onOpenConflict?.(streamConflicts)}
-                  >
-                    ⚠ {t('chat.memoryConflict')}
-                  </button>
-                )}
                 {(streamBuf || streamDisplay.thinking) && <span className="chat-cursor">▍</span>}
                 {streamTiming && <ChatTimingStrip timing={streamTiming} />}
               </div>

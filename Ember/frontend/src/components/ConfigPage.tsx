@@ -14,7 +14,6 @@ import { MemoryBudgetPanel } from './MemoryBudgetPanel'
 import { ScenePresetPanel } from './ScenePresetPanel'
 import { BudgetUsageDebugPanel } from './BudgetUsageDebugPanel'
 import { SurfacingPreviewPanel } from './SurfacingPreviewPanel'
-import { ConflictReportPanel } from './ConflictReportPanel'
 import { TestPage } from './TestPage'
 
 const LLM_PRESET_MODELS = [
@@ -403,13 +402,6 @@ export function ConfigPage() {
           <section className="config-section">
             <div className="config-section-title">{t('config.scenePreset')}</div>
             <ScenePresetPanel />
-          </section>
-
-          {/* ---- Conflict report (#39 / #38) ---- */}
-          <section className="config-section">
-            <div className="config-section-title">{t('config.conflicts')}</div>
-            <div className="config-hint">{t('config.conflictsHint')}</div>
-            <ConflictReportPanel />
           </section>
 
           {/* ---- Debug tools ---- */}

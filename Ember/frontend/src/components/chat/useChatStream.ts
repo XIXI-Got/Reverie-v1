@@ -7,7 +7,6 @@ import {
   type ChatTokenUsage,
   type ChatTracePart,
   type ChatTurnTiming,
-  type ConflictReportEntry,
   type MemoryRef,
   type PersonaInjectionDebug,
 } from '../../lib/api'
@@ -46,7 +45,6 @@ export type StreamHandlers = {
   onTool: (tool: { name: string; result: string; status?: 'running' | 'done' }) => void
   onMemory: (items: MemoryRef[]) => void
   onPersona: (injection: PersonaInjectionDebug) => void
-  onConflict?: (conflicts: ConflictReportEntry[] | undefined) => void
   onStatus?: (phase: string) => void
   onTiming?: (timing: ChatTurnTiming) => void
   onContext?: (usage: { used: number; limit: number; pct?: number }) => void
@@ -85,7 +83,6 @@ export function useChatStream({
   t,
 }: UseChatStreamOptions) {
   const memoryRefsRef = useRef<MemoryRef[]>([])
-  const conflictRef = useRef<ConflictReportEntry[]>([])
   const abortRef = useRef<AbortController | null>(null)
   const sendingRef = useRef(false)
   const streamingRef = useRef(false)
@@ -119,8 +116,6 @@ export function useChatStream({
     onStreamingChange(true)
     streamHandlers.onReset()
     memoryRefsRef.current = []
-    conflictRef.current = []
-
     api.tick(1).catch(e => {
       toast.error(e instanceof Error ? e.message : t('common.operationFailed'))
     })
@@ -158,9 +153,6 @@ export function useChatStream({
           reasoningAccum += ev.content
           streamTrace = appendThinkingPart(streamTrace, ev.content)
           streamHandlers.onReasoning(ev.content, reasoningAccum)
-        } else if (ev.type === 'conflict' && ev.conflicts?.length) {
-          conflictRef.current = ev.conflicts
-          streamHandlers.onConflict?.(ev.conflicts)
         } else if (ev.type === 'tool_markup_confirm' && ev.confirm_id) {
           streamHandlers.onToolMarkupConfirm?.({
             confirm_id: ev.confirm_id,
@@ -187,10 +179,6 @@ export function useChatStream({
           const visible = (ev.content ?? '').trim()
             || tagParsed.content.trim()
             || accumulated.trim()
-          const conflicts = conflictRef.current.length ? [...conflictRef.current] : undefined
-          const hasConflict = conflictRef.current.length > 0
-          conflictRef.current = []
-          streamHandlers.onConflict?.(undefined)
           onReloadList()
           if (!visible && !thinking && !ev.message_id) {
             void onReloadConversation(convId)
@@ -207,8 +195,6 @@ export function useChatStream({
             trace: trace || undefined,
             memory_refs: refs.length ? refs : undefined,
             tool_actions: toolActions,
-            conflict_hint: hasConflict ? true : undefined,
-            conflicts,
             timing: ev.timing,
             created_at: new Date().toISOString(),
           }

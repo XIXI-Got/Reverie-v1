@@ -8,9 +8,7 @@ import { SearchPage } from './SearchPage'
 import { NetworkPage } from './NetworkPage'
 import { MemoryDetail } from './MemoryDetailPanel'
 import { MemoryCardDetail } from './MemoryCardDetail'
-import { ConflictConfirmPanel } from './ConflictConfirmPanel'
 import { useT } from '../contexts/LanguageContext'
-import type { ConflictReportEntry } from '../lib/api'
 
 export type MemoryHubTab = 'vault' | 'search' | 'network'
 
@@ -19,7 +17,6 @@ const TAB_KEYS: MemoryHubTab[] = ['vault', 'search', 'network']
 type SidebarView =
   | { kind: 'memory'; memory: MemoryListItem; fromNetwork?: boolean }
   | { kind: 'card'; cardId: string }
-  | { kind: 'conflict'; conflicts: ConflictReportEntry[]; sessionId: string }
   | null
 
 function isCardNode(id: string, type?: string) {
@@ -169,19 +166,6 @@ export function MemoryHubPage({
           />
         )}
 
-        {sidebar?.kind === 'conflict' && (
-          <aside className="memory-detail-sidebar">
-            <div className="memory-detail-sidebar-inner conflict-sidebar-inner">
-              <ConflictConfirmPanel
-                conflicts={sidebar.conflicts}
-                sessionId={sidebar.sessionId}
-                onClose={() => setSidebar(null)}
-                onCardSelect={id => showDetail({ id })}
-                onConfirmed={() => setSidebar(null)}
-              />
-            </div>
-          </aside>
-        )}
       </div>
     </div>
   )
