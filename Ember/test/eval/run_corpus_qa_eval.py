@@ -11,8 +11,8 @@ Modes:
               (shows how much a dumb recency buffer covers)
 
 Usage:
-  python test/run_corpus_qa_eval.py
-  python test/run_corpus_qa_eval.py --budgets 2000,4000,8000,16000
+  python test/eval/run_corpus_qa_eval.py
+  python test/eval/run_corpus_qa_eval.py --budgets 2000,4000,8000,16000
 """
 from __future__ import annotations
 
@@ -23,9 +23,13 @@ import os
 import sys
 from collections import defaultdict
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
-sys.path.insert(0, HERE)
+EVAL_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(EVAL_DIR)
+ROOT = os.path.dirname(TEST_DIR)
+sys.path.insert(0, TEST_DIR)
+from _paths import DATA_DIR, OUTPUT_DIR  # noqa: E402
+
+sys.path.insert(0, EVAL_DIR)
 
 from qa_score import (  # noqa: E402
     evidence_window,
@@ -33,9 +37,9 @@ from qa_score import (  # noqa: E402
     score_window,
 )
 
-QA_PATH = os.path.join(HERE, "qa.json")
-CORPUS = os.path.join(HERE, "corpus")
-OUT_DIR = os.path.join(HERE, "output", "corpus_qa")
+QA_PATH = os.path.join(DATA_DIR, "qa.json")
+CORPUS = os.path.join(DATA_DIR, "corpus")
+OUT_DIR = os.path.join(OUTPUT_DIR, "corpus_qa")
 MONTHS = [f"M{i}" for i in range(1, 13)]
 DEFAULT_BUDGETS = (2000, 4000, 8000, 16000)
 WINDOW_BINS = (

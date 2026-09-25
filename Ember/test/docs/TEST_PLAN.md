@@ -64,7 +64,7 @@
   - LiveAnnotateBackfill（api.py lifespan，interval/limit/max_attempts 可配）+ backfill_annotations；API 级验证（test/p0_2_verify.py）：3 卡 failed → 周期扫描后全部 skip(attempts=2)，PASS
 - [x] 原子写入：LLM 标注产物校验字段非空后一次性落盘
   - title/summary 非空校验通过才提交 done；单次 store.save 落盘
-- [x] 向量只在 done 后存；breath 默认只碰 done 卡片
+- [x] 向量只在 done 后存；emerge 默认只碰 done 卡片
   - embedding 移入 done 分支；card_surfacing._card_retrievable 只放行 done/无状态卡；验证：failed/skip 卡不出现在 /api/cards/search（count=0）
 - [x] 验证：手动造 pending 卡 + 模拟 LLM 挂起 + 重启 API，确认不重复读、不半截
   - 探针（本地吞响应服务器模拟挂起）+ API 级验证（坏 model 配置 400 → failed → backfill → skip）完成；测试配置 test/config.test.p0_2.yaml
@@ -94,7 +94,7 @@
   - 参数扫描（test/output/scan_score_params/，5 次重跑确定性一致）：bonus+20 总命中率峰值 0.790（top(n+1)/n 口径，仅该语料内有效）；cap 无敏感度取 30 安全
   - **硬事实（不依赖测试集有效性）**：v1 布尔 55 短路（三版本 diff 一致 + 41 卡实测分数分布 {0,28,55}）、fuzzy any-keyword 无门控、"睡眠调整"→"需求调整记录"复现
   - embedding 无重叠对（减肥/失眠：关闭 0 → 开启命中 0.519/0.370）为硬验证
-- [x] Golden 回归护栏：test/golden_regression.py（隔离 store）13/13 PASS（评分 v2.1 未破坏既有查询）——回归用途保留
+- [x] Golden 回归护栏：test/eval/golden_regression.py（隔离 store）13/13 PASS（评分 v2.1 未破坏既有查询）——回归用途保留
 - [x] 检索 positive 判定改人工审核（retrieval_audit.py 带完整卡面输出）——**当前仅作回归冒烟，不再产出质量结论**
 - [x] 去掉 chat_recall 自动评分：记忆测试只测检索层，模型接话/引用只做主观场景测试
 - [ ] **新测试方案（B，待用户输入）**：真实语料（用户真实 store core/buckets）+ 真实查询（用户提供 10-20 条）+ 人工三级标注（强/弱/不相关）+ NDCG@K 或加权 precision@K
@@ -102,12 +102,12 @@
 ### P1-4 记忆召回 —— 已验证（含修复后复测；自动评分已按 v2 标准停用）
 
 - [x] 真实对话场景召回率：命中 / 遗漏 / 幻觉（区别于静态测试文本）
-  - **修复后复测（test/output/p1_4_breath_retest.json）**：10 条回访查询 → /api/breath **10/10 命中**（各 5 条，http 200）+ /api/cards/search **10/10 命中**（10-20 条/查询）——之前"0 命中"是 PowerShell GBK 控制台把中文查询变 ?????? 的客户端假象，非产品问题
+  - **修复后复测（test/output/p1_4_surfacing_retest.json）**：10 条回访查询 → /api/emerge **10/10 命中**（各 5 条，http 200）+ /api/cards/search **10/10 命中**（10-20 条/查询）——之前"0 命中"是 PowerShell GBK 控制台把中文查询变 ?????? 的客户端假象，非产品问题
   - 聊天内自动注入：per-conversation auto_surface=true 下 memory_hits 仍 0（修复前后一致）→ 架构性：聊天 surfacing（bucket_mgr.search_for_surfacing）不浮现跨会话 live 卡；默认配置 auto_surface_on_message=false。修复后快照 test/output/p1_4_recall_summary.json（修复前快照保留为 p1_4_recall_summary_prefix.json）
-- [x] breath 触发方式：关键词太窄/太宽、远场回忆误触发
-  - 修复 active_memory_query 2 个真 bug（min_kw_ratio、bid 未定义，均为 UnboundLocalError）；breath 路径现在稳定返回 200 + 真实命中
+- [x] emerge 触发方式：关键词太窄/太宽、远场回忆误触发
+  - 修复 active_memory_query 2 个真 bug（min_kw_ratio、bid 未定义，均为 UnboundLocalError）；emerge 路径现在稳定返回 200 + 真实命中
 - [x] 验证：experiment_runner 跑多轮，人读 transcript 判断
-  - 10 轮回访实验 transcript 在 test/data-test-buckets/derived/experiments/；结论：显式检索（breath/cards/emerge）召回健康，聊天自动浮现需配置开启（架构现状，非缺陷）
+  - 10 轮回访实验 transcript 在 test/data-test-buckets/derived/experiments/；结论：显式检索（emerge/cards/emerge）召回健康，聊天自动浮现需配置开启（架构现状，非缺陷）
 
 ### P1-5 衰减 —— 已验证
 
@@ -148,8 +148,8 @@
 
 - [x] 确认形态：eval 跑分 / 对话调试器（当前判断为纯壳、多工具轻主体）
   - 结论：DSH 即"纯壳、多工具、轻主体"，每窗口一个 agent preset（工具/技能按 preset 裁剪，见本会话"单窗口禁用工具/skill"说明）；MCP 客户端接入成熟
-- [x] MCP 接入：Ember 作 server 暴露 breath/hold/trace/grow + 文件工具 + 自定义工具
-  - server.py 本就是 FastMCP server（emerge/breath/hold/grow/trace/pulse/recall/tick）；**本轮补 5 个 MCP 文件工具**（file_list/read/write/mkdir/restore，复用 FileWorkspace + changelog）+ `__main__` transport 支持（REVERIE_TRANSPORT=stdio|sse|streamable-http）
+- [x] MCP 接入：Ember 作 server 暴露 emerge/hold/trace/grow + 文件工具 + 自定义工具
+  - server.py 本就是 FastMCP server（emerge/hold/grow/trace/pulse/recall/tick）；**本轮补 5 个 MCP 文件工具**（file_list/read/write/mkdir/restore，复用 FileWorkspace + changelog）+ `__main__` transport 支持（REVERIE_TRANSPORT=stdio|sse|streamable-http）
 - [x] 兼容性：mcp 1.27.1 + FastMCP；钉死 mcp>=1.27.1,<2，不升 2.x
   - 实测 mcp==1.27.1 + FastMCP 工作正常（streamable-http 客户端往返 PASS）
 - [x] 关键自检：能否驱动文件读写后看检索/衰减变化（不只是调工具）

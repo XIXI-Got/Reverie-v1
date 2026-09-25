@@ -14,8 +14,12 @@ import json
 import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(TOOLS_DIR)
+ROOT = os.path.dirname(TEST_DIR)
+sys.path.insert(0, TEST_DIR)
+from _paths import OUTPUT_DIR  # noqa: E402
+
 for sub in ("core", "stores", "wander"):
     sys.path.insert(0, os.path.join(ROOT, sub))
 sys.path.insert(0, ROOT)
@@ -107,7 +111,7 @@ async def annotate_lab(*, concurrency: int = 4) -> dict:
                 "labels": c.get("topic_labels") or [],
             }
         )
-    out = os.path.join(HERE, "output", "corpus_qa", "lab_annotate.json")
+    out = os.path.join(OUTPUT_DIR, "corpus_qa", "lab_annotate.json")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"ok": ok, "fallback": fail, "rows": rows}, f, ensure_ascii=False, indent=2)

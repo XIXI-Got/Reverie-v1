@@ -12,7 +12,7 @@
 ## 不要叠多个后端
 
 若已经很卡，先运行 `stop.bat`，再重新 `start.bat`。  
-不要同时再开父目录 `Reverie-v1/start.bat` / `start.ps1`（那会再拉一套旧端口服务）。
+不要同时再开**父仓库根目录**的 `start.bat` / `start.ps1`（那会再拉一套旧端口服务）。
 
 ## 发版
 

@@ -9,7 +9,7 @@ router = APIRouter()
 def _lab_or_403():
     if is_lab_store(config):
         return None
-    return _err("current buckets_dir is the live store; start the lab with python test/memory_lab.py serve", 403)
+    return _err("current buckets_dir is the live store; start the lab with python test/eval/memory_lab.py serve", 403)
 
 
 @router.get("/api/lab/status")

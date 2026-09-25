@@ -24,8 +24,12 @@ import json
 import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(TOOLS_DIR)
+ROOT = os.path.dirname(TEST_DIR)
+sys.path.insert(0, TEST_DIR)
+from _paths import DATA_DIR, OUTPUT_DIR  # noqa: E402
+
 for sub in ("core", "stores", "wander"):
     sys.path.insert(0, os.path.join(ROOT, sub))
 sys.path.insert(0, ROOT)
@@ -35,7 +39,7 @@ from lab_store import default_lab_dir, ensure_lab_dir, wipe_lab_store
 BUCKETS = default_lab_dir()
 CONV_ID = "corpus-qa-shenyan"
 MONTHS = [f"M{i}" for i in range(1, 13)]
-OUT = os.path.join(HERE, "output", "corpus_qa", "inject.json")
+OUT = os.path.join(OUTPUT_DIR, "corpus_qa", "inject.json")
 
 TEST_BANNER_USER = (
     "【测试标记】这不是真实记忆，是长记忆系统的测试语料。"
@@ -63,7 +67,7 @@ def _setup_stdio() -> None:
 def load_rounds() -> list[dict]:
     rounds = []
     for m in MONTHS:
-        rows = json.load(open(os.path.join(HERE, "corpus", m + "_pilot.json"), encoding="utf-8"))
+        rows = json.load(open(os.path.join(DATA_DIR, "corpus", m + "_pilot.json"), encoding="utf-8"))
         by: dict[int, dict] = {}
         for r in rows:
             tn = int(r["turn"])

@@ -27,11 +27,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from typing import Any
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-CORPUS = os.path.join(HERE, "corpus")
-MARKS = os.path.join(HERE, "marks")
+_EVAL_DIR = os.path.dirname(os.path.abspath(__file__))
+_TEST_DIR = os.path.dirname(_EVAL_DIR)
+sys.path.insert(0, _TEST_DIR)
+from _paths import DATA_DIR  # noqa: E402
+
+CORPUS = os.path.join(DATA_DIR, "corpus")
+MARKS = os.path.join(DATA_DIR, "marks")
 MONTHS = [f"M{i}" for i in range(1, 13)]
 
 # fact_id → list of alias groups. Each group must appear in cited evidence.

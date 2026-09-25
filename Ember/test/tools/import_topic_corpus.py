@@ -19,8 +19,15 @@ import json
 import os
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(TOOLS_DIR)
+ROOT = os.path.dirname(TEST_DIR)
+sys.path.insert(0, TEST_DIR)
+sys.path.insert(0, TOOLS_DIR)
+from _paths import OUTPUT_DIR  # noqa: E402
+
+_CORPUS_QA = os.path.join(OUTPUT_DIR, "corpus_qa")
+
 for sub in ("core", "stores", "wander"):
     sys.path.insert(0, os.path.join(ROOT, sub))
 sys.path.insert(0, ROOT)
@@ -42,8 +49,8 @@ from inject_corpus import (  # noqa: E402
 VARIANTS = {
     "v1": {
         "lab": topic_lab_dir,
-        "out": os.path.join(HERE, "output", "corpus_qa", "topic_inject.json"),
-        "cards": os.path.join(HERE, "output", "corpus_qa", "topic_cards.json"),
+        "out": os.path.join(_CORPUS_QA, "topic_inject.json"),
+        "cards": os.path.join(_CORPUS_QA, "topic_cards.json"),
         "conv_title": "【测试语料】沈砚·全年对话（话题转换切片）",
         "group_label": "【测试语料】沈砚·话题切片",
         "group_id": "mg_shenyan_topic",
@@ -56,8 +63,8 @@ VARIANTS = {
     },
     "v2": {
         "lab": topic_lab_v2_dir,
-        "out": os.path.join(HERE, "output", "corpus_qa", "topic_inject_v2.json"),
-        "cards": os.path.join(HERE, "output", "corpus_qa", "topic_cards_v2.json"),
+        "out": os.path.join(_CORPUS_QA, "topic_inject_v2.json"),
+        "cards": os.path.join(_CORPUS_QA, "topic_cards_v2.json"),
         "conv_title": "【测试语料】沈砚·全年对话（话题转换切片 v2）",
         "group_label": "【测试语料】沈砚·话题切片 v2",
         "group_id": "mg_shenyan_topic_v2",
@@ -83,8 +90,8 @@ def _suffixed_spec(suffix: str) -> dict:
         raise ValueError("--suffix must not be empty")
     return {
         "lab": lambda: topic_lab_variant_dir(safe),
-        "out": os.path.join(HERE, "output", "corpus_qa", f"topic_inject_{safe}.json"),
-        "cards": os.path.join(HERE, "output", "corpus_qa", f"topic_cards_{safe}.json"),
+        "out": os.path.join(_CORPUS_QA, f"topic_inject_{safe}.json"),
+        "cards": os.path.join(_CORPUS_QA, f"topic_cards_{safe}.json"),
         "conv_title": f"【测试语料】沈砚·全年对话（话题转换切片 {safe}）",
         "group_label": f"【测试语料】沈砚·话题切片 {safe}",
         "group_id": f"mg_shenyan_topic_{safe}",

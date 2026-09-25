@@ -1,0 +1,47 @@
+# Ember-local gitignore (E2): parent repo ignores `data/` globally;
+# un-ignore tracked evaluation inputs under test/data/.
+!test/data/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Runtime memory data (never commit)
+core/buckets/
+stores/cognitive/
+*.db
+*.log
+.conversations.json
+.subjective_state.json
+.dashboard_auth.json
+import_state.json
+
+# Secrets
+.env
+config.yaml
+
+# Frontend build artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/android/app/build/
+frontend/android/.gradle/
+
+# Test lab stores & scratch outputs (regenerable)
+test/data-*-buckets/
+test/data-golden-cards/
+test/data-memory-lab/
+test/data-memory-lab-qa/
+test/data-memory-lab-qa-fine/
+test/data-memory-topic/
+test/data-memory-topic-*/
+test/data-t710/
+test/data-t710-buckets/
+test/data-test-buckets/
+test/data-corpus-qa-buckets/
+test/data-p02probe-buckets/
+test/data-golden-buckets/
+test/output/
+test/.test_token*

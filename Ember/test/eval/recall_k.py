@@ -4,17 +4,20 @@ import json
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, ROOT)
+EVAL_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(EVAL_DIR)
+ROOT = os.path.dirname(TEST_DIR)
+sys.path.insert(0, TEST_DIR)
+sys.path.insert(0, EVAL_DIR)
 for sub in ("core", "stores", "wander"):
     sys.path.insert(0, os.path.join(ROOT, sub))
-os.environ["REVERIE_BUCKETS_DIR"] = os.path.join(ROOT, "test", "data-t710-buckets")
+os.environ["REVERIE_BUCKETS_DIR"] = os.path.join(TEST_DIR, "data-t710-buckets")
 
 from utils import load_config  # noqa: E402
 from card_surfacing import CardSurfacing  # noqa: E402
 from score_pipeline import l1_card_for  # noqa: E402
 
-CORPUS = os.path.join(ROOT, "test", "data-t710", "corpus_710.json")
+CORPUS = os.path.join(TEST_DIR, "data-t710", "corpus_710.json")
 
 cfg = load_config()
 sf = CardSurfacing(cfg)

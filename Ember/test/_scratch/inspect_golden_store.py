@@ -4,8 +4,15 @@ import glob
 import json
 import os
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-gpath = r"F:\AI_Sandbox\Reverie-v1\tests\golden_retrieval.json"
+SCRATCH_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(SCRATCH_DIR)
+import sys
+
+sys.path.insert(0, TEST_DIR)
+from _paths import DATA_DIR  # noqa: E402
+
+ROOT = os.path.dirname(TEST_DIR)
+gpath = os.path.join(DATA_DIR, "golden_retrieval.json")
 g = json.load(open(gpath, encoding="utf-8"))
 print("golden buckets:", len(g["buckets"]), flush=True)
 for b in g["buckets"]:

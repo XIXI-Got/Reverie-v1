@@ -9,11 +9,13 @@ import json
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(TOOLS_DIR)
+ROOT = os.path.dirname(TEST_DIR)
 sys.path.insert(0, ROOT)
 for sub in ("core", "stores", "wander"):
     sys.path.insert(0, os.path.join(ROOT, sub))
-os.environ["REVERIE_BUCKETS_DIR"] = os.path.join(ROOT, "test", "data-test-buckets")
+os.environ["REVERIE_BUCKETS_DIR"] = os.path.join(TEST_DIR, "data-test-buckets")
 
 from utils import load_config  # noqa: E402
 from card_store import CardStore  # noqa: E402

@@ -6,13 +6,13 @@ Live memories stay in core/buckets. This lab is test/data-memory-lab and is
 safe to wipe.
 
 Usage:
-  python test/memory_lab.py status
-  python test/memory_lab.py wipe
-  python test/memory_lab.py inject [--force]
-  python test/memory_lab.py serve [--port 1320]
-  python test/memory_lab.py eval [--force] [--embed] [--store PATH] [--inject-json PATH]
-  python test/memory_lab.py topic-import [--force] [--resume] [--variant v1|v2]
-  python test/memory_lab.py clean-live
+  python test/eval/memory_lab.py status
+  python test/eval/memory_lab.py wipe
+  python test/eval/memory_lab.py inject [--force]
+  python test/eval/memory_lab.py serve [--port 1320]
+  python test/eval/memory_lab.py eval [--force] [--embed] [--store PATH] [--inject-json PATH]
+  python test/eval/memory_lab.py topic-import [--force] [--resume] [--variant v1|v2]
+  python test/eval/memory_lab.py clean-live
 """
 from __future__ import annotations
 
@@ -22,8 +22,12 @@ import os
 import subprocess
 import sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+EVAL_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(EVAL_DIR)
+ROOT = os.path.dirname(TEST_DIR)
+sys.path.insert(0, TEST_DIR)
+from _paths import TOOLS_DIR  # noqa: E402
+
 sys.path.insert(0, os.path.join(ROOT, "core"))
 sys.path.insert(0, ROOT)
 
@@ -67,7 +71,7 @@ def cmd_wipe(_: argparse.Namespace) -> int:
     ensure_lab_dir(LAB)
     out = wipe_lab_store(LAB)
     _print_status(out)
-    legacy = os.path.join(HERE, "data-corpus-qa-buckets")
+    legacy = os.path.join(TEST_DIR, "data-corpus-qa-buckets")
     if os.path.isdir(legacy) and os.path.abspath(legacy) != os.path.abspath(LAB):
         print("[memory-lab] also wiping leftover data-corpus-qa-buckets", flush=True)
         _print_status(wipe_lab_store(legacy))
@@ -76,7 +80,7 @@ def cmd_wipe(_: argparse.Namespace) -> int:
 
 def cmd_inject(args: argparse.Namespace) -> int:
     ensure_lab_dir(LAB)
-    cmd = [sys.executable, os.path.join(HERE, "inject_corpus.py")]
+    cmd = [sys.executable, os.path.join(TOOLS_DIR, "inject_corpus.py")]
     if args.force:
         cmd.append("--force")
     return subprocess.call(cmd, cwd=ROOT)
@@ -102,7 +106,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
-    cmd = [sys.executable, os.path.join(HERE, "run_ember_recall_eval.py")]
+    cmd = [sys.executable, os.path.join(EVAL_DIR, "run_ember_recall_eval.py")]
     if args.force:
         cmd.append("--force")
     elif args.inject:
@@ -121,7 +125,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
 
 def cmd_topic_import(args: argparse.Namespace) -> int:
-    cmd = [sys.executable, os.path.join(HERE, "import_topic_corpus.py")]
+    cmd = [sys.executable, os.path.join(TOOLS_DIR, "import_topic_corpus.py")]
     if args.force:
         cmd.append("--force")
     if args.resume:

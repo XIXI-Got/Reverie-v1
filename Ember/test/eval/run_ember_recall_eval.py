@@ -9,9 +9,9 @@ A retrieved window is the concatenated original card bodies. Scoring is the
 same mixed standard as qa_score: combined = 0.5 * turn + 0.5 * keyword.
 
 Usage:
-  python test/run_ember_recall_eval.py
-  python test/run_ember_recall_eval.py --inject --force
-  python test/run_ember_recall_eval.py --embed --k 3,5,10,20
+  python test/eval/run_ember_recall_eval.py
+  python test/eval/run_ember_recall_eval.py --inject --force
+  python test/eval/run_ember_recall_eval.py --embed --k 3,5,10,20
 """
 from __future__ import annotations
 
@@ -23,21 +23,25 @@ import os
 import sys
 from collections import defaultdict
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+EVAL_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(EVAL_DIR)
+ROOT = os.path.dirname(TEST_DIR)
+sys.path.insert(0, TEST_DIR)
+from _paths import DATA_DIR, OUTPUT_DIR  # noqa: E402
+
 for sub in ("core", "stores", "wander"):
     sys.path.insert(0, os.path.join(ROOT, sub))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, HERE)
+sys.path.insert(0, EVAL_DIR)
 
 from lab_store import default_lab_dir, ensure_lab_dir, lab_status  # noqa: E402
 from qa_score import compact, score_window  # noqa: E402
 
-QA_PATH = os.path.join(HERE, "qa.json")
-INJECT_OUT = os.path.join(HERE, "output", "corpus_qa", "inject.json")
-TOPIC_INJECT = os.path.join(HERE, "output", "corpus_qa", "topic_inject.json")
-TOPIC_V2_INJECT = os.path.join(HERE, "output", "corpus_qa", "topic_inject_v2.json")
-OUT_DIR = os.path.join(HERE, "output", "corpus_qa")
+QA_PATH = os.path.join(DATA_DIR, "qa.json")
+INJECT_OUT = os.path.join(OUTPUT_DIR, "corpus_qa", "inject.json")
+TOPIC_INJECT = os.path.join(OUTPUT_DIR, "corpus_qa", "topic_inject.json")
+TOPIC_V2_INJECT = os.path.join(OUTPUT_DIR, "corpus_qa", "topic_inject_v2.json")
+OUT_DIR = os.path.join(OUTPUT_DIR, "corpus_qa")
 DEFAULT_KS = (1, 3, 5, 10, 20)
 WINDOW_BINS = (("near", 0, 30000), ("mid", 30000, 80000), ("far", 80000, 10**9))
 

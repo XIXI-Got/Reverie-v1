@@ -4,24 +4,29 @@
 - 隔离 store（test/data-golden-cards），离线无 LLM/embedding
 - 两 method：card_match（CardSurfacing.matching_cards）/ active_query（/query 命令路径 → search_cards_hybrid）
 - 断言：expect_keys ⊆ top-K；输出逐 case 报告
-用法: python test/golden_regression.py
+用法: python test/eval/golden_regression.py
 """
 import asyncio
 import json
 import os
 import sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EVAL_DIR = os.path.dirname(os.path.abspath(__file__))
+TEST_DIR = os.path.dirname(EVAL_DIR)
+ROOT = os.path.dirname(TEST_DIR)
+sys.path.insert(0, TEST_DIR)
+from _paths import DATA_DIR, OUTPUT_DIR  # noqa: E402
+
 for sub in ("core", "stores", "wander", "routers"):
     sys.path.insert(0, os.path.join(ROOT, sub))
-os.environ["REVERIE_BUCKETS_DIR"] = os.path.join(ROOT, "test", "data-golden-cards")
+os.environ["REVERIE_BUCKETS_DIR"] = os.path.join(TEST_DIR, "data-golden-cards")
 
 from utils import load_config  # noqa: E402
 from card_store import CardStore  # noqa: E402
 from card_surfacing import CardSurfacing  # noqa: E402
 from memory_query import active_memory_query  # noqa: E402
 
-GOLDEN_PATH = os.path.join(ROOT, "test", "golden_retrieval.json")
+GOLDEN_PATH = os.path.join(DATA_DIR, "golden_retrieval.json")
 
 
 def seed(env: dict, golden: dict) -> None:
@@ -91,7 +96,7 @@ async def main() -> int:
               f"expect={expect} -> {'PASS' if ok else 'FAIL missing=' + str(sorted(missing))}", flush=True)
 
     report = {"total": len(rows), "passed": passed, "failed": len(rows) - passed, "rows": rows}
-    out = os.path.join(ROOT, "test", "output", "golden_regression.json")
+    out = os.path.join(OUTPUT_DIR, "golden_regression.json")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
