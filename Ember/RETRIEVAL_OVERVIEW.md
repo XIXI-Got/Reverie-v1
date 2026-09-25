@@ -18,7 +18,7 @@ Ember 是一个**个人 AI 长期记忆系统**（由 Reverie 迁移重构而来
 | 向量 | `embedding_engine.py` `ember_embedding.py` | 嵌入生成与向量召回 |
 | 查询扩展 | `query_expansion.py` | 同义/多查询扩展（`retrieval.query_expansion.enabled`，默认关） |
 | 记忆生命周期 | `decay_engine.py` `dedup_engine.py` `subjective_time.py` | 衰减 / 去重 / 主观时间 |
-| 情感人格 | `persona_*.py` `agent_experiment.py` | 人格画像 + 情感共振 |
+| 情感人格 | `persona_*.py` | 人格画像与风格校准 |
 | 服务 | `api.py` `server.py` `routers/` | REST 服务 |
 | 前端 | `frontend/` | UI |
 | **评测** | `test/`（125 题 QA + LoCoMo 风格评分） | 检索质量离线评测 |

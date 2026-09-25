@@ -20,14 +20,14 @@
 
 ### 前端在用
 
-聊天、导入、记忆库、Config、Network：`/api/chat*`、`/api/config`、`/api/emerge`、`/api/import/*`、`/api/memory-*`、`/api/cards*`、`/api/projects`（闸关则 404）、`/api/network`、`/api/wander`、`/api/spread`、`/api/sleep`、`/api/session`、`/api/tick`、`/api/associations`、`/api/memory-match/settings`、上下文与场景预设等。
+聊天、导入、记忆库、Config、Network：`/api/conversations*`（含消息流）、`/api/config`、`/api/emerge`、`/api/import/*`、`/api/memory-*`、`/api/cards*`、`GET /api/recall`、`/api/projects`（闸关则 404）、`/api/network`、`/api/wander`、`/api/spread`、`/api/sleep`、`/api/session`、`/api/tick`、`/api/memory-match/settings`、上下文与场景预设等。
 
 ### 仅 MCP / 脚本 / 运维
 
 | 标签 | 路径 |
 |------|------|
-| `[eval]` | `GET /api/recall`、`GET /api/cards/search`、`POST /api/contextualize` |
-| `[ops]` | `GET /api/integrity`、`POST /api/maintenance/reset-chains`、`POST /api/memories/purge`（lab）、`POST /api/live-slice` |
+| `[eval]` | `GET /api/cards/search`、`POST /api/contextualize` |
+| `[ops]` | `GET /api/integrity`、`POST /api/maintenance/reset-chains`、`POST /api/memories/purge`（lab）、`POST /api/live-slice`、`GET/POST /api/associations` |
 
 MCP（`server.py`）：`emerge` `hold` `grow`（别名）`trace`（暂停）`pulse` `recall` `tick`；`projects.enabled` 时另有 `file_list` `file_read` `file_write` `file_mkdir` `file_restore`。无 MCP 包装的 wander/sleep/spread → **仅 REST**。
 

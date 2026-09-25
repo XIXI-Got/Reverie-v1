@@ -99,7 +99,6 @@ PROJECT_SYSTEM = (
     "允许改源码（py/ts/tsx/js/css）以及 txt/md/json/csv/yaml。"
     "写入前系统会自动快照，改坏了立刻 file_restore 回滚该文件。"
     "修改记忆卡片 JSON 后，检索不会自动更新向量；需要立即生效时调用 reindex_card(card_id=...)。"
-    "可用 run_experiment 把实验计划、步骤结果和结论写入 experiments/{name}/。"
     "不要改 .env、不要跑 shell、不要把整盘当根目录。"
 )
 
