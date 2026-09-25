@@ -8,8 +8,8 @@ from __future__ import annotations
 from subjective_time import VALID_MODES
 
 
-def format_breath_text(data: dict) -> str:
-    """Format MCP breath_data dict into the same text server.py breath() produced."""
+def format_emerge_text(data: dict) -> str:
+    """Format MCP emerge_data dict into the same text server.py emerge() produces."""
     mode = data.get("mode", "")
 
     if mode == "error":
@@ -71,12 +71,12 @@ def format_breath_text(data: dict) -> str:
             "empty_message", "项目暂无记忆。"
         )
 
-    return data.get("message", "未知 breath 模式。")
+    return data.get("message", "未知 emerge 模式。")
 
 
-def format_breath_chat_text(data: dict) -> str:
-    """Alias for chat modes; same output as format_breath_text for chat_* modes."""
-    return format_breath_text(data)
+def format_emerge_chat_text(data: dict) -> str:
+    """Chat modes; same output as format_emerge_text for chat_* modes."""
+    return format_emerge_text(data)
 
 
 def _hold_id(data: dict) -> str:

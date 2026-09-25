@@ -45,7 +45,7 @@ EXPERIMENT_TOOLS: list[dict] = [
                 "在当前项目工作区创建 experiments/{name}/，写入 plan.md，"
                 "按顺序执行 steps 中可解析的工具调用，并把结果写入 results.md / summary.md。"
                 "steps 建议写成 JSON：{\"tool\":\"reindex_card\",\"arguments\":{\"card_id\":\"...\"}} "
-                "或 reindex_card(card_id=...)。支持 file_* / breath / hold / trace / grow / "
+                "或 reindex_card(card_id=...)。支持 file_* / emerge / hold / trace / grow / "
                 "reindex_card / reindex_bucket。自然语言步骤会记入计划但不自动执行。"
             ),
             "parameters": {
@@ -78,7 +78,7 @@ _KW_RE = re.compile(
 
 ALLOWED_STEP_TOOLS = frozenset({
     "file_list", "file_read", "file_write", "file_mkdir", "file_restore",
-    "breath", "hold", "trace", "grow",
+    "emerge", "hold", "trace", "grow",
     "reindex_card", "reindex_bucket",
 })
 MAX_STEPS = 30

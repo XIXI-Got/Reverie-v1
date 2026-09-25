@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 
 from tool_formatters import (
-    format_breath_chat_text,
+    format_emerge_chat_text,
     format_grow_chat_text,
     format_hold_chat_text,
     format_trace_chat_text,
@@ -34,11 +34,11 @@ CHAT_TOOLS: list[dict] = [
     {
         "type": "function",
         "function": {
-            "name": "breath",
+            "name": "emerge",
             "description": (
                 "仅在对话明确需要回忆过往时才调用。"
                 "有具体话题关键词时传 query 检索；不要随意无 query 全量浮现。"
-                "返回记忆摘要与 bucket_id。"
+                "返回记忆摘要与 card_id。"
             ),
             "parameters": {
                 "type": "object",
@@ -143,7 +143,7 @@ class MemoryService:
         if self.card_decay:
             await self.card_decay.ensure_started()
         handlers = {
-            "breath": self._breath,
+            "emerge": self._emerge,
             "hold": self._hold,
             "trace": self._trace,
             "grow": self._grow,
@@ -178,22 +178,22 @@ class MemoryService:
                 out.append(h)
         return out
 
-    async def _breath(self, args: dict) -> str:
+    async def _emerge(self, args: dict) -> str:
         query = (args.get("query") or "").strip()
         top_k = max(1, min(int(args.get("top_k") or 6), 12))
         project_id = normalize_project_id(args.get("project_id"))
         isolate = bool(args.get("_isolate_projects"))
         self.subjective_time.advance(1)
-        data = await self.breath_data(
+        data = await self.emerge_data(
             query,
             for_chat=True,
             top_k=top_k,
             project_id=project_id,
             isolate_projects=isolate,
         )
-        return format_breath_chat_text(data)
+        return format_emerge_chat_text(data)
 
-    async def breath_data(
+    async def emerge_data(
         self,
         query: str = "",
         *,
@@ -211,13 +211,13 @@ class MemoryService:
         project_id: str = "",
         isolate_projects: bool = False,
     ) -> dict:
-        """Structured breath result for MCP formatters or chat (for_chat=True)."""
+        """Structured emerge result for MCP formatters or chat (for_chat=True)."""
         max_results = min(max_results, 50)
         max_tokens = min(max_tokens, 20000)
         norm_pid = normalize_project_id(project_id)
 
         if for_chat:
-            return await self._breath_chat_data(
+            return await self._emerge_chat_data(
                 query, top_k=top_k, project_id=norm_pid,
                 isolate_projects=isolate_projects,
             )
@@ -330,7 +330,7 @@ class MemoryService:
         prefix = "📌 " if h.get("pinned") or meta.get("pinned") else ""
         return f"{prefix}[card_id:{cid}] {title}: {body}"
 
-    async def _breath_chat_data(
+    async def _emerge_chat_data(
         self, query: str, *, top_k: int, project_id: str = "",
         isolate_projects: bool = False,
     ) -> dict:

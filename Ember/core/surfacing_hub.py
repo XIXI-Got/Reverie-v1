@@ -15,7 +15,7 @@ logger = logging.getLogger("ember.surfacing_hub")
 
 
 class SurfacingHub:
-    """Chain-first surfacing for chat, REST breath, and memory tools."""
+    """Chain-first surfacing for chat, REST emerge, and memory tools."""
 
     def __init__(
         self,

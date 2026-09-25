@@ -12,14 +12,14 @@
 #     初始化配置、卡片库、记忆服务、卡片衰减
 #   - Expose MCP tools:
 #     暴露 MCP 工具：
-#       emerge — 浮现 / 检索记忆卡片（breath 为兼容别名）
+#       emerge — 浮现 / 检索记忆卡片
 #       hold   — 写入一张记忆卡片（长文本自动拆卡；pinned 钉住）
 #       grow   — 已并入 hold 的兼容别名
 #       trace  — 改卡 / 删卡（浮现测试期间暂停执行）
 #       pulse  — 系统状态
 #       recall — 读最近卡片供自省
 #       tick   — 推进主观时间
-#   - Expose additional HTTP endpoints (auth, health, breath-hook, dream-hook):
+#   - Expose additional HTTP endpoints (auth, health, emerge-hook, dream-hook):
 #     额外 HTTP 端点（streamable-http 模式）
 #
 # Startup:
@@ -53,7 +53,7 @@ sys.path.insert(0, os.path.join(_root, "routers"))
 # --- Load .env early (REVERIE_*) ---
 from utils import ensure_dotenv
 from tool_formatters import (
-    format_breath_text,
+    format_emerge_text,
     format_hold_text,
     format_pulse_text,
     format_recall_text,
@@ -283,11 +283,11 @@ async def health_check(request):
 
 
 # =============================================================
-# /breath-hook endpoint: Dedicated hook for SessionStart
+# /emerge-hook endpoint: Dedicated hook for SessionStart
 # 会话启动专用挂载点
 # =============================================================
-@mcp.custom_route("/breath-hook", methods=["GET"])
-async def breath_hook(request):
+@mcp.custom_route("/emerge-hook", methods=["GET"])
+async def emerge_hook(request):
     from starlette.responses import PlainTextResponse, JSONResponse
     auth_err = _require_auth(request)
     if auth_err:
@@ -299,7 +299,7 @@ async def breath_hook(request):
 
         if card_decay:
             await card_decay.ensure_started()
-        data = await memory_service.breath_data(
+        data = await memory_service.emerge_data(
             "",
             max_tokens=10000,
             max_results=20,
@@ -310,13 +310,13 @@ async def breath_hook(request):
             parts = list(data.get("lines") or [])
 
         if not parts:
-            await _fire_webhook("breath_hook", {"surfaced": 0})
+            await _fire_webhook("emerge_hook", {"surfaced": 0})
             return PlainTextResponse("")
         body_text = "[Reverie - 记忆浮现]\n" + "\n---\n".join(parts)
-        await _fire_webhook("breath_hook", {"surfaced": len(parts), "chars": len(body_text)})
+        await _fire_webhook("emerge_hook", {"surfaced": len(parts), "chars": len(body_text)})
         return PlainTextResponse(body_text)
     except Exception as e:
-        logger.warning(f"Breath hook failed: {e}")
+        logger.warning(f"Emerge hook failed: {e}")
         return PlainTextResponse("")
 
 
@@ -355,7 +355,7 @@ async def dream_hook(request):
 
 # =============================================================
 # Tool 1: emerge — surface memory cards
-# 工具 1：emerge — 浮现记忆卡片（breath 为兼容别名）
+# 工具 1：emerge — 浮现记忆卡片
 # =============================================================
 @mcp.tool()
 async def emerge(
@@ -369,7 +369,7 @@ async def emerge(
     if card_decay:
         await card_decay.ensure_started()
 
-    data = await memory_service.breath_data(
+    data = await memory_service.emerge_data(
         query,
         max_tokens=max_tokens,
         max_results=max_results,
@@ -380,33 +380,9 @@ async def emerge(
 
     webhook = data.get("webhook")
     if webhook:
-        await _fire_webhook("breath", webhook)
+        await _fire_webhook("emerge", webhook)
 
-    return format_breath_text(data)
-
-
-@mcp.tool()
-async def breath(
-    query: str = "",
-    max_tokens: int = 10000,
-    domain: str = "",
-    valence: float = -1,
-    arousal: float = -1,
-    max_results: int = 20,
-    importance_min: int = -1,
-    include_adjacent_chunks: bool = False,
-    use_context: bool = True,
-    project_id: str = "",
-) -> str:
-    """[已废弃] breath 已更名为 emerge。本次调用已转发。旧参数 domain/valence/arousal/include_adjacent_chunks 已忽略。请改用 emerge。"""
-    logger.warning("breath() is deprecated; use emerge().")
-    return await emerge(
-        query=query,
-        max_tokens=max_tokens,
-        max_results=max_results,
-        importance_min=importance_min,
-        project_id=project_id,
-    )
+    return format_emerge_text(data)
 
 
 # Tool 2: hold — write a memory card

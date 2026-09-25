@@ -22,7 +22,7 @@ from routers.deps import (
 
 router = APIRouter()
 
-_RETIRED_BREATH_MODES = frozenset({
+_RETIRED_EMERGE_MODES = frozenset({
     "importance",
     "importance_min",
     "project_replay",
@@ -33,12 +33,12 @@ _RETIRED_BREATH_MODES = frozenset({
 })
 
 
-@router.post("/api/breath")
-async def breath(payload: dict = Body(...)):
+@router.post("/api/emerge")
+async def emerge(payload: dict = Body(...)):
     """Card-track retrieval / surfacing (modes: default emerge, for_chat)."""
     try:
         mode = str(payload.get("mode") or "emerge").strip().lower()
-        if mode in _RETIRED_BREATH_MODES:
+        if mode in _RETIRED_EMERGE_MODES:
             return _err("mode retired", 400)
 
         if card_decay:
@@ -60,7 +60,7 @@ async def breath(payload: dict = Body(...)):
                 config.setdefault("memory_match", {})["profile_name"] = ""
 
         if mode == "for_chat":
-            data = await memory_service.breath_data(
+            data = await memory_service.emerge_data(
                 query,
                 for_chat=True,
                 top_k=top_k,
@@ -82,7 +82,7 @@ async def breath(payload: dict = Body(...)):
             })
 
         if not query:
-            data = await memory_service.breath_data(
+            data = await memory_service.emerge_data(
                 query,
                 max_results=top_k,
                 project_id=project_id,
@@ -119,7 +119,7 @@ async def breath(payload: dict = Body(...)):
                     logger.warning("Query expansion failed (silent): %s", e)
 
             if use_cognitive:
-                raw_hits = await _breath_cognitive(
+                raw_hits = await _emerge_cognitive(
                     ember_store, config, ember_embedding, query, expanded_queries, top_k,
                 )
             else:
@@ -206,8 +206,8 @@ async def breath(payload: dict = Body(...)):
         hits = [_surfacing_hit_to_api(m) for m in matches]
         return _ok({"mode": "search", "query": query, "hits": hits})
     except Exception as e:
-        logger.exception("breath failed")
-        return _err(f"breath error: {e}", 500)
+        logger.exception("emerge failed")
+        return _err(f"emerge error: {e}", 500)
 
 
 async def _search_cards_offloop(
@@ -258,7 +258,7 @@ async def _search_cards_offloop(
     return hits[:limit]
 
 
-async def _breath_cognitive(
+async def _emerge_cognitive(
     ember_store,
     config: dict,
     ember_embedding,

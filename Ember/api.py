@@ -50,7 +50,7 @@ from fastapi.responses import FileResponse, JSONResponse
 import dashboard_auth
 from routers import (
     auth,
-    breath,
+    emerge,
     chat,
     context,
     experiments,
@@ -191,7 +191,7 @@ app.add_middleware(
 _AUTH_EXEMPT_PREFIXES = ("/api/auth/",)
 _AUTH_EXEMPT_READ_PATHS = {"/api/config", "/api/status"}
 # Test mode: bypass auth for memory test endpoints when no password set
-_AUTH_EXEMPT_ALWAYS = {"/api/memories", "/api/memories/purge", "/api/breath", "/api/contextualize", "/api/cards/search"}
+_AUTH_EXEMPT_ALWAYS = {"/api/memories", "/api/memories/purge", "/api/emerge", "/api/contextualize", "/api/cards/search"}
 
 
 @app.middleware("http")
@@ -226,7 +226,7 @@ for _router in (
     auth.router,
     health.router,
     memories.router,
-    breath.router,
+    emerge.router,
     settings.router,
     session.router,
     network.router,

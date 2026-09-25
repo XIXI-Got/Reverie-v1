@@ -121,6 +121,48 @@ def cross_process_file_lock(
             pass
 
 
+def cleanup_stale_file_locks(directory: str) -> int:
+    """Remove orphan or unlocked ``*.lock`` files under a card/chains directory."""
+    removed = 0
+    if not directory or not os.path.isdir(directory):
+        return removed
+    for name in os.listdir(directory):
+        if not name.endswith(".lock"):
+            continue
+        lock_path = os.path.join(directory, name)
+        target_path = lock_path[: -len(".lock")]
+        if not os.path.isfile(target_path):
+            try:
+                os.remove(lock_path)
+                removed += 1
+            except OSError:
+                pass
+            continue
+        try:
+            fd = os.open(lock_path, os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            if _try_lock_exclusive(fd):
+                _unlock_exclusive(fd)
+                try:
+                    os.remove(lock_path)
+                    removed += 1
+                except OSError:
+                    pass
+            else:
+                _unlock_exclusive(fd)
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    if removed:
+        logger = logging.getLogger("ember.utils")
+        logger.info("Removed %s stale file lock(s) under %s", removed, directory)
+    return removed
+
+
 def _replace_with_retry(
     tmp: str,
     path: str,
@@ -219,10 +261,6 @@ def load_config(path: str = None) -> dict:
         "transport": "stdio",
         "log_level": "INFO",
         "buckets_dir": os.path.join(os.path.dirname(os.path.abspath(__file__)), "buckets"),
-        "merge_threshold": 75,
-        "memory": {
-            "merge_at_write": True,
-        },
         "dehydration": {
             "model": "deepseek-chat",
             "base_url": "https://api.deepseek.com/v1",
@@ -232,45 +270,9 @@ def load_config(path: str = None) -> dict:
         },
         "decay": {
             "lambda": 0.05,
-            "threshold": 0.3,
             "check_interval_hours": 24,
-            "emotion_weights": {
-                "base": 1.0,
-                "arousal_boost": 0.8,
-            },
-            # Phase 6: per-domain decay overrides (news decays faster as external knowledge)
-            "domain_overrides": {
-                "news": {
-                    "lambda": 0.15,  # higher = faster exponential decay; news won't accumulate forever
-                },
-            },
+            "archive_threshold": 0.1,
         },
-        "matching": {
-            "fuzzy_threshold": 50,
-            "max_results": 5,
-        },
-        # --- Phase 1: Custom tag weights (from weight_formula section) ---
-        "weight_formula": {
-            "version": "ebinghaus-v2-x1",
-            "custom_tag_base": 0.0,
-            "custom_tag_weights": {
-                "interest": 3.0,
-                "inspiration": 2.5,
-                "openness": 2.0,
-                "certainty": 1.0,
-                "novelty": 1.5,
-            },
-            "domain_tag_bonus": 0.8,
-            "source_type_weights": {
-                "human": 1.2,
-                "llm": 1.0,
-                "llm-reflect": 0.9,
-                "imported": 0.8,
-                "system": 0.7,
-                "legacy": 1.0,
-            },
-        },
-        # --- Phase 2: Dehydrator bypass (enabled=false skips all LLM calls for analyze/digest/dehydrate/merge) ---
         "dehydrator": {
             "enabled": False,
         },
@@ -284,23 +286,13 @@ def load_config(path: str = None) -> dict:
             "warmup_on_startup": True,
             "startup_wait_seconds": 90,
         },
-        # --- Phase 2: Chunk long-memory hierarchical storage ---
         "chunk": {
-            "max_chars": 1500,          # content longer than this gets split into chunks at semantic boundaries
-            "adjacent_window": 1,       # for breath(include_adjacent_chunks): +/- N siblings to pull
-            # legacy chunk keys kept for compatibility with SCHEMA / old digest paths
-            "enabled": True,
-            "strategy": "semantic_paragraph",
-            "max_tokens_per_chunk": 800,
-            "overlap_tokens": 80,
-            "min_tokens_for_digest": 30,
-            "max_chunks_per_grow": 6,
             "embedding_chunk_tokens": 8192,
             "embedding_overlap": 64,
         },
         # --- Phase 3: Conversation context buffer for automatic topic awakening ---
         # Rolling window of recent dialogue turns; every N turns auto-construct query and
-        # fire internal breath (in RAM only). Claude may optionally call context_peek().
+        # fire internal emerge (in RAM only). Claude may optionally call context_peek().
         # --- Chunk mode: baseline | contextual | late_window ---
         "chunking": {
             "mode": "baseline",
@@ -315,7 +307,7 @@ def load_config(path: str = None) -> dict:
         },
         "context_buffer": {
             "window_size": 5,      # keep last N turns in buffer
-            "trigger_every": 3,    # every K turns, auto-trigger internal breath from buffer content
+            "trigger_every": 3,    # every K turns, auto-trigger internal emerge from buffer content
         },
         # --- Phase 4: Vector wander / random topic mixing (topic_mixer) ---
         # Samples idle high-interest memories, mixes their embeddings (softmax+noise) into a
@@ -342,7 +334,7 @@ def load_config(path: str = None) -> dict:
         # bm25_weight: alpha for final = alpha*bm25 + (1-alpha)*cosine (0.3 balances keyword precision + semantic)
         # recency_gamma: controls exp(-gamma * days) recency bonus multiplier on fused score (higher = stronger preference for recently activated)
         # context_weight: proportion hint for how much Phase3 buffer context influences augmented query (lower = context has less pull)
-        # use_context_by_default: whether breath(query) auto-enriches with recent buffer turns (Claude can override per-call with use_context=False)
+        # use_context_by_default: whether emerge(query) auto-enriches with recent buffer turns (Claude can override per-call with use_context=False)
         "retrieval": {
             "bm25_weight": 0.3,
             "recency_gamma": 0.1,
@@ -394,7 +386,6 @@ def load_config(path: str = None) -> dict:
             "narrative_max_chars": 2400,
             "timeline_max_nodes": 12,
             "timeline_max_chars": 3200,
-            "surfacing_fuzzy_fallback": True,
             "continuity_enabled": True,
             "continuity_context_turns": 3,
             "continuity_backfill_nodes": 1,

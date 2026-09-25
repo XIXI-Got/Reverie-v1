@@ -1,7 +1,7 @@
 # ============================================================
 # Module: LLM Rerank (llm_rerank.py)
 # Two rerankers live here:
-#   - LLMReranker      (pointwise, legacy) — used by memory_service / breath
+#   - LLMReranker      (pointwise, legacy) — used by memory_service / emerge
 #     to judge each candidate relevant/not with confidence, then re-sort.
 #   - ListwiseReranker (listwise + soft RRF fusion) — used by card_surfacing
 #     hybrid retrieval. Feeds title+excerpt, asks the LLM to order indices,
@@ -20,7 +20,7 @@ from openai import AsyncOpenAI
 logger = logging.getLogger("ember.llm_rerank")
 
 # ---------------------------------------------------------------------------
-# Pointwise LLMReranker (legacy: memory_service / breath)
+# Pointwise LLMReranker (legacy: memory_service / emerge)
 # ---------------------------------------------------------------------------
 
 RERANK_PROMPT = """你是一个记忆相关性判断助手。给定一个查询和若干候选记忆摘要，判断每条记忆是否与查询相关。
@@ -39,7 +39,7 @@ RERANK_PROMPT = """你是一个记忆相关性判断助手。给定一个查询�
 
 
 class LLMReranker:
-    """Lightweight LLM-based relevance reranker for breath results."""
+    """Lightweight LLM-based relevance reranker for emerge results."""
 
     def __init__(self, config: dict):
         retrieval_cfg = config.get("retrieval", {}) or {}
