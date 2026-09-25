@@ -18,7 +18,7 @@ router = APIRouter()
 
 @router.get("/api/integrity")
 async def integrity_status():
-    """Hash-chain integrity report (auth required via middleware)."""
+    """[ops] Hash-chain integrity report (auth required via middleware)."""
     try:
         from integrity import verify_all
         report = verify_all()
@@ -30,7 +30,7 @@ async def integrity_status():
 
 @router.post("/api/maintenance/reset-chains")
 async def reset_chains():
-    """Delete all chain store + topic index data (for test reset)."""
+    """[ops] Delete all chain store + topic index data (for test reset)."""
     try:
         cs = ChainStore(config)
         deleted_chains = len(cs.list_ids())
@@ -59,6 +59,10 @@ async def reset_chains():
 async def sleep(payload: dict = Body(default={})):
     """Background clustering + cross relations (Phase 5). dry_run recommended.
     v3: internally prefers time-aware semantic bridge discovery."""
+    from utils import sleep_track_enabled
+
+    if not sleep_track_enabled(config):
+        return _ok({"mode": "disabled", "message": "sleep disabled", "dry_run": True})
     if sleep_engine is None:
         return _ok({"message": "Sleep engine not initialized", "dry_run": payload.get("dry_run", True)})
 

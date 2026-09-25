@@ -2,6 +2,7 @@ from fastapi import APIRouter, Body
 
 import spreading_activation as sa
 from network_graph import build_cognitive_network_graph
+from utils import spreading_enabled, wander_track_enabled
 from routers.deps import (
     config,
     logger,
@@ -39,6 +40,13 @@ async def wander(payload: dict = Body(default={})):
     v3 params: strategy, context_query, multi_hop.
     """
     try:
+        if not wander_track_enabled(config):
+            return _ok({
+                "seedIds": [], "seeds": [], "hits": [],
+                "strategy": "random", "multiHop": False,
+                "mode": "disabled",
+                "message": "wander disabled",
+            })
         if not (ember_embedding and ember_embedding.enabled):
             return _ok({
                 "seedIds": [], "seeds": [], "hits": [],
@@ -76,6 +84,12 @@ async def spread(payload: dict = Body(default={})):
     Accepts seed_ids and returns ActivationResult.
     """
     try:
+        if not spreading_enabled(config):
+            return _ok({
+                "mode": "disabled",
+                "seeds": [], "activated": [], "totalNodes": 0,
+                "message": "spreading_activation disabled",
+            })
         seed_ids = payload.get("seed_ids") or []
         if not seed_ids:
             return _ok({
@@ -103,6 +117,8 @@ async def wander_spread(payload: dict = Body(default={})):
     Returns UnifiedWanderResult with wander + activation + merged.
     """
     try:
+        if not wander_track_enabled(config) or not spreading_enabled(config):
+            return _ok({"mode": "disabled", "message": "wander or spreading_activation disabled"})
         top_k = max(1, min(int(payload.get("top_k", 5)), 20))
         force_noise = bool(payload.get("force_noise", False))
         strategy = str(payload.get("strategy", "random")).strip().lower()
@@ -228,7 +244,7 @@ async def spread_wander(payload: dict = Body(default={})):
 
 @router.post("/api/live-slice")
 async def force_live_slice(payload: dict = Body(default={})):
-    """Force catch-up live slicing via LiveCardBridge (same field rules as auto-slice)."""
+    """[ops] Force catch-up live slicing via LiveCardBridge (same field rules as auto-slice)."""
     try:
         conv_id = str(payload.get("conv_id") or "").strip()
         if not conv_id:

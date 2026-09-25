@@ -168,7 +168,8 @@ class TopicMixer:
             if interest < min_interest:
                 continue
 
-            ts_str = card.get("updated") or card.get("created") or ""
+            # idle = time since last_active or created (not updated: decay/import refresh updated)
+            ts_str = card.get("last_active") or card.get("created") or ""
             days_idle = _days_since(_parse_iso_stamp(str(ts_str)))
             if days_idle < min_idle_days:
                 continue
